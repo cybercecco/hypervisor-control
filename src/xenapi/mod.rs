@@ -360,6 +360,10 @@ pub enum XenEvent {
         api_url: String,
     },
     Disconnected,
+    /// The pool / cluster stopped answering (after `LINK_ATTEMPTS` failed checks); the worker keeps retrying
+    ConnectionLost(String),
+    /// A lost pool / cluster answers again
+    ConnectionRestored,
     HaMaxFailures(u64, Result<i64, String>),
     ConnectionFailed(String),
     RecordsUpdated {
@@ -433,6 +437,8 @@ fn worker_loop(cmd_rx: Receiver<XenCommand>, event_tx: Sender<XenEvent>) {
     let mut req_counter = 1u64;
     // Command handed back by the Proxmox backend (a new Connect)
     let mut pending: Option<XenCommand> = None;
+    // Reachability of the connected pool
+    let mut link = LinkWatch::default();
 
     loop {
         // Heartbeat timeout: check incoming commands or refresh records every 3 seconds
@@ -442,6 +448,7 @@ fn worker_loop(cmd_rx: Receiver<XenCommand>, event_tx: Sender<XenEvent>) {
         };
         match next {
             Ok(XenCommand::Connect(config)) => {
+                link = LinkWatch::default();
                 // Reconnect: close the previous session instead of leaking it on the server.
                 if let (Some(sess), Some(url)) = (session_ref.take(), working_url.take()) {
                     req_counter += 1;
@@ -504,6 +511,7 @@ fn worker_loop(cmd_rx: Receiver<XenCommand>, event_tx: Sender<XenEvent>) {
                 }
             }
             Ok(XenCommand::Disconnect) => {
+                link = LinkWatch::default();
                 if let (Some(sess), Some(url)) = (&session_ref, &working_url) {
                     let _ = execute_call_smart(url, "session.logout", vec![serde_json::Value::String(sess.clone())], req_counter);
                     req_counter += 1;
@@ -533,9 +541,47 @@ fn worker_loop(cmd_rx: Receiver<XenCommand>, event_tx: Sender<XenEvent>) {
                 }
             }
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                // Heartbeat polling every 3s: keep cluster view synchronised with server
-                if let (Some(sess), Some(url)) = (&session_ref, &working_url) {
-                    fetch_and_dispatch_records(url, sess, &mut req_counter, &event_tx);
+                // Heartbeat every 3 s: reload the records, which also checks that the pool answers.
+                if let (Some(sess), Some(url)) = (session_ref.clone(), working_url.clone()) {
+                    // While lost, a quick TCP check first avoids waiting for long timeouts
+                    let r = if link.is_lost() && !reachable(&url) {
+                        Err("host not reachable".to_string())
+                    } else {
+                        try_fetch_and_dispatch(&url, &sess, &mut req_counter, &event_tx)
+                    };
+                    let r = match r {
+                        // xapi restarted or the session expired: log in again with the saved settings
+                        Err(e) if e.contains("SESSION_INVALID") => match _current_config.as_ref().map(|c| relogin(c, req_counter)) {
+                            Some(Ok((s, u))) => {
+                                req_counter += 2;
+                                session_ref = Some(s.clone());
+                                working_url = Some(u.clone());
+                                try_fetch_and_dispatch(&u, &s, &mut req_counter, &event_tx)
+                            }
+                            Some(Err(le)) => Err(format!("session expired, login failed: {}", le)),
+                            None => Err(e),
+                        },
+                        r => r,
+                    };
+                    match r {
+                        Ok(()) => {
+                            if let Some(ev) = link.ok() {
+                                let _ = event_tx.send(ev);
+                            }
+                        }
+                        Err(e) => {
+                            if let Some(ev) = link.failed(&e) {
+                                let _ = event_tx.send(ev);
+                            } else if !link.is_lost() {
+                                let _ = event_tx.send(XenEvent::Error(format!(
+                                    "Pool did not answer (check {} of {}): {}",
+                                    link.failures(),
+                                    LINK_ATTEMPTS,
+                                    e
+                                )));
+                            }
+                        }
+                    }
                 }
             }
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
@@ -1951,12 +1997,67 @@ fn sync_pool_tls_trust(base_url: &str, sess_val: &serde_json::Value, req_counter
     eprintln!("[tls] pool {}: {} host certificate(s) reported by the master, {} newly pinned", u.host, entries.len(), added);
 }
 
-fn fetch_and_dispatch_records(
+/// Failed checks in a row before a pool / cluster is shown as disconnected.
+pub(crate) const LINK_ATTEMPTS: u32 = 3;
+
+/// Tracks whether a connected pool / cluster still answers.
+#[derive(Debug, Default)]
+pub(crate) struct LinkWatch {
+    failures: u32,
+    lost: bool,
+}
+
+impl LinkWatch {
+    pub(crate) fn is_lost(&self) -> bool {
+        self.lost
+    }
+
+    /// A check succeeded: the event to send, if the link was lost.
+    pub(crate) fn ok(&mut self) -> Option<XenEvent> {
+        self.failures = 0;
+        if self.lost {
+            self.lost = false;
+            Some(XenEvent::ConnectionRestored)
+        } else {
+            None
+        }
+    }
+
+    /// A check failed: the event to send when this failure makes the link lost.
+    pub(crate) fn failed(&mut self, reason: &str) -> Option<XenEvent> {
+        self.failures += 1;
+        if !self.lost && self.failures >= LINK_ATTEMPTS {
+            self.lost = true;
+            Some(XenEvent::ConnectionLost(format!("no answer to {} checks in a row ({})", self.failures, reason)))
+        } else {
+            None
+        }
+    }
+
+    /// Failed checks so far (0 after a success).
+    pub(crate) fn failures(&self) -> u32 {
+        self.failures
+    }
+}
+
+/// Quick TCP check of the host behind a JSON-RPC / REST URL (3 s).
+pub(crate) fn reachable(url: &str) -> bool {
+    crate::net::parse_url(url)
+        .and_then(|u| crate::net::tcp_connect(&u.host, u.port, Duration::from_secs(3)))
+        .is_ok()
+}
+
+fn fetch_and_dispatch_records(base_url: &str, session: &str, req_counter: &mut u64, event_tx: &Sender<XenEvent>) {
+    let _ = try_fetch_and_dispatch(base_url, session, req_counter, event_tx);
+}
+
+/// Reload every record; Err when the pool did not answer (nothing is dispatched then).
+fn try_fetch_and_dispatch(
     base_url: &str,
     session: &str,
     req_counter: &mut u64,
     event_tx: &Sender<XenEvent>,
-) {
+) -> Result<(), String> {
     let sess_val = serde_json::Value::String(session.to_string());
 
     // 1. POOL
@@ -1986,7 +2087,9 @@ fn fetch_and_dispatch_records(
                 None
             }
         }
-        _ => None,
+        Ok(_) => None,
+        // The pool did not answer: report it instead of showing stale data as current
+        Err(e) => return Err(e),
     };
 
     let master_ref = pool_opt.as_ref().map(|p| p.master_host_ref.clone()).unwrap_or_default();
@@ -2577,6 +2680,7 @@ fn fetch_and_dispatch_records(
         tasks,
         snapshots,
     });
+    Ok(())
 }
 
 /// XAPI datetime ("20261118T10:15:30Z", also with dashes / fraction) to Unix seconds.
@@ -2784,6 +2888,17 @@ pub(crate) fn login_dedicated(api_url: &str, user: &str, pass: &str, allow_untru
 
 pub(crate) fn logout(api_url: &str, session: &str) {
     let _ = execute_call(api_url, "session.logout", vec![serde_json::Value::String(session.to_string())], 1);
+}
+
+/// Log in again with the saved settings, following a new pool master after a failover.
+fn relogin(c: &ConnectConfig, req: u64) -> Result<(String, String), String> {
+    match attempt_login(&c.host, c.port, &c.username, &c.password, c.allow_untrusted_certs, req) {
+        Ok(r) => Ok(r),
+        Err(LoginError::HostIsSlave(master)) => {
+            attempt_login(&master, c.port, &c.username, &c.password, c.allow_untrusted_certs, req + 1).map_err(|e| e.to_string())
+        }
+        Err(e) => Err(e.to_string()),
+    }
 }
 
 fn attempt_login(
@@ -3055,6 +3170,26 @@ pub(crate) fn execute_call(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_link_watch() {
+        let mut w = LinkWatch::default();
+        // two failures: still connected
+        assert!(w.failed("timeout").is_none());
+        assert!(w.failed("timeout").is_none());
+        assert!(!w.is_lost());
+        // a success in between starts the count again
+        assert!(w.ok().is_none());
+        assert!(w.failed("timeout").is_none());
+        assert!(w.failed("timeout").is_none());
+        // third failure in a row: lost, reported once
+        assert!(matches!(w.failed("refused"), Some(XenEvent::ConnectionLost(r)) if r.contains("refused")));
+        assert!(w.is_lost());
+        assert!(w.failed("refused").is_none());
+        // back: restored, reported once
+        assert!(matches!(w.ok(), Some(XenEvent::ConnectionRestored)));
+        assert!(w.ok().is_none());
+    }
 
     #[test]
     fn test_parse_xapi_datetime() {

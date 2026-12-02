@@ -394,6 +394,8 @@ pub struct ClusterState {
     pub is_demo: bool,
     /// Proxmox-only data (backups, ISOs, templates, HA); empty for XCP-ng pools
     pub pve: crate::pve::Extra,
+    /// Set while the connected pool / cluster does not answer (why); the worker keeps retrying
+    pub link_lost: Option<String>,
 }
 
 impl Default for ClusterState {
@@ -1391,6 +1393,7 @@ impl ClusterState {
             api_url: String::new(),
             is_demo: true,
             pve: Default::default(),
+            link_lost: None,
         }
     }
 
@@ -1443,6 +1446,7 @@ impl ClusterState {
             api_url: String::new(),
             is_demo: false,
             pve: Default::default(),
+            link_lost: None,
         }
     }
 
@@ -1467,9 +1471,21 @@ impl ClusterState {
                 self.session_id = session_id.clone();
                 self.is_slave_redirected = *is_slave_redirected;
                 self.api_url = api_url.clone();
+                self.link_lost = None;
                 self.push_event(now, "SUCCESS", "session.login", format!("Authenticated session on {}", address));
             }
+            XenEvent::ConnectionLost(reason) => {
+                self.connected = false;
+                self.link_lost = Some(reason.clone());
+                self.push_event(now, "ERROR", "connection", format!("{} is not reachable: {} — shown as disconnected, retrying", self.connection_address, reason));
+            }
+            XenEvent::ConnectionRestored => {
+                self.connected = true;
+                self.link_lost = None;
+                self.push_event(now, "SUCCESS", "connection", format!("{} answers again: connection restored", self.connection_address));
+            }
             XenEvent::Disconnected => {
+                self.link_lost = None;
                 self.connected = false;
                 self.connection_address = "Disconnected".into();
                 self.session_id.clear();

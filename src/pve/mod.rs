@@ -111,7 +111,10 @@ pub fn run(cfg: ConnectConfig, cmd_rx: &Receiver<XenCommand>, event_tx: &Sender<
     }
 
     let mut slow = Slow::default();
-    refresh(&ctx, &host, &mut slow);
+    let mut link = crate::xenapi::LinkWatch::default();
+    if let Err(e) = refresh(&ctx, &host, &mut slow) {
+        let _ = event_tx.send(XenEvent::Error(format!("Proxmox refresh failed: {}", e)));
+    }
     loop {
         match cmd_rx.recv_timeout(REFRESH) {
             Ok(XenCommand::Disconnect) => {
@@ -124,14 +127,37 @@ pub fn run(cfg: ConnectConfig, cmd_rx: &Receiver<XenCommand>, event_tx: &Sender<
                 return Some(c);
             }
             Ok(XenCommand::RefreshRecords) | Err(RecvTimeoutError::Timeout) => {
-                if let Err(e) = api.keep_alive() {
-                    let _ = event_tx.send(XenEvent::Error(format!("Proxmox session renewal failed: {}", e)));
-                }
                 // An operation changed configurations: reload them now
                 if ctx.dirty.swap(false, Ordering::Relaxed) {
                     slow.at = None;
                 }
-                refresh(&ctx, &host, &mut slow);
+                // Each refresh also checks that the cluster answers; while lost, a quick TCP check first
+                let r = if link.is_lost() && !crate::xenapi::reachable(api.base()) {
+                    Err("host not reachable".to_string())
+                } else {
+                    api.keep_alive()
+                        .map_err(|e| format!("session renewal failed: {}", e))
+                        .and_then(|_| refresh(&ctx, &host, &mut slow))
+                };
+                match r {
+                    Ok(()) => {
+                        if let Some(ev) = link.ok() {
+                            let _ = event_tx.send(ev);
+                        }
+                    }
+                    Err(e) => {
+                        if let Some(ev) = link.failed(&e) {
+                            let _ = event_tx.send(ev);
+                        } else if !link.is_lost() {
+                            let _ = event_tx.send(XenEvent::Error(format!(
+                                "Proxmox did not answer (check {} of {}): {}",
+                                link.failures(),
+                                crate::xenapi::LINK_ATTEMPTS,
+                                e
+                            )));
+                        }
+                    }
+                }
             }
             Ok(cmd) => {
                 let _ = ops_tx.send(cmd);
@@ -170,15 +196,10 @@ fn uv(v: &Value, k: &str) -> u64 {
     }
 }
 
-fn refresh(ctx: &Ctx, login_host: &str, slow: &mut Slow) {
+/// Reload everything; Err when the cluster did not answer (nothing is dispatched then).
+fn refresh(ctx: &Ctx, login_host: &str, slow: &mut Slow) -> Result<(), String> {
     let api = &ctx.api;
-    let resources = match api.get("/cluster/resources") {
-        Ok(r) => r,
-        Err(e) => {
-            let _ = ctx.events.send(XenEvent::Error(format!("Proxmox refresh failed: {}", e)));
-            return;
-        }
-    };
+    let resources = api.get("/cluster/resources")?;
     let cluster_status = api.get("/cluster/status").unwrap_or(Value::Null);
     let tasks = api.get("/cluster/tasks").unwrap_or(Value::Null);
 
@@ -274,6 +295,7 @@ fn refresh(ctx: &Ctx, login_host: &str, slow: &mut Slow) {
     let mut extra = slow.extra.clone();
     extra.last_backup = last_backups(&tasks);
     let _ = ctx.events.send(XenEvent::PveExtra(Box::new(extra)));
+    Ok(())
 }
 
 /// Last vzdump task per guest (tasks of jobs covering several guests carry no id).

@@ -931,6 +931,8 @@ fn render_drag_preview(ui: &mut Ui, dragged_vm: &Option<VmDragPayload>) {
 pub fn pool_status(state: &ClusterState) -> (Color32, String) {
     if state.is_demo {
         (Color32::from_rgb(120, 140, 170), "Demo data (not a real pool)".to_string())
+    } else if let Some(why) = &state.link_lost {
+        (Color32::from_rgb(210, 50, 50), format!("Disconnected: {} does not answer ({}). Retrying automatically.", state.connection_address, why))
     } else if state.connected {
         let redirected = if state.is_slave_redirected { " — redirected to the pool master" } else { "" };
         (Color32::from_rgb(46, 170, 90), format!("Connected: {}{}", state.connection_address, redirected))

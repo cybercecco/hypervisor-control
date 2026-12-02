@@ -12,7 +12,9 @@ pub fn render_status_bar(ui: &mut Ui, state: &ClusterState) {
         }
 
         // Connection Indicator
-        let (conn_text, conn_color) = if state.connected {
+        let (conn_text, conn_color) = if state.link_lost.is_some() {
+            ("🔴 Disconnected — not reachable, retrying", Color32::from_rgb(210, 40, 40))
+        } else if state.connected {
             if state.is_slave_redirected {
                 ("⚡ Master Redirected", Color32::from_rgb(200, 140, 0))
             } else {

@@ -10,6 +10,7 @@ mod xenapi;
 mod pve;
 mod xo;
 mod ui;
+mod updater;
 pub mod vnc;
 
 use std::path::PathBuf;
@@ -244,6 +245,10 @@ struct XcpCenterApp {
     start_time: std::time::Instant,
     show_toolbar: bool,
     show_about_dialog: bool,
+    /// Self-update state (checked at start, see updater.rs)
+    update: updater::Shared,
+    /// The user asked for the check: also show "up to date" / errors
+    update_manual: bool,
 }
 
 impl XcpCenterApp {
@@ -320,6 +325,8 @@ impl XcpCenterApp {
             start_time: std::time::Instant::now(),
             show_toolbar: true,
             show_about_dialog: false,
+            update: Default::default(),
+            update_manual: false,
         };
 
         // New installation: nothing saved yet, ask for the first pool right away.
@@ -357,6 +364,11 @@ impl XcpCenterApp {
             for id in ids {
                 app.connect_saved_server(&id);
             }
+        }
+        // Self-update: never in screenshot mode or unit tests
+        updater::cleanup_previous();
+        if app.app_config.check_updates && app.screenshot_path.is_none() && !cfg!(test) {
+            updater::spawn_check(app.update.clone(), true);
         }
         app
     }
@@ -585,6 +597,70 @@ impl XcpCenterApp {
             password: cfg.password.clone(),
             allow_untrusted: cfg.allow_untrusted_certs,
         })
+    }
+
+    /// Banner with the self-update state (only when there is something to say).
+    fn render_update_banner(&mut self, ctx: &egui::Context) {
+        let st = self.update.lock().map(|s| s.clone()).unwrap_or(updater::UpdateState::Idle);
+        use updater::UpdateState as U;
+        if matches!(st, U::Checking | U::Downloading(_)) {
+            ctx.request_repaint_after(std::time::Duration::from_millis(500));
+        }
+        let quiet = matches!(st, U::Idle | U::Checking | U::UpToDate | U::Failed(_)) && !self.update_manual;
+        if quiet || st == U::Idle {
+            return;
+        }
+        let mut close = false;
+        egui::TopBottomPanel::top("update_banner")
+            .frame(egui::Frame::default().fill(Color32::from_rgb(232, 242, 253)).inner_margin(Margin::symmetric(10.0, 5.0)))
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    match &st {
+                        U::Checking => {
+                            ui.spinner();
+                            ui.label("Checking for a new version...");
+                        }
+                        U::UpToDate => {
+                            ui.label(format!("✔ {} {} is the latest version.", branding::PRODUCT_NAME, branding::VERSION));
+                        }
+                        U::Downloading(v) => {
+                            ui.spinner();
+                            ui.label(format!("Downloading and installing version {}...", v));
+                        }
+                        U::Installed(v) => {
+                            ui.label(RichText::new(format!("⬆ Version {} is installed. Restart to use it.", v)).strong().color(Color32::from_rgb(20, 120, 50)));
+                            if ui.button("🔄 Restart now").clicked() {
+                                updater::restart();
+                            }
+                        }
+                        U::Manual(rel, why) => {
+                            ui.label(RichText::new(format!("⬆ Version {} is available", rel.version)).strong().color(branding::BLUE));
+                            ui.label(RichText::new(format!("({})", why)).size(11.0).color(Color32::GRAY));
+                            if !rel.page.is_empty() && ui.button("Download page").clicked() {
+                                open_url(&rel.page);
+                            }
+                            if ui.button("Try again").clicked() {
+                                updater::spawn_check(self.update.clone(), true);
+                            }
+                        }
+                        U::Failed(e) => {
+                            ui.label(RichText::new(format!("⚠ {}", e)).color(Color32::from_rgb(190, 40, 40)));
+                        }
+                        U::Idle => {}
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if !matches!(st, U::Checking | U::Downloading(_)) && ui.small_button("✖").clicked() {
+                            close = true;
+                        }
+                    });
+                });
+            });
+        if close {
+            self.update_manual = false;
+            if let Ok(mut s) = self.update.lock() {
+                *s = U::Idle;
+            }
+        }
     }
 
     /// Toolbar power button: the whole multi-selection (after asking) or the selected VM.
@@ -1434,6 +1510,15 @@ impl eframe::App for XcpCenterApp {
                             open_url(branding::WEBSITE);
                             ui.close_menu();
                         }
+                        ui.separator();
+                        if ui.button("🔄 Check for Updates...").clicked() {
+                            self.update_manual = true;
+                            updater::spawn_check(self.update.clone(), true);
+                            ui.close_menu();
+                        }
+                        if ui.checkbox(&mut self.app_config.check_updates, "Update automatically at startup").changed() {
+                            let _ = self.app_config.save();
+                        }
                         if ui.button(format!("ℹ About {}", branding::PRODUCT_NAME)).clicked() {
                             self.show_about_dialog = true;
                             ui.close_menu();
@@ -1499,6 +1584,9 @@ impl eframe::App for XcpCenterApp {
                     }
                 });
         }
+
+        // 2b. SELF-UPDATE BANNER
+        self.render_update_banner(ctx);
 
         // 3. BOTTOM STATUS BAR
         egui::TopBottomPanel::bottom("status_bar_panel")

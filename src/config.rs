@@ -52,6 +52,13 @@ pub struct AppConfig {
     /// Xen Orchestra servers (backup status / restore). Absent in older files.
     #[serde(default)]
     pub xo_servers: Vec<XoServerConfig>,
+    /// Look for a new version at every start and install it where possible
+    #[serde(default = "default_true")]
+    pub check_updates: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 /// A Xen Orchestra server. The password is stored encrypted like pool passwords.
@@ -87,6 +94,7 @@ impl Default for AppConfig {
             active_server_id: None,
             auto_connect_on_startup: true,
             xo_servers: Vec::new(),
+            check_updates: true,
         }
     }
 }
@@ -380,6 +388,7 @@ mod tests {
             active_server_id: None,
             auto_connect_on_startup: true,
             xo_servers: Vec::new(),
+            check_updates: true,
         };
 
         let srv1 = ServerConnectionConfig {
