@@ -12,8 +12,6 @@ A native desktop console for **XCP-ng / XenServer** pools and **Proxmox VE** clu
 
 ## English
 
-### Executive summary
-
 **inXpire Hypervisor Control** manages virtualization infrastructure from one fast desktop application, without a web browser and without installing anything on the servers.
 
 - **One console for two platforms.** XCP-ng / XenServer pools and Proxmox VE clusters appear side by side in the same tree, with the same tabs and the same actions.
@@ -24,6 +22,18 @@ A native desktop console for **XCP-ng / XenServer** pools and **Proxmox VE** clu
 - **Open source.** BSD-2-Clause license. The app talks only to the public APIs of XAPI, Xen Orchestra and Proxmox VE.
 
 It is made by [inXpire](https://www.inxpire.it) for its daily system-administration work and shared with the community.
+
+### Screenshots
+
+| XCP-ng pool | Networking (NIC speed / duplex) |
+|---|---|
+| ![XCP-ng pool](docs/screenshots/xcp-pool.png) | ![Networking](docs/screenshots/xcp-networking.png) |
+| **Xen Orchestra backups** | **Proxmox VE backups** |
+| ![Xen Orchestra backups](docs/screenshots/xo-backups.png) | ![Proxmox VE backups](docs/screenshots/pve-backups.png) |
+| **Proxmox VE snapshots** | |
+| ![Proxmox VE snapshots](docs/screenshots/pve-snapshots.png) | |
+
+Screenshots taken with sample data (no real infrastructure).
 
 ### Feature guide
 
@@ -173,8 +183,6 @@ BSD-2-Clause — see [LICENSE](LICENSE). © 2026 inXpire S.r.l.
 
 ## Italiano
 
-### Executive summary
-
 **inXpire Hypervisor Control** gestisce l'infrastruttura di virtualizzazione da un'unica applicazione desktop veloce, senza browser e senza installare nulla sui server.
 
 - **Una console per due piattaforme.** I pool XCP-ng / XenServer e i cluster Proxmox VE stanno uno accanto all'altro nello stesso albero, con le stesse tab e le stesse azioni.
@@ -185,6 +193,18 @@ BSD-2-Clause — see [LICENSE](LICENSE). © 2026 inXpire S.r.l.
 - **Open source.** Licenza BSD-2-Clause. L'app parla solo con le API pubbliche di XAPI, Xen Orchestra e Proxmox VE.
 
 È realizzata da [inXpire](https://www.inxpire.it) per il proprio lavoro quotidiano di amministrazione sistemi e condivisa con la comunità.
+
+### Screenshot
+
+| Pool XCP-ng | Reti (velocità / duplex delle schede) |
+|---|---|
+| ![Pool XCP-ng](docs/screenshots/xcp-pool.png) | ![Reti](docs/screenshots/xcp-networking.png) |
+| **Backup Xen Orchestra** | **Backup Proxmox VE** |
+| ![Backup Xen Orchestra](docs/screenshots/xo-backups.png) | ![Backup Proxmox VE](docs/screenshots/pve-backups.png) |
+| **Snapshot Proxmox VE** | |
+| ![Snapshot Proxmox VE](docs/screenshots/pve-snapshots.png) | |
+
+Screenshot realizzati con dati di esempio (nessuna infrastruttura reale).
 
 ### Guida alle funzioni
 
@@ -329,3 +349,16 @@ L'app è solo un client di rete di queste API: non ne include né collega il cod
 ### Licenza
 
 BSD-2-Clause — vedi [LICENSE](LICENSE). © 2026 inXpire S.r.l.
+
+---
+
+### ⬇ Download — version 0.9.15
+
+| Platform / Piattaforma | Direct link / Link diretto |
+|---|---|
+| Debian / Ubuntu (amd64) | [inxpire-xcp-control_0.9.15_amd64.deb](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.15/inxpire-xcp-control_0.9.15_amd64.deb) |
+| macOS (Apple Silicon + Intel) | [inXpire-Hypervisor-Control-0.9.15.dmg](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.15/inXpire-Hypervisor-Control-0.9.15.dmg) |
+| Windows (x64) | [inxpire-xcp-control.exe](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.15/inxpire-xcp-control.exe) |
+| Checksums | [SHA256SUMS.txt](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.15/SHA256SUMS.txt) |
+
+All versions / Tutte le versioni: [Releases](https://github.com/cybercecco/hypervisor-control/releases)
