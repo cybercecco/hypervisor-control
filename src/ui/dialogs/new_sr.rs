@@ -42,7 +42,7 @@ pub fn render_new_sr_dialog(
 
     let mut action = NewSrAction::None;
 
-    Window::new("New Storage Repository (SR) Wizard - inXpire xcp control")
+    Window::new("New Storage Repository (SR) Wizard - inXpire Hypervisor Control")
         .collapsible(false)
         .resizable(false)
         .default_width(460.0)

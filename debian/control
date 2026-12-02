@@ -8,6 +8,6 @@ Standards-Version: 4.6.2
 Package: inxpire-xcp-control
 Architecture: any
 Depends: ${shlibs:Depends}, ${misc:Depends}
-Description: inXpire xcp control - Cross-platform management console for XCP-ng & XenServer
- inXpire xcp control is a modern, high-performance desktop management
+Description: inXpire Hypervisor Control - Cross-platform management console for XCP-ng, XenServer and Proxmox VE
+ inXpire Hypervisor Control is a modern, high-performance desktop management
  console for XCP-ng and Citrix Hypervisor (XenServer) virtualization pools.

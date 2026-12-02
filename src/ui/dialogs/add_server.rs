@@ -127,7 +127,7 @@ pub fn render_add_server_dialog(
 
     let mut action = AddServerAction::None;
 
-    Window::new("🌐 Connect to a Pool / Server - inXpire xcp control")
+    Window::new("🌐 Connect to a Pool / Server - inXpire Hypervisor Control")
         .collapsible(false)
         .resizable(false)
         .default_width(480.0)

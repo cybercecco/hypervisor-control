@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# inXpire xcp control - macOS Application Bundle (.app) & DMG Builder
+# inXpire Hypervisor Control - macOS Application Bundle (.app) & DMG Builder
 # Packages the Rust application into a native macOS bundle and distributable DMG.
 # ==============================================================================
 
@@ -10,13 +10,13 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 # Single source of truth: the version in Cargo.toml
 VERSION="$(sed -n 's/^version *= *"\(.*\)"/\1/p' "${SCRIPT_DIR}/../../Cargo.toml" | head -1)"
-BUNDLE_NAME="inXpire xcp control.app"
-DMG_NAME="inXpire-xcp-control-${VERSION}.dmg"
+BUNDLE_NAME="inXpire Hypervisor Control.app"
+DMG_NAME="inXpire-Hypervisor-Control-${VERSION}.dmg"
 OUTPUT_DIR="${APP_ROOT}/target/macos"
 BUNDLE_DIR="${OUTPUT_DIR}/${BUNDLE_NAME}"
 DMG_STAGING="${OUTPUT_DIR}/dmg_staging"
 
-echo "=== Building inXpire xcp control macOS Application Bundle ==="
+echo "=== Building inXpire Hypervisor Control macOS Application Bundle ==="
 
 # 1. Compile a universal (Apple Silicon + Intel) release binary
 #    Requires: rustup target add aarch64-apple-darwin x86_64-apple-darwin
@@ -52,7 +52,7 @@ chmod 755 "${BUNDLE_DIR}/Contents/MacOS/inxpire-xcp-control"
 
 # License notices inside the bundle (XenAdmin's BSD-2-Clause requires them in binary distributions)
 mkdir -p "${BUNDLE_DIR}/Contents/Resources"
-cp "${SCRIPT_DIR}/../../LICENSE" "${SCRIPT_DIR}/../../LICENSES/XenAdmin-BSD-2-Clause.txt" "${SCRIPT_DIR}/../../THIRD-PARTY-NOTICES.md" "${BUNDLE_DIR}/Contents/Resources/"
+cp "${SCRIPT_DIR}/../../LICENSE" "${SCRIPT_DIR}/../../LICENSES/XenAdmin-BSD-2-Clause.txt" "${SCRIPT_DIR}/../../THIRD-PARTY-NOTICES.md" "${SCRIPT_DIR}/../../CREDITS.md" "${BUNDLE_DIR}/Contents/Resources/"
 
 # 4. Copy Info.plist and PkgInfo
 sed "s#<string>0\.[0-9.]*</string><!--version-->#<string>${VERSION}</string>#" "${SCRIPT_DIR}/Info.plist" > "${BUNDLE_DIR}/Contents/Info.plist"
@@ -91,7 +91,7 @@ if command -v hdiutil >/dev/null 2>&1; then
     ln -s /Applications "${DMG_STAGING}/Applications"
 
     hdiutil create \
-        -volname "inXpire xcp control" \
+        -volname "inXpire Hypervisor Control" \
         -srcfolder "${DMG_STAGING}" \
         -ov \
         -format UDZO \
@@ -114,11 +114,11 @@ if command -v hdiutil >/dev/null 2>&1; then
     fi
 else
     echo "Notice: 'hdiutil' command not available (non-macOS host)."
-    echo "Compressing bundle into zip archive: ${OUTPUT_DIR}/inXpire-xcp-control-${VERSION}-macos.zip"
+    echo "Compressing bundle into zip archive: ${OUTPUT_DIR}/inXpire-Hypervisor-Control-${VERSION}-macos.zip"
     cd "${OUTPUT_DIR}"
     if command -v zip >/dev/null 2>&1; then
-        zip -r "inXpire-xcp-control-${VERSION}-macos.zip" "${BUNDLE_NAME}"
+        zip -r "inXpire-Hypervisor-Control-${VERSION}-macos.zip" "${BUNDLE_NAME}"
     else
-        tar -czf "inXpire-xcp-control-${VERSION}-macos.tar.gz" "${BUNDLE_NAME}"
+        tar -czf "inXpire-Hypervisor-Control-${VERSION}-macos.tar.gz" "${BUNDLE_NAME}"
     fi
 fi

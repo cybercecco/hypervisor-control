@@ -141,7 +141,7 @@ fn main() {
     app.show_about_dialog = open_about;
 
     let _ = eframe::run_native(
-        "inXpire xcp control",
+        "inXpire Hypervisor Control",
         native_options,
         Box::new(|cc| {
             setup_xcp_theme(&cc.egui_ctx);
@@ -3365,10 +3365,21 @@ impl eframe::App for XcpCenterApp {
                         branding::logo(ui, 56.0);
                         ui.add_space(6.0);
                         ui.heading(branding::PRODUCT_NAME);
-                        ui.label(RichText::new("XCP-ng / XenServer management console — Windows, Linux, macOS").strong().color(branding::BLUE));
+                        ui.label(RichText::new("XCP-ng / XenServer and Proxmox VE management console — Windows, Linux, macOS").strong().color(branding::BLUE));
                         ui.label(format!("Version {} (Rust / egui)", branding::VERSION));
-                        ui.label(RichText::new(format!("© {} — based on XCP-ng Center (BSD-2-Clause)", branding::COMPANY)).size(11.0).color(Color32::GRAY));
+                        ui.label(RichText::new(format!("© {} — inspired by XCP-ng Center (BSD-2-Clause)", branding::COMPANY)).size(11.0).color(Color32::GRAY));
                         ui.hyperlink_to("www.inxpire.it", branding::WEBSITE);
+                        ui.add_space(6.0);
+                        ui.label(RichText::new("Thanks to").size(11.0).color(Color32::GRAY));
+                        ui.horizontal_wrapped(|ui| {
+                            ui.hyperlink_to("XCP-ng Center", "https://github.com/xcp-ng/xenadmin");
+                            ui.label("·");
+                            ui.hyperlink_to("XCP-ng", "https://xcp-ng.org");
+                            ui.label("·");
+                            ui.hyperlink_to("Xen Orchestra", "https://xen-orchestra.com");
+                            ui.label("·");
+                            ui.hyperlink_to("Proxmox VE", "https://www.proxmox.com/en/products/proxmox-virtual-environment/overview");
+                        });
                         ui.add_space(8.0);
                         ui.separator();
                         ui.add_space(8.0);
@@ -3425,7 +3436,7 @@ impl eframe::App for XcpCenterApp {
             if self.frame_count >= 15 && self.start_time.elapsed() >= std::time::Duration::from_millis(500) {
                 #[cfg(target_os = "windows")]
                 {
-                    match capture_window("inXpire xcp control", target) {
+                    match capture_window("inXpire Hypervisor Control", target) {
                         Ok(()) => {
                             eprintln!("Successfully captured and saved window screenshot to {:?}", target);
                             std::process::exit(0);

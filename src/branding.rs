@@ -3,7 +3,7 @@
 use egui::{Color32, TextureHandle, TextureOptions};
 use std::sync::OnceLock;
 
-pub const PRODUCT_NAME: &str = "inXpire xcp control";
+pub const PRODUCT_NAME: &str = "inXpire Hypervisor Control";
 pub const COMPANY: &str = "inXpire S.r.l.";
 pub const WEBSITE: &str = "https://www.inxpire.it";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

@@ -1,9 +1,9 @@
 # ==============================================================================
-# inXpire xcp control - Multiplatform Distribution Packager (PowerShell)
+# inXpire Hypervisor Control - Multiplatform Distribution Packager (PowerShell)
 # Generates native distribution packages:
 #   1. Debian/Ubuntu (.deb) package: target/debian/inxpire-xcp-control_0.1.0_amd64.deb
-#   2. macOS Application (.app) bundle: target/macos/inXpire xcp control.app
-#   3. macOS Disk Image (.dmg) & Zip archive: target/macos/inXpire-xcp-control-0.1.0.dmg
+#   2. macOS Application (.app) bundle: target/macos/inXpire Hypervisor Control.app
+#   3. macOS Disk Image (.dmg) & Zip archive: target/macos/inXpire-Hypervisor-Control-0.1.0.dmg
 # ==============================================================================
 param(
     [string]$Target = "all"
@@ -18,7 +18,7 @@ $Arch = "amd64"
 $DebFileName = "${PackageName}_${Version}_${Arch}.deb"
 
 Write-Host "==========================================================" -ForegroundColor Cyan
-Write-Host "  inXpire xcp control - Multiplatform Release Packager    " -ForegroundColor Cyan
+Write-Host "  inXpire Hypervisor Control - Multiplatform Release Packager    " -ForegroundColor Cyan
 Write-Host "  Version: $Version                                        " -ForegroundColor Cyan
 Write-Host "==========================================================" -ForegroundColor Cyan
 
@@ -141,11 +141,11 @@ License: Apache-2.0 or MIT
 if ($Target -eq "all" -or $Target -eq "macos") {
     Write-Host "`n[3/4] Assembling macOS Application Bundle and Disk Image..." -ForegroundColor Yellow
     $MacOutDir = Join-Path $AppRoot "target/macos"
-    $BundleName = "inXpire xcp control.app"
+    $BundleName = "inXpire Hypervisor Control.app"
     $BundleDir = Join-Path $MacOutDir $BundleName
     $DmgStaging = Join-Path $MacOutDir "dmg_staging"
-    $ZipPath = Join-Path $MacOutDir "inXpire-xcp-control-$Version-macos.zip"
-    $DmgPath = Join-Path $MacOutDir "inXpire-xcp-control-$Version.dmg"
+    $ZipPath = Join-Path $MacOutDir "inXpire-Hypervisor-Control-$Version-macos.zip"
+    $DmgPath = Join-Path $MacOutDir "inXpire-Hypervisor-Control-$Version.dmg"
 
     if (Test-Path $BundleDir) { Remove-Item -Recurse -Force $BundleDir }
     if (Test-Path $DmgStaging) { Remove-Item -Recurse -Force $DmgStaging }
@@ -169,9 +169,9 @@ if ($Target -eq "all" -or $Target -eq "macos") {
     New-Item -ItemType Directory -Force -Path "$DmgStaging" | Out-Null
     Copy-Item -Recurse "$BundleDir" "$DmgStaging/$BundleName" -Force
     $ReadmeDmg = @"
-inXpire xcp control v$Version (macOS Universal)
+inXpire Hypervisor Control v$Version (macOS Universal)
 -----------------------------------------------
-To install: Drag 'inXpire xcp control.app' to your Applications folder.
+To install: Drag 'inXpire Hypervisor Control.app' to your Applications folder.
 To launch: Double-click from Applications or Spotlight.
 "@
     Set-Content -Path "$DmgStaging/ReadMe.txt" -Value $ReadmeDmg -Encoding UTF8
@@ -195,8 +195,8 @@ To launch: Double-click from Applications or Spotlight.
 Write-Host "`n[4/4] Generating cryptographic checksum manifest..." -ForegroundColor Yellow
 $ManifestFile = Join-Path $AppRoot "target/SHA256SUMS.txt"
 $DebPath = Join-Path $AppRoot "target/debian/$DebFileName"
-$DmgPathItem = Join-Path $AppRoot "target/macos/inXpire-xcp-control-$Version.dmg"
-$ZipPathItem = Join-Path $AppRoot "target/macos/inXpire-xcp-control-$Version-macos.zip"
+$DmgPathItem = Join-Path $AppRoot "target/macos/inXpire-Hypervisor-Control-$Version.dmg"
+$ZipPathItem = Join-Path $AppRoot "target/macos/inXpire-Hypervisor-Control-$Version-macos.zip"
 
 $ItemsToHash = @($DebPath, $DmgPathItem, $ZipPathItem, $ReleaseExe)
 

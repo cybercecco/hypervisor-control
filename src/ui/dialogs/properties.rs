@@ -344,7 +344,7 @@ fn render_page_general(ui: &mut Ui, dialog: &mut PropertiesDialog) {
     ui.label(RichText::new("General").strong().size(14.0).color(Color32::from_rgb(20, 30, 45)));
     ui.add_space(4.0);
     ui.label(
-        RichText::new("inXpire xcp control provides several methods for labelling and organizing your resources. By using features such as folders and tags you can quickly group and manage resources across your connected servers.")
+        RichText::new("inXpire Hypervisor Control provides several methods for labelling and organizing your resources. By using features such as folders and tags you can quickly group and manage resources across your connected servers.")
             .size(11.5)
             .color(Color32::from_rgb(90, 100, 115)),
     );

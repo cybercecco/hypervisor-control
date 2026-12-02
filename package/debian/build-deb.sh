@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# inXpire xcp control - Debian (.deb) Package Builder
+# inXpire Hypervisor Control - Debian (.deb) Package Builder
 # Builds a standard Debian/Ubuntu binary package for amd64 architecture.
 # ==============================================================================
 
@@ -18,7 +18,7 @@ DEB_NAME="${PACKAGE_NAME}_${VERSION}_${ARCH}.deb"
 OUTPUT_DIR="${APP_ROOT}/target/debian"
 STAGING_DIR="${OUTPUT_DIR}/staging"
 
-echo "=== Building inXpire xcp control Debian Package (${DEB_NAME}) ==="
+echo "=== Building inXpire Hypervisor Control Debian Package (${DEB_NAME}) ==="
 
 # 1. Compile release binary (always: cargo is incremental, and a stale binary
 #    would ship with an old version number)
@@ -79,7 +79,7 @@ Copyright: 2026 inXpire S.r.l.
            Cloud Software Group, Inc.
            Citrix Systems, Inc.
 License: BSD-2-Clause
- inXpire xcp control is distributed under the BSD-2-Clause license
+ inXpire Hypervisor Control is distributed under the BSD-2-Clause license
  (Copyright (c) 2026 inXpire S.r.l.). It is derived from XCP-ng Center /
  XenAdmin, whose notices follow.
  .
@@ -96,6 +96,7 @@ COPYRIGHT_EOF
 } > "${STAGING_DIR}/usr/share/doc/${PACKAGE_NAME}/copyright"
 install -m644 "${APP_ROOT}/LICENSE" "${STAGING_DIR}/usr/share/doc/${PACKAGE_NAME}/LICENSE"
 install -m644 "${APP_ROOT}/THIRD-PARTY-NOTICES.md" "${STAGING_DIR}/usr/share/doc/${PACKAGE_NAME}/THIRD-PARTY-NOTICES.md"
+install -m644 "${APP_ROOT}/CREDITS.md" "${STAGING_DIR}/usr/share/doc/${PACKAGE_NAME}/CREDITS.md"
 chmod 644 "${STAGING_DIR}/usr/share/doc/${PACKAGE_NAME}/copyright"
 
 # 7. Build .deb package

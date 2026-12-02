@@ -25,7 +25,7 @@ trap 'rm -f "${SIGNED}"' EXIT
 osslsigncode sign \
     -pkcs12 "${INXPIRE_WIN_CERT}" \
     -readpass "${INXPIRE_WIN_CERT_PASS_FILE}" \
-    -n "inXpire xcp control" \
+    -n "inXpire Hypervisor Control" \
     -i "https://www.inxpire.it" \
     -h sha256 \
     -ts "${TS_URL}" \

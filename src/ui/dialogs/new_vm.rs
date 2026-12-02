@@ -19,7 +19,7 @@ impl Default for NewVmDialog {
             is_open: false,
             template: "Ubuntu 22.04 LTS (x86_64)".into(),
             name: "new-virtual-machine".into(),
-            description: "Created via inXpire xcp control Wizard".into(),
+            description: "Created via inXpire Hypervisor Control Wizard".into(),
             vcpus: 4,
             memory_gb: 8,
             disk_gb: 50,
@@ -45,7 +45,7 @@ pub fn render_new_vm_dialog(
 
     let mut action = NewVmAction::None;
 
-    Window::new("New VM Wizard - inXpire xcp control")
+    Window::new("New VM Wizard - inXpire Hypervisor Control")
         .collapsible(false)
         .resizable(false)
         .default_width(480.0)

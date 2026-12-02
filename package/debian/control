@@ -5,8 +5,8 @@ Priority: optional
 Architecture: amd64
 Maintainer: inXpire Team <support@inxpire.net>
 Depends: libc6 (>= 2.31), libssl3 | libssl3t64, libx11-6, libxcursor1, libxrandr2, libxi6, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libvulkan1 | libgl1
-Description: inXpire xcp control - Cross-platform management console for XCP-ng & XenServer
- inXpire xcp control is a modern, high-performance desktop management
+Description: inXpire Hypervisor Control - Cross-platform management console for XCP-ng, XenServer and Proxmox VE
+ inXpire Hypervisor Control is a modern, high-performance desktop management
  console for XCP-ng and Citrix Hypervisor (XenServer) virtualization pools.
  Features include XenAPI JSON-RPC communication, real-time performance telemetry,
  DMC memory controls, virtual machine power lifecycle, and interactive consoles.

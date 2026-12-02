@@ -1,4 +1,4 @@
-# Packaging Guide: inXpire xcp control
+# Packaging Guide: inXpire Hypervisor Control
 
 This directory contains the packaging specifications, configuration files, and automation scripts to build native distribution packages for **Debian/Ubuntu (`.deb`)** and **macOS (`.app` / `.dmg`)**.
 
@@ -46,12 +46,12 @@ sudo apt install ./target/debian/inxpire-xcp-control_0.1.0_amd64.deb
 ## 2. macOS (`.app` Bundle & `.dmg` Disk Image)
 
 ### Package Information
-- **Bundle Name:** `inXpire xcp control.app`
+- **Bundle Name:** `inXpire Hypervisor Control.app`
 - **Bundle ID:** `com.inxpire.xcp-control`
 - **Version:** `0.1.0`
 - **Target Architectures:** Universal (`x86_64` Intel + `aarch64` Apple Silicon)
-- **Output Bundle:** `target/macos/inXpire xcp control.app`
-- **Output DMG:** `target/macos/inXpire-xcp-control-0.1.0.dmg`
+- **Output Bundle:** `target/macos/inXpire Hypervisor Control.app`
+- **Output DMG:** `target/macos/inXpire-Hypervisor-Control-0.1.0.dmg`
 
 ### Prerequisites (macOS)
 - Xcode Command Line Tools (`xcode-select --install`)
@@ -69,8 +69,8 @@ powershell -ExecutionPolicy Bypass -File package/build-packages.ps1 -Target maco
 ```
 
 ### Installation
-- Double-click `inXpire-xcp-control-0.1.0.dmg`
-- Drag `inXpire xcp control.app` into the `Applications` folder shortcut
+- Double-click `inXpire-Hypervisor-Control-0.1.0.dmg`
+- Drag `inXpire Hypervisor Control.app` into the `Applications` folder shortcut
 - Launch directly from Finder, Spotlight, or Launchpad.
 
 ---

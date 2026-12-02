@@ -1041,7 +1041,7 @@ fn handle_op(cmd: XenCommand, sess: &String, url: &String, event_tx: &Sender<Xen
                     req_counter += 1;
                     let mut rec = serde_json::Map::new();
                     rec.insert("name_label".into(), serde_json::Value::String(name.clone()));
-                    rec.insert("name_description".into(), serde_json::Value::String("Created by inXpire xcp control".into()));
+                    rec.insert("name_description".into(), serde_json::Value::String("Created by inXpire Hypervisor Control".into()));
                     rec.insert("SR".into(), serde_json::Value::String(sr_ref));
                     rec.insert("virtual_size".into(), serde_json::Value::String(size_bytes.to_string()));
                     rec.insert("type".into(), serde_json::Value::String("user".into()));
@@ -2782,7 +2782,7 @@ fn attempt_login(
             serde_json::Value::String(user.into()),
             serde_json::Value::String(pass.into()),
             serde_json::Value::String("1.3".into()),
-            serde_json::Value::String("inXpire xcp control".into()),
+            serde_json::Value::String("inXpire Hypervisor Control".into()),
         ],
         id: req_id,
     };

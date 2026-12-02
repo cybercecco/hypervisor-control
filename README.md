@@ -1,6 +1,8 @@
-# Hypervisor Control
+# inXpire Hypervisor Control
 
-**inXpire xcp control** — a native desktop console for **XCP-ng / XenServer** pools and **Proxmox VE** clusters, written in Rust ([egui](https://github.com/emilk/egui)). Linux, Windows and macOS.
+![inXpire Hypervisor Control](assets/inxpire-logo.png)
+
+A native desktop console for **XCP-ng / XenServer** pools and **Proxmox VE** clusters, written in Rust ([egui](https://github.com/emilk/egui)). Linux, Windows and macOS.
 
 [English](#english) · [Italiano](#italiano)
 
@@ -53,7 +55,7 @@ Ready-made packages are on the **[Releases](../../releases)** page:
 | Platform | File | Notes |
 |---|---|---|
 | Debian / Ubuntu (amd64) | `inxpire-xcp-control_<version>_amd64.deb` | `sudo apt install ./inxpire-xcp-control_<version>_amd64.deb` |
-| macOS (Apple Silicon + Intel) | `inXpire-xcp-control-<version>.dmg` | Ad-hoc signed, not notarized: the first time, right-click the app → *Open*. |
+| macOS (Apple Silicon + Intel) | `inXpire-Hypervisor-Control-<version>.dmg` | Ad-hoc signed, not notarized: the first time, right-click the app → *Open*. |
 | Windows (x64) | `inxpire-xcp-control.exe` | Not code-signed: SmartScreen asks for confirmation (*More info → Run anyway*). Cross-compiled; less tested than Linux and macOS. |
 
 ### Build from source
@@ -74,13 +76,15 @@ Tested on real XCP-ng pools with Xen Orchestra and on a Proxmox VE test cluster,
 
 ### Credits
 
-- **[XCP-ng Center](https://github.com/xcp-ng/xenadmin)** by the [XCP-ng](https://github.com/xcp-ng) project — the inspiration for this project: its layout, workflows and many behaviours were the reference. Thank you to the XCP-ng team and community.
-- **XenAdmin / XenCenter** by Citrix Systems / Cloud Software Group, from which XCP-ng Center derives. Its BSD-2-Clause license is included in [LICENSES/XenAdmin-BSD-2-Clause.txt](LICENSES/XenAdmin-BSD-2-Clause.txt).
-- **[Xen Orchestra](https://github.com/vatesfr/xen-orchestra)** by Vates — the backup integration uses its JSON-RPC API.
-- **[Proxmox VE](https://www.proxmox.com/)** and Proxmox Backup Server.
+Thanks to the projects this app builds on — full details, licenses and the documentation used are in [CREDITS.md](CREDITS.md):
+
+- **[XCP-ng Center](https://github.com/xcp-ng/xenadmin)** (BSD-2-Clause) — the inspiration and reference for layout and workflows; derives from Citrix XenCenter / XenAdmin. Its license is kept in [LICENSES/XenAdmin-BSD-2-Clause.txt](LICENSES/XenAdmin-BSD-2-Clause.txt).
+- **[XCP-ng](https://xcp-ng.org)** (Xen: GPL-2.0, XAPI: LGPL-2.1 with linking exception) — managed through the XAPI JSON-RPC interface.
+- **[Xen Orchestra](https://xen-orchestra.com)** by Vates ([source](https://github.com/vatesfr/xen-orchestra), AGPL-3.0-or-later) — backup integration through its JSON-RPC API.
+- **[Proxmox VE](https://www.proxmox.com/en/products/proxmox-virtual-environment/overview)** and **[Proxmox Backup Server](https://www.proxmox.com/en/products/proxmox-backup-server/overview)** (AGPL-3.0) — managed through the Proxmox VE REST API.
 - Rust crates listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md); a patched copy of `egui-winit` is in `vendor/` (see `vendor/egui-winit/PATCH.md`).
 
-This project is independent and not affiliated with XCP-ng, Vates, Citrix / Cloud Software Group or Proxmox Server Solutions. All trademarks belong to their owners.
+This app is only a network client of those APIs: it does not include or link their code, so their GPL / LGPL / AGPL licenses do not apply to it. It is independent and not affiliated with XCP-ng, Vates, Citrix / Cloud Software Group or Proxmox Server Solutions. All trademarks belong to their owners.
 
 ### License
 
@@ -125,7 +129,7 @@ I pacchetti pronti sono nella pagina **[Releases](../../releases)**:
 | Piattaforma | File | Note |
 |---|---|---|
 | Debian / Ubuntu (amd64) | `inxpire-xcp-control_<versione>_amd64.deb` | `sudo apt install ./inxpire-xcp-control_<versione>_amd64.deb` |
-| macOS (Apple Silicon + Intel) | `inXpire-xcp-control-<versione>.dmg` | Firma ad-hoc, non notarizzata: la prima volta clic destro sull'app → *Apri*. |
+| macOS (Apple Silicon + Intel) | `inXpire-Hypervisor-Control-<versione>.dmg` | Firma ad-hoc, non notarizzata: la prima volta clic destro sull'app → *Apri*. |
 | Windows (x64) | `inxpire-xcp-control.exe` | Senza firma: SmartScreen chiede conferma (*Ulteriori informazioni → Esegui comunque*). Compilato da Linux, meno collaudato di Linux e macOS. |
 
 ### Compilare dai sorgenti
@@ -146,13 +150,15 @@ Provata su pool XCP-ng reali con Xen Orchestra e su un cluster Proxmox VE di tes
 
 ### Ringraziamenti
 
-- **[XCP-ng Center](https://github.com/xcp-ng/xenadmin)** del progetto [XCP-ng](https://github.com/xcp-ng) — la fonte di ispirazione di questo progetto: impostazione, flussi di lavoro e molti comportamenti sono stati il riferimento. Grazie al team e alla comunità di XCP-ng.
-- **XenAdmin / XenCenter** di Citrix Systems / Cloud Software Group, da cui XCP-ng Center deriva. La sua licenza BSD-2-Clause è inclusa in [LICENSES/XenAdmin-BSD-2-Clause.txt](LICENSES/XenAdmin-BSD-2-Clause.txt).
-- **[Xen Orchestra](https://github.com/vatesfr/xen-orchestra)** di Vates — l'integrazione dei backup usa le sue API JSON-RPC.
-- **[Proxmox VE](https://www.proxmox.com/)** e Proxmox Backup Server.
+Grazie ai progetti su cui si basa questa app — dettagli, licenze e documentazione usata sono in [CREDITS.md](CREDITS.md):
+
+- **[XCP-ng Center](https://github.com/xcp-ng/xenadmin)** (BSD-2-Clause) — fonte di ispirazione e riferimento per impostazione e flussi di lavoro; deriva da Citrix XenCenter / XenAdmin. La sua licenza è conservata in [LICENSES/XenAdmin-BSD-2-Clause.txt](LICENSES/XenAdmin-BSD-2-Clause.txt).
+- **[XCP-ng](https://xcp-ng.org)** (Xen: GPL-2.0, XAPI: LGPL-2.1 con eccezione di linking) — gestito tramite l'interfaccia XAPI JSON-RPC.
+- **[Xen Orchestra](https://xen-orchestra.com)** di Vates ([sorgenti](https://github.com/vatesfr/xen-orchestra), AGPL-3.0-or-later) — integrazione dei backup tramite le sue API JSON-RPC.
+- **[Proxmox VE](https://www.proxmox.com/en/products/proxmox-virtual-environment/overview)** e **[Proxmox Backup Server](https://www.proxmox.com/en/products/proxmox-backup-server/overview)** (AGPL-3.0) — gestiti tramite le API REST di Proxmox VE.
 - Le librerie Rust elencate in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md); una copia modificata di `egui-winit` è in `vendor/` (vedi `vendor/egui-winit/PATCH.md`).
 
-Progetto indipendente, non affiliato a XCP-ng, Vates, Citrix / Cloud Software Group o Proxmox Server Solutions. I marchi appartengono ai rispettivi proprietari.
+L'app è solo un client di rete di queste API: non ne include né collega il codice, quindi le licenze GPL / LGPL / AGPL non si applicano. Progetto indipendente, non affiliato a XCP-ng, Vates, Citrix / Cloud Software Group o Proxmox Server Solutions. I marchi appartengono ai rispettivi proprietari.
 
 ### Licenza
 

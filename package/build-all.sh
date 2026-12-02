@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# inXpire xcp control - Multiplatform Packaging Automation
+# inXpire Hypervisor Control - Multiplatform Packaging Automation
 # Detects host OS and dispatches packaging for Debian (.deb) or macOS (.dmg)
 # ==============================================================================
 

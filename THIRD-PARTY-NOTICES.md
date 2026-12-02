@@ -1,6 +1,6 @@
 # Third-party notices
 
-inXpire xcp control (BSD-2-Clause, see `LICENSE`) is built with the open-source Rust crates below (all target platforms, generated from `cargo metadata`).
+inXpire Hypervisor Control (BSD-2-Clause, see `LICENSE`) is built with the open-source Rust crates below (all target platforms, generated from `cargo metadata`).
 Each crate is used under its stated license; full texts are in each crate's source on crates.io.
 
 Derived work: XCP-ng Center / XenAdmin — BSD-2-Clause, see `LICENSES/XenAdmin-BSD-2-Clause.txt`.

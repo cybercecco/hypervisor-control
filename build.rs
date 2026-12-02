@@ -9,8 +9,8 @@ fn main() {
     }
     let mut res = winresource::WindowsResource::new();
     res.set_icon("assets/icon.ico")
-        .set("ProductName", "inXpire xcp control")
-        .set("FileDescription", "inXpire xcp control - XCP-ng management console")
+        .set("ProductName", "inXpire Hypervisor Control")
+        .set("FileDescription", "inXpire Hypervisor Control - XCP-ng and Proxmox VE management console")
         .set("CompanyName", "inXpire S.r.l.")
         .set("LegalCopyright", "inXpire S.r.l.");
     if let Err(e) = res.compile() {

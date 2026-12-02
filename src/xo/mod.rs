@@ -887,7 +887,7 @@ fn worker(rx: Receiver<XoCommand>, tx: Sender<XoEvent>, shared_cfg: std::sync::A
                         if cfg.token.is_none() {
                             match r.call(
                                 "token.create",
-                                json!({ "description": "inXpire xcp control (temporary session)", "expiresIn": TEMP_TOKEN_LIFETIME }),
+                                json!({ "description": "inXpire Hypervisor Control (temporary session)", "expiresIn": TEMP_TOKEN_LIFETIME }),
                             ) {
                                 Ok(v) => {
                                     if let Some(t) = v.as_str() {

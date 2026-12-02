@@ -1,4 +1,4 @@
-inXpire xcp control is derived from XCP-ng Center / XenAdmin
+inXpire Hypervisor Control is derived from XCP-ng Center / XenAdmin
 (https://github.com/xcp-ng/xenadmin), distributed under the following terms.
 
 Copyright (c) 2023 XCP-ng Project
