@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=inXpire xcp control
+GenericName=Virtualization Management Console
+Comment=Manage XCP-ng and XenServer Virtualization Pools
+Exec=inxpire-xcp-control %u
+Icon=inxpire-xcp-control
+Terminal=false
+Type=Application
+Categories=System;Emulator;X-Virtualization;
+StartupWMClass=inxpire-xcp-control
+Keywords=xcp;xcp-ng;xenserver;xen;virtualization;vnc;console;

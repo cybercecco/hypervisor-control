@@ -1,0 +1,13 @@
+Source: inxpire-xcp-control
+Section: admin
+Priority: optional
+Maintainer: inXpire Team <support@inxpire.net>
+Build-Depends: debhelper-compat (= 13), cargo, rustc, libx11-dev, libxcursor-dev, libxrandr-dev, libxi-dev, libvulkan-dev, libssl-dev, pkg-config, libxkbcommon-dev, libwayland-dev
+Standards-Version: 4.6.2
+
+Package: inxpire-xcp-control
+Architecture: any
+Depends: ${shlibs:Depends}, ${misc:Depends}
+Description: inXpire xcp control - Cross-platform management console for XCP-ng & XenServer
+ inXpire xcp control is a modern, high-performance desktop management
+ console for XCP-ng and Citrix Hypervisor (XenServer) virtualization pools.

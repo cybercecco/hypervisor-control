@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>inXpire xcp control</string>
+    <key>CFBundleDisplayName</key>
+    <string>inXpire xcp control</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.inxpire.xcp-control</string>
+    <key>CFBundleVersion</key>
+    <string>0.0.0</string><!--version-->
+    <key>CFBundleShortVersionString</key>
+    <string>0.0.0</string><!--version-->
+    <key>CFBundleExecutable</key>
+    <string>inxpire-xcp-control</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>11.0</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSSupportsAutomaticGraphicsSwitching</key>
+    <true/>
+    <key>NSPrincipalClass</key>
+    <string>NSApplication</string>
+    <key>NSHumanReadableCopyright</key>
+    <string>Copyright © 2026 inXpire S.r.l. All rights reserved.</string>
+</dict>
+</plist>

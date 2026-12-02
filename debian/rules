@@ -1,0 +1,10 @@
+#!/usr/bin/make -f
+%:
+	dh $@
+
+override_dh_auto_build:
+	cargo build --release --bin inxpire-xcp-control
+
+override_dh_auto_install:
+	install -D -m 0755 target/release/inxpire-xcp-control debian/inxpire-xcp-control/usr/bin/inxpire-xcp-control
+	install -D -m 0644 package/debian/inxpire-xcp-control.desktop debian/inxpire-xcp-control/usr/share/applications/inxpire-xcp-control.desktop

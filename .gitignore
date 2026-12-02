@@ -1,0 +1,28 @@
+# Build output
+/target/
+
+# Secrets and per-user state (never commit)
+connections.json
+connections.json.*
+known_hosts.json
+master.key
+*.xva
+staging/
+
+# Local toolchain overrides (machine specific paths)
+/.cargo/config.toml
+
+# Work files / scratch at repository root
+/*.png
+!/docs/**
+/*.txt
+/*.ps1
+/*.log
+/shots/
+
+# Editors / OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db

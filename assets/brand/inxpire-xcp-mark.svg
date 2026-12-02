@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+<defs>
+  <linearGradient id="g" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#2A6DB5"/><stop offset="1" stop-color="#123E6E"/>
+  </linearGradient>
+</defs>
+  <path d="M222.2,31.5 Q256.0,12.0 289.8,31.5 L433.5,114.5 Q467.3,134.0 467.3,173.0 L467.3,339.0 Q467.3,378.0 433.5,397.5 L289.8,480.5 Q256.0,500.0 222.2,480.5 L78.5,397.5 Q44.7,378.0 44.7,339.0 L44.7,173.0 Q44.7,134.0 78.5,114.5 Z" fill="url(#g)"/>
+  <polygon points="256.0,60.8 425.0,158.4 425.0,353.6 256.0,451.2 87.0,353.6 87.0,158.4" fill="none" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="6.1" stroke-linejoin="round"/>
+  <circle cx="256.0" cy="60.8" r="13.2" fill="#61B340" stroke="#123E6E" stroke-width="4.1"/>
+  <circle cx="425.0" cy="158.4" r="13.2" fill="#FFFFFF" stroke="#123E6E" stroke-width="4.1"/>
+  <circle cx="425.0" cy="353.6" r="13.2" fill="#61B340" stroke="#123E6E" stroke-width="4.1"/>
+  <circle cx="256.0" cy="451.2" r="13.2" fill="#FFFFFF" stroke="#123E6E" stroke-width="4.1"/>
+  <circle cx="87.0" cy="353.6" r="13.2" fill="#61B340" stroke="#123E6E" stroke-width="4.1"/>
+  <circle cx="87.0" cy="158.4" r="13.2" fill="#FFFFFF" stroke="#123E6E" stroke-width="4.1"/>
+  <polyline points="176.7,162.5 264.1,256.0 176.7,349.5" fill="none" stroke="#61B340" stroke-width="50.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <polyline points="349.5,172.6 286.5,256.0 349.5,339.4" fill="none" stroke="#FFFFFF" stroke-width="40.7" stroke-linecap="round" stroke-linejoin="miter"/>
+</svg>

@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="320" viewBox="0 0 1000 320">
+<defs>
+  <linearGradient id="g" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#2A6DB5"/><stop offset="1" stop-color="#123E6E"/>
+  </linearGradient>
+</defs>
+  <path d="M134.9,26.6 Q155.0,15.0 175.1,26.6 L260.5,75.9 Q280.6,87.5 280.6,110.7 L280.6,209.3 Q280.6,232.5 260.5,244.1 L175.1,293.4 Q155.0,305.0 134.9,293.4 L49.5,244.1 Q29.4,232.5 29.4,209.3 L29.4,110.7 Q29.4,87.5 49.5,75.9 Z" fill="url(#g)"/>
+  <polygon points="155.0,44.0 255.5,102.0 255.5,218.0 155.0,276.0 54.5,218.0 54.5,102.0" fill="none" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="3.6" stroke-linejoin="round"/>
+  <circle cx="155.0" cy="44.0" r="7.9" fill="#61B340" stroke="#123E6E" stroke-width="2.4"/>
+  <circle cx="255.5" cy="102.0" r="7.9" fill="#FFFFFF" stroke="#123E6E" stroke-width="2.4"/>
+  <circle cx="255.5" cy="218.0" r="7.9" fill="#61B340" stroke="#123E6E" stroke-width="2.4"/>
+  <circle cx="155.0" cy="276.0" r="7.9" fill="#FFFFFF" stroke="#123E6E" stroke-width="2.4"/>
+  <circle cx="54.5" cy="218.0" r="7.9" fill="#61B340" stroke="#123E6E" stroke-width="2.4"/>
+  <circle cx="54.5" cy="102.0" r="7.9" fill="#FFFFFF" stroke="#123E6E" stroke-width="2.4"/>
+  <polyline points="107.9,104.4 159.8,160.0 107.9,215.6" fill="none" stroke="#61B340" stroke-width="30.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <polyline points="210.6,110.5 173.1,160.0 210.6,209.5" fill="none" stroke="#FFFFFF" stroke-width="24.2" stroke-linecap="round" stroke-linejoin="miter"/>
+  <text x="350" y="178" font-family="Ubuntu, 'Ubuntu Sans', 'DejaVu Sans', sans-serif" font-size="128" font-weight="700" fill="#1D5A9D">in<tspan fill="#61B340">X</tspan>pire</text>
+  <text x="354" y="262" font-family="Ubuntu, 'Ubuntu Sans', 'DejaVu Sans', sans-serif" font-size="66" font-weight="400" letter-spacing="6" fill="#4A5A6E">xcp control</text>
+  <rect x="318" y="62" width="6" height="210" rx="3" fill="#1D5A9D" opacity="0.85"/>
+</svg>

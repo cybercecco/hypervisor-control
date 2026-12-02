@@ -1,0 +1,116 @@
+name: CI
+
+# Tests, lints, dependency audit and the three packages on every push / PR.
+# Signing runs only when the secrets exist (see package/macos/build-macos.sh
+# and package/windows/sign-exe.sh).
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  checks:
+    name: Test, clippy, audit (Linux)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: System libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libssl-dev pkg-config libxkbcommon-dev libwayland-dev \
+            libx11-dev libxcursor-dev libxrandr-dev libxi-dev fontconfig
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --release
+      - name: Clippy (bug lints are errors)
+        run: cargo clippy --release -- --no-deps -D clippy::correctness -D clippy::suspicious
+      - name: Dependency audit
+        run: |
+          cargo install cargo-audit --locked
+          cargo audit
+      - name: UI glyph coverage
+        run: |
+          cargo fetch
+          python3 scripts/check_glyphs.py
+
+  deb:
+    name: Debian package
+    needs: checks
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libssl-dev pkg-config libxkbcommon-dev libwayland-dev \
+            libx11-dev libxcursor-dev libxrandr-dev libxi-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: bash package/debian/build-deb.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deb
+          path: target/debian/*.deb
+
+  windows:
+    name: Windows exe (cross-compiled)
+    needs: checks
+    runs-on: ubuntu-24.04
+    env:
+      CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER: x86_64-w64-mingw32-gcc
+      CARGO_TARGET_X86_64_PC_WINDOWS_GNU_AR: x86_64-w64-mingw32-ar
+      HAS_WIN_CERT: ${{ secrets.WIN_CERT_B64 != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y mingw-w64 osslsigncode
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-gnu
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --target x86_64-pc-windows-gnu
+      - run: |
+          mkdir -p dist
+          x86_64-w64-mingw32-strip -o dist/inxpire-xcp-control.exe target/x86_64-pc-windows-gnu/release/inxpire-xcp-control.exe
+          cp LICENSE THIRD-PARTY-NOTICES.md LICENSES/XenAdmin-BSD-2-Clause.txt dist/
+      - name: Authenticode signature (only if the certificate secret is set)
+        if: env.HAS_WIN_CERT == 'true'
+        env:
+          WIN_CERT_B64: ${{ secrets.WIN_CERT_B64 }}
+          WIN_CERT_PASS: ${{ secrets.WIN_CERT_PASS }}
+        run: |
+          umask 077
+          echo "$WIN_CERT_B64" | base64 -d > "$RUNNER_TEMP/cert.pfx"
+          printf '%s' "$WIN_CERT_PASS" > "$RUNNER_TEMP/cert.pass"
+          INXPIRE_WIN_CERT="$RUNNER_TEMP/cert.pfx" INXPIRE_WIN_CERT_PASS_FILE="$RUNNER_TEMP/cert.pass" \
+            bash package/windows/sign-exe.sh dist/inxpire-xcp-control.exe
+          rm -f "$RUNNER_TEMP/cert.pfx" "$RUNNER_TEMP/cert.pass"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/
+
+  macos:
+    name: macOS universal dmg
+    needs: checks
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      # Developer ID signing / notarization need a keychain with the certificate:
+      # set INXPIRE_MAC_SIGN_IDENTITY and INXPIRE_NOTARY_PROFILE in that setup step.
+      - run: bash package/macos/build-macos.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: target/macos/*.dmg

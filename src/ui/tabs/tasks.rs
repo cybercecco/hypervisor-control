@@ -1,0 +1,74 @@
+use egui::{Color32, RichText, ScrollArea, Ui};
+use crate::model::{ClusterState, TaskStatus};
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum TasksAction {
+    None,
+    CancelTask(String),
+}
+
+pub fn render_tasks_tab(ui: &mut Ui, state: &ClusterState) -> TasksAction {
+    let mut action = TasksAction::None;
+
+    ScrollArea::vertical().show(ui, |ui| {
+        ui.heading(RichText::new("XenAPI Active & Recent Tasks").size(15.0).color(Color32::from_rgb(25, 35, 50)));
+        ui.add_space(4.0);
+        ui.separator();
+        ui.add_space(8.0);
+
+        egui::Grid::new("tasks_table_grid")
+            .num_columns(7)
+            .spacing([18.0, 8.0])
+            .striped(true)
+            .show(ui, |ui| {
+                ui.label(RichText::new("Task Name").strong().color(Color32::from_rgb(40, 50, 65)));
+                ui.label(RichText::new("Description").strong().color(Color32::from_rgb(40, 50, 65)));
+                ui.label(RichText::new("Status").strong().color(Color32::from_rgb(40, 50, 65)));
+                ui.label(RichText::new("Progress").strong().color(Color32::from_rgb(40, 50, 65)));
+                ui.label(RichText::new("Started").strong().color(Color32::from_rgb(40, 50, 65)));
+                ui.label(RichText::new("Estimated end").strong().color(Color32::from_rgb(40, 50, 65)));
+                ui.label(RichText::new("Action").strong().color(Color32::from_rgb(40, 50, 65)));
+                ui.end_row();
+
+                for task in &state.tasks {
+                    ui.label(&task.name_label);
+                    ui.label(&task.name_description);
+
+                    let (status_text, status_color) = match task.status {
+                        TaskStatus::Success => ("Success", Color32::from_rgb(20, 160, 60)),
+                        TaskStatus::Failure => ("Failure", Color32::from_rgb(210, 45, 45)),
+                        TaskStatus::Pending => ("Running", Color32::from_rgb(0, 102, 204)),
+                        TaskStatus::Cancelled => ("Cancelled", Color32::GRAY),
+                    };
+                    ui.colored_label(status_color, status_text);
+
+                    let pb = egui::ProgressBar::new(task.progress)
+                        .show_percentage()
+                        .desired_width(110.0);
+                    ui.add(pb);
+
+                    let now = crate::model::now_unix();
+                    match task.created_unix() {
+                        Some(t) if now >= t => ui.label(format!("{} ago", crate::model::human_duration((now - t) as u64))).on_hover_text(&task.created),
+                        _ => ui.label(&task.created),
+                    };
+                    if task.status == TaskStatus::Pending {
+                        // Estimated from elapsed time and progress, like Xen Orchestra
+                        match task.eta_from(now) {
+                            Some(s) => ui.label(format!("in {}", crate::model::human_duration(s))),
+                            None => ui.label(RichText::new("—").color(Color32::GRAY)),
+                        };
+                        if ui.button("❌ Cancel").clicked() {
+                            action = TasksAction::CancelTask(task.opaque_ref.clone());
+                        }
+                    } else {
+                        ui.label("-");
+                        ui.label("-");
+                    }
+                    ui.end_row();
+                }
+            });
+    });
+
+    action
+}

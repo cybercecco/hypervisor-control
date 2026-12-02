@@ -1,0 +1,14 @@
+pub mod add_server;
+pub mod new_vm;
+pub mod new_sr;
+pub mod confirm_delete;
+pub mod properties;
+pub mod ha;
+pub mod cross_pool_copy;
+pub mod trust_cert;
+pub mod xo_files;
+pub mod pve_create;
+pub mod pve_ha;
+pub mod pve_backup_job;
+pub mod pve_files;
+pub mod xo_backup_job;

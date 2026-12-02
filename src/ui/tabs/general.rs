@@ -1,0 +1,311 @@
+use egui::{Color32, RichText, Rounding, ScrollArea, Stroke, Ui};
+use crate::model::{ClusterState, SelectedItem, VmPowerState};
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum GeneralAction {
+    None,
+    OpenProperties { target: SelectedItem, category: &'static str },
+}
+
+pub fn render_general_tab(ui: &mut Ui, state: &ClusterState, selected: &SelectedItem) -> GeneralAction {
+    let mut action = GeneralAction::None;
+
+    ScrollArea::vertical().show(ui, |ui| {
+        match selected {
+            SelectedItem::None | SelectedItem::Pool(_) => {
+                let pool_item = SelectedItem::Pool(state.pool.opaque_ref.clone());
+                render_header_card_with_color(
+                    ui,
+                    "🌐",
+                    &state.pool.name_label,
+                    &state.pool.name_description,
+                    "Connected Pool",
+                    Color32::from_rgb(0, 102, 204),
+                    &pool_item,
+                    &mut action,
+                );
+
+                render_section_title(ui, "Pool Properties & Configuration", Some(("⚙ Properties...", &pool_item, "General")), &mut action);
+                egui::Grid::new("pool_general_grid")
+                    .num_columns(2)
+                    .spacing([24.0, 8.0])
+                    .striped(true)
+                    .show(ui, |ui| {
+                        prop_row(ui, "Pool UUID:", &state.pool.uuid);
+                        let master_name = state.hosts.iter().find(|h| h.is_master).map(|h| h.name_label.as_str()).unwrap_or("Unknown");
+                        prop_row(ui, "Master Host Coordinator:", master_name);
+                        prop_row(ui, "Connected Hypervisor Hosts:", &format!("{} hosts", state.hosts.len()));
+                        let guests: Vec<_> = state.vms.iter().filter(|v| !v.is_template).collect();
+                        let running = guests.iter().filter(|v| v.power_state == VmPowerState::Running).count();
+                        let containers = guests.iter().filter(|v| v.is_container()).count();
+                        let total = if containers > 0 {
+                            format!("{} total ({} running, {} containers)", guests.len(), running, containers)
+                        } else {
+                            format!("{} total ({} running)", guests.len(), running)
+                        };
+                        prop_row(ui, "Managed Virtual Machines:", &total);
+                        if !state.is_proxmox() {
+                            let default_sr = state.srs.iter().find(|s| s.opaque_ref == state.pool.default_sr_ref).map(|s| s.name_label.as_str()).unwrap_or("Not set");
+                            prop_row(ui, "Default Storage Repository:", default_sr);
+                        }
+                        let ha = if state.pool.ha_enabled {
+                            let protected = state.vms.iter().filter(|v| v.ha_restart_priority == "restart").count();
+                            format!(
+                                "Enabled — tolerates {} host failure(s), {} VM(s) protected{}",
+                                state.pool.ha_host_failures_to_tolerate,
+                                protected,
+                                if state.pool.ha_overcommitted { " — OVERCOMMITTED" } else { "" }
+                            )
+                        } else if state.is_proxmox() {
+                            "Proxmox HA is not shown in this version".to_string()
+                        } else {
+                            "Disabled (Pool menu > High Availability...)".to_string()
+                        };
+                        prop_row(ui, "High Availability (HA):", &ha);
+                        let total_ram_gb: f64 = state.hosts.iter().map(|h| h.memory_total_bytes).sum::<u64>() as f64 / (1024.0 * 1024.0 * 1024.0);
+                        let free_ram_gb: f64 = state.hosts.iter().map(|h| h.memory_free_bytes).sum::<u64>() as f64 / (1024.0 * 1024.0 * 1024.0);
+                        prop_row(ui, "Aggregate Physical Memory:", &format!("{:.1} GB Total ({:.1} GB Free)", total_ram_gb, free_ram_gb));
+                    });
+            }
+            SelectedItem::Host(host_ref) => {
+                if let Some(host) = state.hosts.iter().find(|h| &h.opaque_ref == host_ref) {
+                    let badge = if host.is_master { "Pool Master" } else { "Member Host" };
+                    let host_item = SelectedItem::Host(host.opaque_ref.clone());
+                    render_header_card_with_color(
+                        ui,
+                        "🖥",
+                        &host.name_label,
+                        &host.name_description,
+                        badge,
+                        Color32::from_rgb(0, 102, 204),
+                        &host_item,
+                        &mut action,
+                    );
+
+                    render_section_title(ui, "Hypervisor & Hardware Specifications", Some(("⚙ Properties...", &host_item, "General")), &mut action);
+                    egui::Grid::new("host_general_grid")
+                        .num_columns(2)
+                        .spacing([24.0, 8.0])
+                        .striped(true)
+                        .show(ui, |ui| {
+                            prop_row(ui, "Host UUID:", &host.uuid);
+                            prop_row(ui, "IP Address / Management:", &host.address);
+                            prop_row(ui, "Software Version:", &host.version);
+                            prop_row(ui, "CPU Model & Topology:", &format!("{} ({} logical cores)", host.cpu_model, host.cpu_count));
+                            let total_gb = host.memory_total_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
+                            let free_gb = host.memory_free_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
+                            prop_row(ui, "Physical Memory (RAM):", &format!("{:.1} GB Total ({:.1} GB Free)", total_gb, free_gb));
+                            prop_row(ui, "Host Status:", if host.enabled { "Enabled / Online" } else { "Maintenance Mode" });
+                            prop_row(ui, "Virtualization Acceleration:", "Intel VT-x / AMD-V Active, Nested Virtualization Enabled");
+                        });
+                }
+            }
+            SelectedItem::Vm(vm_ref) => {
+                if let Some(vm) = state.vms.iter().find(|v| &v.opaque_ref == vm_ref) {
+                    let (badge, badge_color) = match vm.power_state {
+                        VmPowerState::Running => ("Running", Color32::from_rgb(20, 160, 60)),
+                        VmPowerState::Halted => ("Halted", Color32::from_rgb(210, 45, 45)),
+                        VmPowerState::Suspended => ("Suspended", Color32::from_rgb(215, 155, 10)),
+                        VmPowerState::Paused => ("Paused", Color32::from_rgb(80, 130, 210)),
+                    };
+                    let vm_item = SelectedItem::Vm(vm.opaque_ref.clone());
+                    render_header_card_with_color(
+                        ui,
+                        if vm.is_container() { "📦" } else { "💻" },
+                        &vm.name_label,
+                        &vm.name_description,
+                        badge,
+                        badge_color,
+                        &vm_item,
+                        &mut action,
+                    );
+
+                    render_section_title(ui, "General Properties", Some(("⚙ Properties...", &vm_item, "General")), &mut action);
+                    egui::Grid::new("vm_general_grid")
+                        .num_columns(2)
+                        .spacing([24.0, 8.0])
+                        .striped(true)
+                        .show(ui, |ui| {
+                            prop_row(ui, "VM UUID:", &vm.uuid);
+                            let host_name = state.hosts.iter().find(|h| h.opaque_ref == vm.host_ref).map(|h| h.name_label.as_str()).unwrap_or("unknown host");
+                            prop_row(ui, "Assigned Home Server:", host_name);
+                            prop_row(ui, "Operating System:", &vm.os_name);
+                            prop_row(ui, "IP Address:", &vm.ip_address);
+
+                            // vCPU row with inline edit button
+                            ui.label(RichText::new("vCPU Count:").strong().size(12.0).color(Color32::from_rgb(50, 60, 75)));
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(format!("{} vCPUs", vm.vcpus)).strong().size(12.0).color(Color32::from_rgb(20, 25, 35)));
+                                ui.add_space(8.0);
+                                let edit_btn = egui::Button::new(RichText::new("✏ Modify vCPUs...").size(11.0).color(Color32::from_rgb(0, 102, 204)))
+                                    .fill(Color32::from_rgb(240, 245, 255))
+                                    .stroke(Stroke::new(1.0_f32, Color32::from_rgb(180, 210, 245)))
+                                    .rounding(Rounding::same(2.0));
+                                if ui.add(edit_btn).clicked() {
+                                    action = GeneralAction::OpenProperties { target: vm_item.clone(), category: "CPU" };
+                                }
+                            });
+                            ui.end_row();
+
+                            let ram_gb = vm.memory_actual_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
+                            prop_row(ui, "Assigned Memory:", &format!("{:.1} GB ({:.0} MB)", ram_gb, ram_gb * 1024.0));
+                            let disk_gb = vm.disk_size_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
+                            prop_row(ui, "Virtual Disk Size:", &format!("{:.1} GB", disk_gb));
+                            prop_row(ui, "Guest Uptime:", &format!("{}h {}m", vm.uptime_seconds / 3600, (vm.uptime_seconds % 3600) / 60));
+                            if let Some((kind, vmid)) = crate::pve::map::parse_vm_ref(&vm.opaque_ref) {
+                                let ha = state
+                                    .pve
+                                    .ha_for(kind, vmid)
+                                    .map(|h| format!("{}{}", h.state, if h.group.is_empty() { String::new() } else { format!(" (group {})", h.group) }))
+                                    .unwrap_or_else(|| "not managed".into());
+                                prop_row(ui, "Proxmox HA:", &ha);
+                                let last = state
+                                    .pve
+                                    .last_backup_of(vmid)
+                                    .map(|r| format!("{} — {}", crate::pve::map::fmt_unix(r.starttime), if r.running { "running".into() } else { r.status.clone() }))
+                                    .unwrap_or_else(|| "no recent backup task".into());
+                                prop_row(ui, "Last backup:", &last);
+                            }
+                        });
+
+                }
+            }
+            SelectedItem::Sr(sr_ref) => {
+                if let Some(sr) = state.srs.iter().find(|s| &s.opaque_ref == sr_ref) {
+                    let sr_item = SelectedItem::Sr(sr.opaque_ref.clone());
+                    render_header_card_with_color(
+                        ui,
+                        "💾",
+                        &sr.name_label,
+                        &sr.name_description,
+                        &sr.sr_type,
+                        Color32::from_rgb(0, 102, 204),
+                        &sr_item,
+                        &mut action,
+                    );
+
+                    render_section_title(ui, "Storage Repository Details", Some(("⚙ Properties...", &sr_item, "General")), &mut action);
+                    egui::Grid::new("sr_general_grid")
+                        .num_columns(2)
+                        .spacing([24.0, 8.0])
+                        .striped(true)
+                        .show(ui, |ui| {
+                            prop_row(ui, "Repository UUID:", &sr.uuid);
+                            prop_row(ui, "Storage Type:", &sr.sr_type);
+                            let used_gb = sr.physical_utilisation_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
+                            let total_gb = sr.physical_size_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
+                            prop_row(ui, "Capacity Utilization:", &format!("{:.1} GB used of {:.1} GB ({:.1}%)", used_gb, total_gb, (used_gb / total_gb.max(1.0)) * 100.0));
+                            prop_row(ui, "Shared Pool Storage:", if sr.shared { "Yes (Multi-host accessible)" } else { "No (Local to host)" });
+                        });
+                }
+            }
+            SelectedItem::Network(net_ref) => {
+                if let Some(net) = state.networks.iter().find(|n| &n.opaque_ref == net_ref) {
+                    let net_item = SelectedItem::Network(net.opaque_ref.clone());
+                    render_header_card_with_color(
+                        ui,
+                        "🌐",
+                        &net.name_label,
+                        &net.name_description,
+                        &format!("Bridge: {}", net.bridge),
+                        Color32::from_rgb(0, 102, 204),
+                        &net_item,
+                        &mut action,
+                    );
+
+                    render_section_title(ui, "Network Configuration", Some(("⚙ Properties...", &net_item, "General")), &mut action);
+                    egui::Grid::new("net_general_grid")
+                        .num_columns(2)
+                        .spacing([24.0, 8.0])
+                        .striped(true)
+                        .show(ui, |ui| {
+                            prop_row(ui, "Network UUID:", &net.uuid);
+                            prop_row(ui, "Bridge Interface:", &net.bridge);
+                            prop_row(ui, "MTU Frame Size:", &format!("{} bytes", net.mtu));
+                        });
+                }
+            }
+        }
+    });
+
+    action
+}
+
+fn render_header_card_with_color(
+    ui: &mut Ui,
+    icon: &str,
+    title: &str,
+    desc: &str,
+    badge_text: &str,
+    badge_color: Color32,
+    selected: &SelectedItem,
+    action: &mut GeneralAction,
+) {
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(icon).size(26.0));
+        ui.add_space(4.0);
+        ui.vertical(|ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(title).strong().size(18.0).color(Color32::from_rgb(20, 30, 45)));
+                ui.add_space(8.0);
+                ui.label(
+                    RichText::new(format!(" {} ", badge_text))
+                        .size(11.0)
+                        .strong()
+                        .color(Color32::WHITE)
+                        .background_color(badge_color),
+                );
+            });
+            if !desc.is_empty() {
+                ui.label(RichText::new(desc).size(12.0).color(Color32::from_rgb(90, 100, 115)));
+            }
+        });
+
+        // Top-right Properties button (as in XCP-ng Center and picture-5.png)
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let prop_btn = egui::Button::new(
+                RichText::new("⚙ Properties...").strong().color(Color32::from_rgb(20, 30, 45)),
+            )
+            .fill(Color32::from_rgb(238, 243, 250))
+            .stroke(Stroke::new(1.0_f32, Color32::from_rgb(175, 195, 220)))
+            .rounding(Rounding::same(3.0));
+
+            if ui.add_sized([115.0, 26.0], prop_btn).on_hover_text("Open properties dialog to modify CPU, memory, name, description and settings").clicked() {
+                *action = GeneralAction::OpenProperties { target: selected.clone(), category: "General" };
+            }
+        });
+    });
+    ui.add_space(8.0);
+}
+
+fn render_section_title(
+    ui: &mut Ui,
+    title: &str,
+    action_btn: Option<(&str, &SelectedItem, &'static str)>,
+    action: &mut GeneralAction,
+) {
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(4.0, 16.0), egui::Sense::hover());
+        ui.painter().rect_filled(rect, 1.0, Color32::from_rgb(0, 120, 215));
+        ui.add_space(4.0);
+        ui.label(RichText::new(title).strong().size(13.5).color(Color32::from_rgb(30, 45, 65)));
+
+        if let Some((btn_label, item, cat)) = action_btn {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.small_button(btn_label).clicked() {
+                    *action = GeneralAction::OpenProperties { target: item.clone(), category: cat };
+                }
+            });
+        }
+    });
+    ui.add_space(4.0);
+    ui.separator();
+    ui.add_space(4.0);
+}
+
+fn prop_row(ui: &mut Ui, label: &str, val: &str) {
+    ui.label(RichText::new(label).strong().size(12.0).color(Color32::from_rgb(50, 60, 75)));
+    ui.label(RichText::new(val).size(12.0).color(Color32::from_rgb(20, 25, 35)));
+    ui.end_row();
+}
