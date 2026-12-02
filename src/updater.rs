@@ -6,7 +6,7 @@
 //! where the platform allows it:
 //! - Linux, installed from the .deb: `pkexec apt-get install` (the system asks for the password);
 //! - Windows: the portable .exe replaces itself (the running file is renamed first);
-//! - macOS: the .app bundle is replaced from the .dmg.
+//! - macOS: the .app bundle is replaced from the .dmg (mounted with `diskutil image attach`).
 //! The new version runs after a restart. Elsewhere the user gets the download link.
 
 use sha2::{Digest, Sha256};
@@ -246,7 +246,13 @@ fn install_mac(exe: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
         let st = std::process::Command::new(cmd).args(args).status().map_err(|e| format!("{}: {}", cmd, e))?;
         if st.success() { Ok(()) } else { Err(format!("{} ended with {}", cmd, st)) }
     };
-    run("hdiutil", &["attach".as_ref(), "-nobrowse".as_ref(), "-readonly".as_ref(), "-mountpoint".as_ref(), mnt.as_os_str(), dmg.as_os_str()])?;
+    // `diskutil image` (recent macOS); `hdiutil attach` (deprecated there) on older systems without it
+    std::fs::create_dir_all(&mnt).map_err(|e| e.to_string())?;
+    run(
+        "diskutil",
+        &["image".as_ref(), "attach".as_ref(), "--readOnly".as_ref(), "--nobrowse".as_ref(), "--mountPoint".as_ref(), mnt.as_os_str(), dmg.as_os_str()],
+    )
+    .or_else(|_| run("hdiutil", &["attach".as_ref(), "-nobrowse".as_ref(), "-readonly".as_ref(), "-mountpoint".as_ref(), mnt.as_os_str(), dmg.as_os_str()]))?;
     let result = (|| {
         let app = std::fs::read_dir(&mnt)
             .map_err(|e| e.to_string())?
@@ -266,7 +272,7 @@ fn install_mac(exe: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
         let _ = std::fs::remove_dir_all(&old);
         Ok(())
     })();
-    let _ = run("hdiutil", &["detach".as_ref(), mnt.as_os_str()]);
+    let _ = run("diskutil", &["eject".as_ref(), mnt.as_os_str()]).or_else(|_| run("hdiutil", &["detach".as_ref(), mnt.as_os_str()]));
     let _ = std::fs::remove_dir_all(&tmp);
     result
 }
