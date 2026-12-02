@@ -14,6 +14,8 @@ pub enum TreeAction {
     ConfirmDeleteVm { opaque_ref: String, name: String },
     ConfirmForgetSr { opaque_ref: String, name: String },
     VmPower { vm_ref: String, op: &'static str },
+    /// The same power action on every VM of the multi-selection (asks first)
+    BulkPower { vm_refs: Vec<String>, op: &'static str },
     OpenConsole { vm_ref: String },
     RebootHost { host_ref: String },
     ShutdownHost { host_ref: String },
@@ -23,6 +25,8 @@ pub enum TreeAction {
     RescanSr { sr_ref: String },
     NewVdi { sr_ref: String },
     MigrateVm { vm_ref: String, target_host_ref: String },
+    /// A VM dropped on another host of its pool: ask before moving it
+    ConfirmMoveVm { vm_ref: String, vm_name: String, target_host_ref: String },
     CopyVmToPool { vm_ref: String, target_pool_ref: String },
     /// Copy a VM from another connected pool into this one (export/import)
     CrossPoolCopy { source_slot: u64, vm_ref: String, vm_name: String },
@@ -40,6 +44,135 @@ pub struct TreePool<'a> {
     pub backups: Option<&'a crate::xo::XoState>,
 }
 
+/// VMs selected together with Ctrl / Shift + click (one pool at a time).
+#[derive(Clone, Debug, Default)]
+pub struct VmMultiSelect {
+    /// Connection slot of the selected VMs
+    pub slot: u64,
+    pub refs: Vec<String>,
+    /// Last VM clicked, start of a Shift + click range
+    anchor: Option<String>,
+    /// VM rows in the order drawn last frame, for Shift + click ranges
+    order: Vec<(u64, String)>,
+    order_next: Vec<(u64, String)>,
+}
+
+impl VmMultiSelect {
+    pub fn clear(&mut self) {
+        self.refs.clear();
+        self.anchor = None;
+    }
+
+    /// Selected VMs when more than one is selected in `slot`.
+    pub fn many(&self, slot: u64) -> Option<&[String]> {
+        (self.slot == slot && self.refs.len() > 1).then_some(self.refs.as_slice())
+    }
+
+    /// Apply a click on `vm_ref` of pool `slot`; `current` is the VM selected before.
+    pub fn click(&mut self, slot: u64, vm_ref: &str, ctrl: bool, shift: bool, current: Option<&str>) {
+        // the VM shown before belongs to the old pool: it cannot join a selection here
+        let current = if self.slot != slot && (!self.refs.is_empty() || self.anchor.is_some()) {
+            self.clear();
+            None
+        } else {
+            current
+        };
+        self.slot = slot;
+        if shift {
+            let anchor = self.anchor.clone().or_else(|| current.map(str::to_string));
+            let rows: Vec<&String> = self.order.iter().filter(|(s, _)| *s == slot).map(|(_, r)| r).collect();
+            let pos = |r: &str| rows.iter().position(|x| x.as_str() == r);
+            match anchor.as_deref().and_then(|a| pos(a).zip(pos(vm_ref))) {
+                Some((a, b)) => {
+                    let (lo, hi) = (a.min(b), a.max(b));
+                    if !ctrl {
+                        self.refs.clear();
+                    }
+                    for r in &rows[lo..=hi] {
+                        if !self.refs.contains(r) {
+                            self.refs.push((*r).clone());
+                        }
+                    }
+                }
+                None => self.refs = vec![vm_ref.to_string()],
+            }
+            // the anchor stays where the range started
+            if self.anchor.is_none() {
+                self.anchor = anchor;
+            }
+        } else if ctrl {
+            if self.refs.is_empty() {
+                if let Some(c) = current.filter(|c| *c != vm_ref) {
+                    self.refs.push(c.to_string());
+                }
+            }
+            match self.refs.iter().position(|r| r == vm_ref) {
+                Some(i) => {
+                    self.refs.remove(i);
+                }
+                None => self.refs.push(vm_ref.to_string()),
+            }
+            self.anchor = Some(vm_ref.to_string());
+        } else {
+            self.refs = vec![vm_ref.to_string()];
+            self.anchor = Some(vm_ref.to_string());
+        }
+    }
+}
+
+/// What dropping a dragged VM on a tree item does.
+#[derive(Clone, Debug, PartialEq)]
+pub enum DropOutcome {
+    /// Same pool, another host: move (live migration / home server)
+    Move,
+    /// Another pool: copy (export / import), after asking
+    Copy,
+    /// Not possible; the text explains why
+    Unsupported(&'static str),
+    /// Dropped where it already is
+    Nothing,
+}
+
+const CROSS_COPY_NA: &str = "Copy between pools works only between XCP-ng / XenServer pools";
+
+/// Dropping `d` on host `host_ref` of pool `slot` (`dst_pve`: that pool is Proxmox VE).
+pub fn drop_on_host(d: &VmDragPayload, slot: u64, host_ref: &str, dst_pve: bool) -> DropOutcome {
+    if d.source_slot != slot {
+        cross_pool(d, dst_pve)
+    } else if d.source_host_ref == host_ref {
+        DropOutcome::Nothing
+    } else {
+        DropOutcome::Move
+    }
+}
+
+/// Dropping `d` on the header of pool `slot`.
+pub fn drop_on_pool(d: &VmDragPayload, slot: u64, dst_pve: bool) -> DropOutcome {
+    if d.source_slot != slot {
+        cross_pool(d, dst_pve)
+    } else {
+        DropOutcome::Nothing
+    }
+}
+
+fn cross_pool(d: &VmDragPayload, dst_pve: bool) -> DropOutcome {
+    if d.source_pve || dst_pve {
+        DropOutcome::Unsupported(CROSS_COPY_NA)
+    } else {
+        DropOutcome::Copy
+    }
+}
+
+/// Visual hint of a drop target.
+fn drop_hint(o: &DropOutcome) -> Option<(&'static str, Color32, Color32)> {
+    match o {
+        DropOutcome::Move => Some(("drop to move here", Color32::from_rgb(0, 102, 204), Color32::from_rgb(235, 245, 255))),
+        DropOutcome::Copy => Some(("drop to copy to this pool", Color32::from_rgb(16, 140, 60), Color32::from_rgb(235, 252, 240))),
+        DropOutcome::Unsupported(_) => Some(("copy not supported", Color32::from_rgb(190, 40, 40), Color32::from_rgb(253, 236, 236))),
+        DropOutcome::Nothing => None,
+    }
+}
+
 /// Render every connected pool. Returns the action and the slot it targets.
 pub fn render_tree_multi(
     ui: &mut Ui,
@@ -47,8 +180,10 @@ pub fn render_tree_multi(
     selected: &mut SelectedItem,
     filter_text: &str,
     dragged_vm: &mut Option<VmDragPayload>,
+    multi: &mut VmMultiSelect,
 ) -> (u64, TreeAction) {
     let mut result = (pools.first().map(|p| p.slot_id).unwrap_or(0), TreeAction::None);
+    multi.order_next.clear();
 
     ui.horizontal(|ui| {
         ui.label(RichText::new("🗄 Infrastructure").strong().size(14.0).color(Color32::from_rgb(30, 40, 55)));
@@ -57,7 +192,7 @@ pub fn render_tree_multi(
         }
         if dragged_vm.is_some() {
             ui.add_space(4.0);
-            ui.label(RichText::new("🚚 DND Attivo").small().color(Color32::from_rgb(0, 102, 204)));
+            ui.label(RichText::new("🚚 moving VM…").small().color(Color32::from_rgb(0, 102, 204)));
         }
     });
     ui.add_space(2.0);
@@ -72,7 +207,7 @@ pub fn render_tree_multi(
         for pool in pools.iter().filter(|p| !p.state.is_placeholder()) {
             // Selection highlight only applies to the active pool (refs are per pool)
             let mut local_sel = if pool.active { selected.clone() } else { SelectedItem::None };
-            let action = render_pool(ui, pool.state, pool.slot_id, &mut local_sel, filter_text, dragged_vm, pool.backups);
+            let action = render_pool(ui, pool.state, pool.slot_id, &mut local_sel, filter_text, dragged_vm, multi, pool.backups);
             if action != TreeAction::None {
                 if let TreeAction::Select(sel) = &action {
                     *selected = sel.clone();
@@ -88,6 +223,7 @@ pub fn render_tree_multi(
         *dragged_vm = None;
     }
     render_drag_preview(ui, dragged_vm);
+    multi.order = std::mem::take(&mut multi.order_next);
     result
 }
 
@@ -100,7 +236,7 @@ pub fn render_tree(
     filter_text: &str,
     dragged_vm: &mut Option<VmDragPayload>,
 ) -> TreeAction {
-    render_tree_multi(ui, &[TreePool { slot_id: 0, state, active: true, backups: None }], selected, filter_text, dragged_vm).1
+    render_tree_multi(ui, &[TreePool { slot_id: 0, state, active: true, backups: None }], selected, filter_text, dragged_vm, &mut VmMultiSelect::default()).1
 }
 
 fn render_pool(
@@ -110,6 +246,7 @@ fn render_pool(
     selected: &mut SelectedItem,
     filter_text: &str,
     dragged_vm: &mut Option<VmDragPayload>,
+    multi: &mut VmMultiSelect,
     backups: Option<&crate::xo::XoState>,
 ) -> TreeAction {
     let mut action = TreeAction::None;
@@ -131,8 +268,8 @@ fn render_pool(
         let pool_open = true;
 
         if pool_match || filter.is_empty() {
-            let is_drag_active = dragged_vm.is_some();
-            let is_cross_drag = matches!(dragged_vm, Some(d) if d.source_slot != slot_id);
+            let pool_drop = dragged_vm.as_ref().map(|d| drop_on_pool(d, slot_id, state.is_proxmox())).unwrap_or(DropOutcome::Nothing);
+            let pool_hint = drop_hint(&pool_drop);
 
             egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), pool_id, pool_open)
                 .show_header(ui, |ui| {
@@ -150,12 +287,8 @@ fn render_pool(
                         .size(13.0)
                         .color(if is_sel { Color32::from_rgb(0, 102, 204) } else { Color32::from_rgb(25, 30, 40) });
 
-                    if is_drag_active {
-                        let hint = if is_cross_drag { "Rilascia per Copiare da altro pool" } else { "Rilascia per Copiare" };
-                        label = RichText::new(format!("🌐 {} [{}]", pool_name, hint))
-                            .strong()
-                            .size(13.0)
-                            .color(Color32::from_rgb(16, 140, 60));
+                    if let Some((hint, fg, _)) = pool_hint {
+                        label = RichText::new(format!("🌐 {} [{}]", pool_name, hint)).strong().size(13.0).color(fg);
                     }
 
                     let btn = if is_sel {
@@ -163,35 +296,31 @@ fn render_pool(
                             .fill(Color32::from_rgb(204, 232, 255))
                             .stroke(Stroke::new(1.0_f32, Color32::from_rgb(153, 204, 255)))
                             .rounding(Rounding::same(2.0))
-                    } else if is_drag_active {
-                        egui::Button::new(label)
-                            .fill(Color32::from_rgb(235, 252, 240))
-                            .stroke(Stroke::new(1.5_f32, Color32::from_rgb(46, 204, 113)))
-                            .rounding(Rounding::same(3.0))
+                    } else if let Some((_, fg, bg)) = pool_hint {
+                        egui::Button::new(label).fill(bg).stroke(Stroke::new(1.5_f32, fg)).rounding(Rounding::same(3.0))
                     } else {
                         egui::Button::new(label).frame(false)
                     };
 
                     let resp = ui.add(btn);
 
-                    // POOL DROP ZONE: Dropping a dragged VM on the Pool executes COPY / CLONE
-                    if let Some(drag) = dragged_vm {
-                        if resp.hovered() {
-                            ui.ctx().set_cursor_icon(egui::CursorIcon::Copy);
-                            if ui.input(|i| i.pointer.any_released()) {
-                                action = if drag.source_slot != slot_id {
-                                    TreeAction::CrossPoolCopy {
+                    // POOL DROP ZONE: a VM from another pool is copied here (after asking).
+                    // contains_pointer(): hovered() is false while another widget is dragged.
+                    if let Some(drag) = dragged_vm.clone() {
+                        if pool_drop != DropOutcome::Nothing && resp.contains_pointer() {
+                            if let DropOutcome::Unsupported(why) = pool_drop {
+                                ui.ctx().set_cursor_icon(egui::CursorIcon::NotAllowed);
+                                egui::show_tooltip_text(ui.ctx(), ui.layer_id(), egui::Id::new("drop_na_pool"), why);
+                            } else {
+                                ui.ctx().set_cursor_icon(egui::CursorIcon::Copy);
+                                if ui.input(|i| i.pointer.any_released()) {
+                                    action = TreeAction::CrossPoolCopy {
                                         source_slot: drag.source_slot,
                                         vm_ref: drag.vm_ref.clone(),
                                         vm_name: drag.vm_name.clone(),
-                                    }
-                                } else {
-                                    TreeAction::CopyVmToPool {
-                                        vm_ref: drag.vm_ref.clone(),
-                                        target_pool_ref: state.pool.opaque_ref.clone(),
-                                    }
-                                };
-                                *dragged_vm = None;
+                                    };
+                                    *dragged_vm = None;
+                                }
                             }
                         }
                     }
@@ -247,11 +376,11 @@ fn render_pool(
                     for host in &state.hosts {
                         let host_name = &host.name_label;
                         let host_id = egui::Id::new(("host", slot_id, &host.opaque_ref));
-                        let is_other_host_from_drag = match dragged_vm {
-                            Some(ref d) => d.source_slot != slot_id || d.source_host_ref != host.opaque_ref,
-                            None => false,
-                        };
-                        let host_cross_drag = matches!(dragged_vm, Some(d) if d.source_slot != slot_id);
+                        let host_drop = dragged_vm
+                            .as_ref()
+                            .map(|d| drop_on_host(d, slot_id, &host.opaque_ref, state.is_proxmox()))
+                            .unwrap_or(DropOutcome::Nothing);
+                        let host_hint = drop_hint(&host_drop);
 
                         egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), host_id, true)
                             .show_header(ui, |ui| {
@@ -260,17 +389,15 @@ fn render_pool(
                                 let master_tag = if host.is_master { " (Master)" } else { "" };
 
                                 let mut label_text = format!("{} {}{}", icon, host_name, master_tag);
-                                if host_cross_drag {
-                                    label_text.push_str(" [Rilascia per Copiare]");
-                                } else if is_other_host_from_drag {
-                                    label_text.push_str(" [Rilascia per Spostare]");
+                                if let Some((hint, _, _)) = host_hint {
+                                    label_text.push_str(&format!(" [{}]", hint));
                                 }
 
                                 let label = RichText::new(label_text)
                                     .strong()
                                     .size(12.5)
-                                    .color(if is_other_host_from_drag {
-                                        Color32::from_rgb(0, 102, 204)
+                                    .color(if let Some((_, fg, _)) = host_hint {
+                                        fg
                                     } else if is_sel {
                                         Color32::from_rgb(0, 102, 204)
                                     } else {
@@ -282,37 +409,46 @@ fn render_pool(
                                         .fill(Color32::from_rgb(204, 232, 255))
                                         .stroke(Stroke::new(1.0_f32, Color32::from_rgb(153, 204, 255)))
                                         .rounding(Rounding::same(2.0))
-                                } else if is_other_host_from_drag {
-                                    egui::Button::new(label)
-                                        .fill(Color32::from_rgb(235, 245, 255))
-                                        .stroke(Stroke::new(1.5_f32, Color32::from_rgb(0, 120, 215)))
-                                        .rounding(Rounding::same(3.0))
+                                } else if let Some((_, fg, bg)) = host_hint {
+                                    egui::Button::new(label).fill(bg).stroke(Stroke::new(1.5_f32, fg)).rounding(Rounding::same(3.0))
                                 } else {
                                     egui::Button::new(label).frame(false)
                                 };
 
                                 let resp = ui.add(btn);
 
-                                // HOST DROP ZONE: Dropping on another host executes LIVE MIGRATION (Spostamento)
-                                if let Some(drag) = dragged_vm {
-                                    if drag.source_slot != slot_id && resp.hovered() {
-                                        ui.ctx().set_cursor_icon(egui::CursorIcon::Copy);
-                                        if ui.input(|i| i.pointer.any_released()) {
-                                            action = TreeAction::CrossPoolCopy {
-                                                source_slot: drag.source_slot,
-                                                vm_ref: drag.vm_ref.clone(),
-                                                vm_name: drag.vm_name.clone(),
-                                            };
-                                            *dragged_vm = None;
-                                        }
-                                    } else if drag.source_host_ref != host.opaque_ref && resp.hovered() {
-                                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                                        if ui.input(|i| i.pointer.any_released()) {
-                                            action = TreeAction::MigrateVm {
-                                                vm_ref: drag.vm_ref.clone(),
-                                                target_host_ref: host.opaque_ref.clone(),
-                                            };
-                                            *dragged_vm = None;
+                                // HOST DROP ZONE: same pool = move (asks first), other pool = copy (asks first)
+                                if let Some(drag) = dragged_vm.clone() {
+                                    if host_drop != DropOutcome::Nothing && resp.contains_pointer() {
+                                        let released = ui.input(|i| i.pointer.any_released());
+                                        match host_drop {
+                                            DropOutcome::Unsupported(why) => {
+                                                ui.ctx().set_cursor_icon(egui::CursorIcon::NotAllowed);
+                                                egui::show_tooltip_text(ui.ctx(), ui.layer_id(), egui::Id::new("drop_na_host"), why);
+                                            }
+                                            DropOutcome::Copy => {
+                                                ui.ctx().set_cursor_icon(egui::CursorIcon::Copy);
+                                                if released {
+                                                    action = TreeAction::CrossPoolCopy {
+                                                        source_slot: drag.source_slot,
+                                                        vm_ref: drag.vm_ref.clone(),
+                                                        vm_name: drag.vm_name.clone(),
+                                                    };
+                                                    *dragged_vm = None;
+                                                }
+                                            }
+                                            DropOutcome::Move => {
+                                                ui.ctx().set_cursor_icon(egui::CursorIcon::Move);
+                                                if released {
+                                                    action = TreeAction::ConfirmMoveVm {
+                                                        vm_ref: drag.vm_ref.clone(),
+                                                        vm_name: drag.vm_name.clone(),
+                                                        target_host_ref: host.opaque_ref.clone(),
+                                                    };
+                                                    *dragged_vm = None;
+                                                }
+                                            }
+                                            DropOutcome::Nothing => {}
                                         }
                                     }
                                 }
@@ -372,7 +508,7 @@ fn render_pool(
                             .body(|ui| {
                                 // VMs ON THIS HOST
                                 for vm in state.vms.iter().filter(|v| v.host_ref == host.opaque_ref && !v.is_template) {
-                                    render_vm_row(ui, state, slot_id, vm, &host.opaque_ref, selected, &filter, dragged_vm, &mut action, backups);
+                                    render_vm_row(ui, state, slot_id, vm, &host.opaque_ref, selected, &filter, dragged_vm, multi, &mut action, backups);
                                 }
                             });
                     }
@@ -380,7 +516,7 @@ fn render_pool(
                     // HALTED VMs NOT RESIDENT ON ANY HOST (shown under the pool, like XenCenter)
                     let host_refs: Vec<&str> = state.hosts.iter().map(|h| h.opaque_ref.as_str()).collect();
                     for vm in state.vms.iter().filter(|v| !v.is_template && !host_refs.contains(&v.host_ref.as_str())) {
-                        render_vm_row(ui, state, slot_id, vm, "", selected, &filter, dragged_vm, &mut action, backups);
+                        render_vm_row(ui, state, slot_id, vm, "", selected, &filter, dragged_vm, multi, &mut action, backups);
                     }
 
                     ui.add_space(6.0);
@@ -527,6 +663,7 @@ fn render_vm_row(
     selected: &mut SelectedItem,
     filter: &str,
     dragged_vm: &mut Option<VmDragPayload>,
+    multi: &mut VmMultiSelect,
     action: &mut TreeAction,
     backups: Option<&crate::xo::XoState>,
 ) {
@@ -534,7 +671,12 @@ fn render_vm_row(
                                     if !vm_match {
                                         return;
                                     }
-                                    let is_sel = matches!(selected, SelectedItem::Vm(r) if r == &vm.opaque_ref);
+                                    multi.order_next.push((slot_id, vm.opaque_ref.clone()));
+                                    let bulk = multi.many(slot_id).map(|r| r.to_vec());
+                                    let is_sel = match &bulk {
+                                        Some(refs) => refs.contains(&vm.opaque_ref),
+                                        None => matches!(selected, SelectedItem::Vm(r) if r == &vm.opaque_ref),
+                                    };
                                     let is_being_dragged = matches!(dragged_vm, Some(d) if d.vm_ref == vm.opaque_ref && d.source_slot == slot_id);
 
                                     // Resolve Status Badge ("Bollino")
@@ -583,7 +725,8 @@ fn render_vm_row(
                                             egui::Button::new(label).frame(false)
                                         };
 
-                                        let resp = ui.add(btn);
+                                        // click_and_drag: a plain Button senses clicks only, so drags never started
+                                        let resp = ui.add(btn).interact(egui::Sense::click_and_drag());
 
                                         // Backup status from Xen Orchestra
                                         if let Some(xo) = backups.filter(|x| x.connected) {
@@ -614,12 +757,13 @@ fn render_vm_row(
                                         }
 
                                         // DRAG START: user clicks and drags the VM
-                                        if resp.drag_started() {
+                                        if resp.drag_started() && !vm.is_template {
                                             *dragged_vm = Some(VmDragPayload {
                                                 vm_ref: vm.opaque_ref.clone(),
                                                 source_host_ref: host_ref.to_string(),
                                                 source_slot: slot_id,
                                                 vm_name: vm.name_label.clone(),
+                                                source_pve: state.is_proxmox(),
                                             });
                                         }
 
@@ -629,7 +773,19 @@ fn render_vm_row(
                                         let pstate = vm.power_state.clone();
                                         let current_host_ref = host_ref.to_string();
 
+                                        let bulk_here = bulk.clone().filter(|r| r.contains(&v_ref));
                                         resp.context_menu(|ui| {
+                                            if let Some(refs) = &bulk_here {
+                                                ui.label(RichText::new(format!("{} VMs selected", refs.len())).strong().color(Color32::from_rgb(0, 90, 180)));
+                                                ui.separator();
+                                                for (label, op) in BULK_OPS {
+                                                    if ui.button(*label).clicked() {
+                                                        *action = TreeAction::BulkPower { vm_refs: refs.clone(), op };
+                                                        ui.close_menu();
+                                                    }
+                                                }
+                                                return;
+                                            }
                                             ui.label(RichText::new(format!("VM: {}", v_name)).strong().color(Color32::from_rgb(0, 90, 180)));
                                             ui.label(RichText::new(badge.label_it()).small().color(badge.color()));
                                             ui.separator();
@@ -716,11 +872,26 @@ fn render_vm_row(
                                         });
 
                                         if resp.clicked() && !resp.dragged() {
+                                            let m = ui.input(|i| i.modifiers);
+                                            let current = match &*selected {
+                                                SelectedItem::Vm(r) => Some(r.clone()),
+                                                _ => None,
+                                            };
+                                            multi.click(slot_id, &vm.opaque_ref, m.command || m.ctrl, m.shift, current.as_deref());
                                             *selected = SelectedItem::Vm(vm.opaque_ref.clone());
                                             *action = TreeAction::Select(selected.clone());
                                         }
                                     });
 }
+
+/// Power actions offered on a multi-selection (label, XAPI-style operation).
+pub const BULK_OPS: &[(&str, &str)] = &[
+    ("▶ Start", "start"),
+    ("⏹ Shut Down", "shutdown"),
+    ("🔄 Reboot", "reboot"),
+    ("⚡ Force Shutdown", "force_shutdown"),
+    ("⚡ Force Reboot", "force_reboot"),
+];
 
 fn render_drag_preview(ui: &mut Ui, dragged_vm: &Option<VmDragPayload>) {
     // FLOATING DRAG PREVIEW CARD: Follows cursor during drag & drop operation
@@ -743,7 +914,7 @@ fn render_drag_preview(ui: &mut Ui, dragged_vm: &Option<VmDragPayload>) {
                                 ui.vertical(|ui| {
                                     ui.label(RichText::new(&payload.vm_name).strong().color(Color32::from_rgb(0, 90, 180)));
                                     ui.label(
-                                        RichText::new("Rilascia su un Host (Sposta) o su un Pool (Copia, anche tra pool)")
+                                        RichText::new("Drop on a host of the same pool to move it, on another pool or its hosts to copy it")
                                             .size(11.0)
                                             .color(Color32::from_rgb(80, 90, 100)),
                                     );
@@ -785,5 +956,56 @@ mod tests {
         s.connection_address = "Connection failed".into();
         assert_eq!(pool_status(&s).0, Color32::from_rgb(210, 50, 50));
         assert!(pool_status(&ClusterState::mock_cluster()).1.contains("Demo"));
+    }
+
+    fn payload(slot: u64, host: &str, pve: bool) -> VmDragPayload {
+        VmDragPayload { vm_ref: "OpaqueRef:vm".into(), source_host_ref: host.into(), vm_name: "vm".into(), source_slot: slot, source_pve: pve }
+    }
+
+    #[test]
+    fn test_multi_select_clicks() {
+        let mut m = VmMultiSelect::default();
+        m.order = ["a", "b", "c", "d"].iter().map(|r| (1, r.to_string())).collect();
+        m.click(1, "b", false, false, None);
+        assert_eq!(m.refs, vec!["b"]);
+        assert!(m.many(1).is_none());
+        // Ctrl adds and removes
+        m.click(1, "d", true, false, Some("b"));
+        assert_eq!(m.many(1).unwrap(), ["b", "d"]);
+        m.click(1, "b", true, false, Some("d"));
+        assert_eq!(m.refs, vec!["d"]);
+        // Shift selects the range from the anchor (the last VM clicked: b)
+        m.click(1, "a", false, true, Some("d"));
+        assert_eq!(m.refs, vec!["a", "b"]);
+        m.click(1, "d", false, true, Some("a"));
+        assert_eq!(m.refs, vec!["b", "c", "d"]);
+        // Ctrl on a VM selected alone first adds the VM shown in the details
+        let mut n = VmMultiSelect::default();
+        n.click(1, "c", true, false, Some("a"));
+        assert_eq!(n.refs, vec!["a", "c"]);
+        // another pool starts a new selection; a plain click resets it
+        n.click(2, "x", true, false, Some("c"));
+        assert_eq!((n.slot, n.refs.clone()), (2, vec!["x".to_string()]));
+        n.click(2, "y", false, false, None);
+        assert_eq!(n.refs, vec!["y"]);
+    }
+
+    #[test]
+    fn test_drop_outcomes() {
+        let d = payload(1, "OpaqueRef:h1", false);
+        // same pool
+        assert_eq!(drop_on_host(&d, 1, "OpaqueRef:h2", false), DropOutcome::Move);
+        assert_eq!(drop_on_host(&d, 1, "OpaqueRef:h1", false), DropOutcome::Nothing);
+        assert_eq!(drop_on_pool(&d, 1, false), DropOutcome::Nothing);
+        // another XCP-ng pool: copy, on the pool or on any of its hosts
+        assert_eq!(drop_on_host(&d, 2, "OpaqueRef:x", false), DropOutcome::Copy);
+        assert_eq!(drop_on_host(&d, 2, "OpaqueRef:h1", false), DropOutcome::Copy);
+        assert_eq!(drop_on_pool(&d, 2, false), DropOutcome::Copy);
+        // Proxmox on either side: no cross-pool copy
+        assert!(matches!(drop_on_pool(&d, 2, true), DropOutcome::Unsupported(_)));
+        let p = payload(3, "pve:node:a", true);
+        assert!(matches!(drop_on_host(&p, 2, "OpaqueRef:x", false), DropOutcome::Unsupported(_)));
+        // Proxmox nodes of the same cluster: move
+        assert_eq!(drop_on_host(&p, 3, "pve:node:b", true), DropOutcome::Move);
     }
 }

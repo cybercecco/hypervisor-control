@@ -44,6 +44,7 @@ pub fn render_toolbar(
     state: &ClusterState,
     selected: &SelectedItem,
     filter_text: &mut String,
+    multi: Option<&[String]>,
 ) -> ToolbarAction {
     let mut actions = ToolbarAction::default();
     let pve = state.is_proxmox();
@@ -146,7 +147,18 @@ pub fn render_toolbar(
         ui.add_space(6.0);
 
         // VM Power cycle buttons
-        let (can_start, can_shutdown, can_reboot, can_suspend, can_resume) = match selected {
+        let (can_start, can_shutdown, can_reboot, can_suspend, can_resume) = if let Some(refs) = multi {
+            // several VMs: an action is available when it applies to at least one of them
+            let states: Vec<&VmPowerState> = state.vms.iter().filter(|v| refs.contains(&v.opaque_ref)).map(|v| &v.power_state).collect();
+            let any = |f: fn(&VmPowerState) -> bool| states.iter().any(|s| f(s));
+            (
+                any(|s| *s == VmPowerState::Halted),
+                any(|s| matches!(s, VmPowerState::Running | VmPowerState::Paused)),
+                any(|s| *s == VmPowerState::Running),
+                false,
+                false,
+            )
+        } else { match selected {
             SelectedItem::Vm(ref vm_ref) => {
                 if let Some(vm) = state.vms.iter().find(|v| &v.opaque_ref == vm_ref) {
                     match vm.power_state {
@@ -160,11 +172,12 @@ pub fn render_toolbar(
                 }
             }
             _ => (false, false, false, false, false),
-        };
+        } };
+        let count = multi.map(|r| format!(" ({})", r.len())).unwrap_or_default();
 
         ui.add_enabled_ui(can_start, |ui| {
             let btn = egui::Button::new(
-                RichText::new("▶ Start").size(12.0).color(if can_start { Color32::from_rgb(0, 140, 50) } else { Color32::GRAY }),
+                RichText::new(format!("▶ Start{}", count)).size(12.0).color(if can_start { Color32::from_rgb(0, 140, 50) } else { Color32::GRAY }),
             )
             .fill(Color32::from_rgb(238, 241, 246))
             .stroke(Stroke::new(1.0_f32, Color32::from_rgb(205, 212, 222)))
@@ -177,7 +190,7 @@ pub fn render_toolbar(
 
         ui.add_enabled_ui(can_shutdown, |ui| {
             let btn = egui::Button::new(
-                RichText::new("⏹ Shut Down").size(12.0).color(if can_shutdown { Color32::from_rgb(180, 30, 30) } else { Color32::GRAY }),
+                RichText::new(format!("⏹ Shut Down{}", count)).size(12.0).color(if can_shutdown { Color32::from_rgb(180, 30, 30) } else { Color32::GRAY }),
             )
             .fill(Color32::from_rgb(238, 241, 246))
             .stroke(Stroke::new(1.0_f32, Color32::from_rgb(205, 212, 222)))
@@ -190,7 +203,7 @@ pub fn render_toolbar(
 
         ui.add_enabled_ui(can_reboot, |ui| {
             let btn = egui::Button::new(
-                RichText::new("🔄 Reboot").size(12.0).color(if can_reboot { Color32::from_rgb(0, 100, 180) } else { Color32::GRAY }),
+                RichText::new(format!("🔄 Reboot{}", count)).size(12.0).color(if can_reboot { Color32::from_rgb(0, 100, 180) } else { Color32::GRAY }),
             )
             .fill(Color32::from_rgb(238, 241, 246))
             .stroke(Stroke::new(1.0_f32, Color32::from_rgb(205, 212, 222)))

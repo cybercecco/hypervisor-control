@@ -229,6 +229,12 @@ struct XcpCenterApp {
     new_vm_dialog: NewVmDialog,
     new_sr_dialog: NewSrDialog,
     confirm_delete_dialog: ConfirmDeleteDialog,
+    /// VM dropped on another host, waiting for confirmation
+    move_confirm: Option<MoveConfirm>,
+    /// VMs selected together (Ctrl / Shift + click)
+    multi_vms: ui::tree::VmMultiSelect,
+    /// Power action on several VMs, waiting for confirmation
+    bulk_power: Option<BulkPowerConfirm>,
     properties_dialog: PropertiesDialog,
     networking_state: ui::tabs::networking::NetworkingTabState,
     storage_state: ui::tabs::storage::StorageTabState,
@@ -302,6 +308,9 @@ impl XcpCenterApp {
             new_vm_dialog: NewVmDialog::default(),
             new_sr_dialog: NewSrDialog::default(),
             confirm_delete_dialog: ConfirmDeleteDialog::default(),
+            move_confirm: None,
+            multi_vms: Default::default(),
+            bulk_power: None,
             properties_dialog,
             networking_state: ui::tabs::networking::NetworkingTabState::default(),
             storage_state: ui::tabs::storage::StorageTabState::default(),
@@ -576,6 +585,23 @@ impl XcpCenterApp {
             password: cfg.password.clone(),
             allow_untrusted: cfg.allow_untrusted_certs,
         })
+    }
+
+    /// Toolbar power button: the whole multi-selection (after asking) or the selected VM.
+    fn power_selection(&mut self, op: &'static str) {
+        if let Some(refs) = self.multi_vms.many(self.active_slot_id).map(|r| r.to_vec()) {
+            self.bulk_power = Some(BulkPowerConfirm::new(&self.state, &refs, op));
+        } else {
+            self.handle_vm_power(op);
+        }
+    }
+
+    /// Move a VM to another host of the active pool (live migration when running).
+    fn start_vm_move(&mut self, vm_ref: String, host_ref: String) {
+        let vm_name = self.state.vms.iter().find(|v| v.opaque_ref == vm_ref).map(|v| v.name_label.clone()).unwrap_or_else(|| vm_ref.clone());
+        let host_name = self.state.hosts.iter().find(|h| h.opaque_ref == host_ref).map(|h| h.name_label.clone()).unwrap_or_else(|| host_ref.clone());
+        self.state.push_event(&chrono_now_string(), "INFO", "VM.pool_migrate", format!("Moving '{}' to {}", vm_name, host_name));
+        self.xen_client.send(XenCommand::VmPoolMigrate { vm_ref, host_ref });
     }
 
     /// Make another connected pool the active one (the tabs show its objects).
@@ -1426,7 +1452,7 @@ impl eframe::App for XcpCenterApp {
             egui::TopBottomPanel::top("toolbar_panel")
                 .frame(egui::Frame::default().fill(Color32::from_rgb(240, 243, 246)).inner_margin(Margin::symmetric(8.0, 5.0)))
                 .show(ctx, |ui| {
-                    let action = ui::toolbar::render_toolbar(ui, &self.state, &self.selected, &mut self.filter_text);
+                    let action = ui::toolbar::render_toolbar(ui, &self.state, &self.selected, &mut self.filter_text, self.multi_vms.many(self.active_slot_id));
 
                     if action.quick_connect {
                         self.connect_to_active_server();
@@ -1457,13 +1483,13 @@ impl eframe::App for XcpCenterApp {
                         self.properties_dialog.open_for(&self.state, self.selected.clone());
                     }
                     if action.vm_start {
-                        self.handle_vm_power("start");
+                        self.power_selection("start");
                     }
                     if action.vm_shutdown {
-                        self.handle_vm_power("shutdown");
+                        self.power_selection("shutdown");
                     }
                     if action.vm_reboot {
-                        self.handle_vm_power("reboot");
+                        self.power_selection("reboot");
                     }
                     if action.vm_suspend {
                         self.handle_vm_power("suspend");
@@ -1498,7 +1524,7 @@ impl eframe::App for XcpCenterApp {
                 }
                 // Stable order: by slot id, so the tree does not jump when the active pool changes
                 pools.sort_by_key(|p| p.slot_id);
-                let (slot, act) = ui::tree::render_tree_multi(ui, &pools, &mut self.selected, &self.filter_text, &mut self.dragged_vm);
+                let (slot, act) = ui::tree::render_tree_multi(ui, &pools, &mut self.selected, &self.filter_text, &mut self.dragged_vm, &mut self.multi_vms);
                 tree_slot = slot;
                 tree_action = act;
             });
@@ -1513,6 +1539,11 @@ impl eframe::App for XcpCenterApp {
             tree_action = TreeAction::None;
         } else if tree_action != TreeAction::None {
             self.activate_slot(tree_slot);
+        }
+
+        // Selecting anything but a VM ends a multi-selection
+        if matches!(&tree_action, TreeAction::Select(sel) if !matches!(sel, SelectedItem::Vm(_))) {
+            self.multi_vms.clear();
         }
 
         // Handle Tree Actions (including right-click context menu clicks)
@@ -1562,6 +1593,9 @@ impl eframe::App for XcpCenterApp {
                     target_ref: opaque_ref,
                     target_name: name,
                 };
+            }
+            TreeAction::BulkPower { vm_refs, op } => {
+                self.bulk_power = Some(BulkPowerConfirm::new(&self.state, &vm_refs, op));
             }
             TreeAction::VmPower { vm_ref, op } => {
                 self.selected = SelectedItem::Vm(vm_ref);
@@ -1646,78 +1680,28 @@ impl eframe::App for XcpCenterApp {
                 });
             }
             TreeAction::MigrateVm { vm_ref, target_host_ref } => {
-                if let Some(vm) = self.state.vms.iter_mut().find(|v| v.opaque_ref == vm_ref) {
-                    let old_host_name = self.state.hosts.iter().find(|h| h.opaque_ref == vm.host_ref)
-                        .map(|h| h.name_label.clone()).unwrap_or_else(|| vm.host_ref.clone());
-                    let new_host_name = self.state.hosts.iter().find(|h| h.opaque_ref == target_host_ref)
-                        .map(|h| h.name_label.clone()).unwrap_or_else(|| target_host_ref.clone());
-                    let vm_name = vm.name_label.clone();
-
-                    vm.host_ref = target_host_ref.clone();
-
-                    let ts = chrono_now_string();
-                    let ts_id = ts.replace(":", "");
-                    self.state.tasks.insert(0, TaskRecord {
-                        opaque_ref: format!("OpaqueRef:task_mig_{}", ts_id),
-                        name_label: "VM.pool_migrate".into(),
-                        name_description: format!("Migrazione live di '{}' da {} a {}", vm_name, old_host_name, new_host_name),
-                        status: TaskStatus::Pending,
-                        progress: 0.1,
-                        created: ts.clone(),
-                        eta_seconds: 15,
-                    });
-
-                    self.state.events.insert(0, SystemEvent {
-                        timestamp: ts,
-                        level: "INFO",
-                        source: "VM.pool_migrate".into(),
-                        description: format!("Spostamento/Migrazione drag & drop di '{}' avviata verso host '{}'", vm_name, new_host_name),
-                    });
-
-                    self.xen_client.send(XenCommand::VmPoolMigrate {
-                        vm_ref: vm_ref.clone(),
-                        host_ref: target_host_ref.clone(),
+                self.start_vm_move(vm_ref, target_host_ref);
+            }
+            TreeAction::ConfirmMoveVm { vm_ref, vm_name, target_host_ref } => {
+                let host_name = |r: &str| self.state.hosts.iter().find(|h| h.opaque_ref == r).map(|h| h.name_label.clone()).unwrap_or_else(|| r.to_string());
+                if let Some(vm) = self.state.vms.iter().find(|v| v.opaque_ref == vm_ref) {
+                    self.move_confirm = Some(MoveConfirm {
+                        from_name: if vm.host_ref.is_empty() { "(no host)".into() } else { host_name(&vm.host_ref) },
+                        to_name: host_name(&target_host_ref),
+                        running: vm.power_state == VmPowerState::Running,
+                        proxmox: self.state.is_proxmox(),
+                        container: vm.is_container(),
+                        vm_ref,
+                        vm_name,
+                        to_ref: target_host_ref,
                     });
                 }
             }
             TreeAction::CopyVmToPool { vm_ref, target_pool_ref: _ } => {
                 if let Some(vm) = self.state.vms.iter().find(|v| v.opaque_ref == vm_ref).cloned() {
-                    let ts = chrono_now_string();
-                    let ts_id = ts.replace(":", "");
-                    let new_uuid = format!("copy-{}-{}", &vm.uuid[..vm.uuid.len().min(8)], ts_id);
-                    let new_ref = format!("OpaqueRef:vm_copy_{}", ts_id);
                     let new_name = format!("{}_copy", vm.name_label);
-
-                    let mut cloned_vm = vm.clone();
-                    cloned_vm.opaque_ref = new_ref;
-                    cloned_vm.uuid = new_uuid;
-                    cloned_vm.name_label = new_name.clone();
-                    cloned_vm.name_description = format!("Copia/Clone di {} nel Pool", vm.name_label);
-                    cloned_vm.power_state = VmPowerState::Halted;
-
-                    self.state.vms.push(cloned_vm);
-
-                    self.state.tasks.insert(0, TaskRecord {
-                        opaque_ref: format!("OpaqueRef:task_clone_{}", ts_id),
-                        name_label: "VM.clone".into(),
-                        name_description: format!("Clonazione/Copia drag & drop di '{}' nel pool {}", vm.name_label, self.state.pool.name_label),
-                        status: TaskStatus::Pending,
-                        progress: 0.15,
-                        created: ts.clone(),
-                        eta_seconds: 25,
-                    });
-
-                    self.state.events.insert(0, SystemEvent {
-                        timestamp: ts,
-                        level: "INFO",
-                        source: "VM.clone".into(),
-                        description: format!("Copia drag & drop di '{}' creata con successo nel pool come '{}'", vm.name_label, new_name),
-                    });
-
-                    self.xen_client.send(XenCommand::VmClone {
-                        vm_ref,
-                        new_name,
-                    });
+                    self.state.push_event(&chrono_now_string(), "INFO", "VM.clone", format!("Cloning '{}' as '{}'", vm.name_label, new_name));
+                    self.xen_client.send(XenCommand::VmClone { vm_ref, new_name });
                 }
             }
             _ => {}
@@ -3210,6 +3194,78 @@ impl eframe::App for XcpCenterApp {
             });
         }
 
+        // 6a. CONFIRM POWER ACTION ON SEVERAL VMS
+        if let Some(bp) = self.bulk_power.clone() {
+            let mut decision: Option<bool> = None;
+            egui::Window::new(format!("{} — {} VMs", bp.title(), bp.selected))
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                .show(ctx, |ui| {
+                    if bp.vm_refs.is_empty() {
+                        ui.label(format!("None of the {} selected VMs is in a state where '{}' applies.", bp.selected, bp.title()));
+                    } else {
+                        ui.label(RichText::new(format!("{} these {} VMs?", bp.title(), bp.vm_refs.len())).strong());
+                        if bp.op.starts_with("force_") {
+                            ui.label(RichText::new("Forced: like pulling the power cord, unsaved data in the guests is lost.").color(Color32::from_rgb(190, 40, 40)));
+                        }
+                        egui::ScrollArea::vertical().max_height(180.0).show(ui, |ui| {
+                            for n in &bp.names {
+                                ui.label(format!("• {}", n));
+                            }
+                        });
+                        if bp.skipped > 0 {
+                            ui.label(RichText::new(format!("{} selected VMs are skipped: '{}' does not apply to their current state.", bp.skipped, bp.title())).size(11.0).color(Color32::GRAY));
+                        }
+                    }
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if !bp.vm_refs.is_empty() && ui.button(RichText::new(format!("{} {} VMs", bp.title(), bp.vm_refs.len())).strong()).clicked() {
+                            decision = Some(true);
+                        }
+                        if ui.button(if bp.vm_refs.is_empty() { "Close" } else { "Cancel" }).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                            decision = Some(false);
+                        }
+                    });
+                });
+            if let Some(go) = decision {
+                self.bulk_power = None;
+                if go {
+                    self.state.push_event(&chrono_now_string(), "INFO", &format!("VM.{}", bp.op), format!("{} on {} VMs: {}", bp.title(), bp.vm_refs.len(), bp.names.join(", ")));
+                    self.xen_client.send(XenCommand::VmPowerMany { vm_refs: bp.vm_refs, action: bp.op.to_string() });
+                }
+            }
+        }
+
+        // 6b. CONFIRM MOVE (VM dropped on another host of its pool)
+        if let Some(mv) = self.move_confirm.clone() {
+            let mut decision: Option<bool> = None;
+            egui::Window::new("🚚 Move VM")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                .show(ctx, |ui| {
+                    ui.label(RichText::new(format!("Move '{}' from {} to {}?", mv.vm_name, mv.from_name, mv.to_name)).strong());
+                    ui.add_space(4.0);
+                    ui.label(RichText::new(mv.explanation()).size(11.5).color(Color32::from_rgb(80, 90, 100)));
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if ui.button(RichText::new("🚚 Move").strong()).clicked() {
+                            decision = Some(true);
+                        }
+                        if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                            decision = Some(false);
+                        }
+                    });
+                });
+            if let Some(go) = decision {
+                self.move_confirm = None;
+                if go {
+                    self.start_vm_move(mv.vm_ref, mv.to_ref);
+                }
+            }
+        }
+
         // 7. CONFIRM DELETION / REMOVAL MODAL DIALOG
         let confirm_delete_act = render_confirm_delete_dialog(ctx, &mut self.confirm_delete_dialog);
         if let ConfirmDeleteAction::Confirm { kind, target_ref, target_name } = confirm_delete_act {
@@ -3559,54 +3615,9 @@ impl XcpCenterApp {
     }
 
     fn handle_vm_power_for(&mut self, vm_ref: &str, action: &str) {
-        if let Some(vm) = self.state.vms.iter_mut().find(|v| v.opaque_ref == vm_ref) {
-            match action {
-                "start" => {
-                    vm.power_state = VmPowerState::Running;
-                    vm.cpu_usage_pct = 15.0;
-                    vm.uptime_seconds = 10;
-                }
-                "shutdown" | "force_shutdown" => {
-                    vm.power_state = VmPowerState::Halted;
-                    vm.cpu_usage_pct = 0.0;
-                    vm.uptime_seconds = 0;
-                }
-                "reboot" | "force_reboot" => {
-                    vm.power_state = VmPowerState::Running;
-                    vm.uptime_seconds = 1;
-                }
-                "suspend" => {
-                    vm.power_state = VmPowerState::Suspended;
-                    vm.cpu_usage_pct = 0.0;
-                }
-                "resume" => {
-                    vm.power_state = VmPowerState::Running;
-                }
-                _ => {}
-            }
-
-            let task = TaskRecord {
-                opaque_ref: format!("OpaqueRef:task_{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)),
-                name_label: format!("VM.{}", action),
-                name_description: format!("Operation '{}' on VM {}", action, vm.name_label),
-                status: TaskStatus::Success,
-                progress: 1.0,
-                created: chrono_now_string(),
-                eta_seconds: 0,
-            };
-            self.state.tasks.insert(0, task);
-
-            self.state.events.insert(0, SystemEvent {
-                timestamp: chrono_now_string(),
-                level: "INFO",
-                source: format!("VM.{}", action),
-                description: format!("Dispatched power action '{}' on VM '{}'", action, vm.name_label),
-            });
-
-            self.xen_client.send(XenCommand::VmPower {
-                vm_ref: vm_ref.to_string(),
-                action: action.to_string(),
-            });
+        if let Some(name) = self.state.vms.iter().find(|v| v.opaque_ref == vm_ref).map(|v| v.name_label.clone()) {
+            self.state.push_event(&chrono_now_string(), "INFO", &format!("VM.{}", action), format!("Dispatched power action '{}' on VM '{}'", action, name));
+            self.xen_client.send(XenCommand::VmPower { vm_ref: vm_ref.to_string(), action: action.to_string() });
         }
     }
 
@@ -3985,6 +3996,74 @@ fn is_frame_drawn(pixels: &[u8]) -> bool {
     false
 }
 
+/// A power action on several VMs waiting for the user's confirmation.
+#[derive(Clone, Debug)]
+struct BulkPowerConfirm {
+    op: &'static str,
+    /// VMs the action applies to
+    vm_refs: Vec<String>,
+    names: Vec<String>,
+    /// How many VMs were selected
+    selected: usize,
+    /// Selected VMs whose state the action does not fit
+    skipped: usize,
+}
+
+impl BulkPowerConfirm {
+    fn new(state: &ClusterState, refs: &[String], op: &'static str) -> Self {
+        let fits = |p: &VmPowerState| match op {
+            "start" => *p == VmPowerState::Halted,
+            "reboot" | "shutdown" => *p == VmPowerState::Running,
+            "force_shutdown" | "force_reboot" => matches!(p, VmPowerState::Running | VmPowerState::Paused),
+            _ => false,
+        };
+        let vms: Vec<_> = state.vms.iter().filter(|v| refs.contains(&v.opaque_ref) && !v.is_template && fits(&v.power_state)).collect();
+        Self {
+            op,
+            vm_refs: vms.iter().map(|v| v.opaque_ref.clone()).collect(),
+            names: vms.iter().map(|v| v.name_label.clone()).collect(),
+            selected: refs.len(),
+            skipped: refs.len() - vms.len(),
+        }
+    }
+
+    fn title(&self) -> &'static str {
+        match self.op {
+            "start" => "Start",
+            "shutdown" => "Shut down",
+            "reboot" => "Reboot",
+            "force_shutdown" => "Force shut down",
+            "force_reboot" => "Force reboot",
+            _ => "Run",
+        }
+    }
+}
+
+/// A VM move waiting for the user's confirmation.
+#[derive(Clone, Debug)]
+struct MoveConfirm {
+    vm_ref: String,
+    vm_name: String,
+    from_name: String,
+    to_ref: String,
+    to_name: String,
+    running: bool,
+    proxmox: bool,
+    container: bool,
+}
+
+impl MoveConfirm {
+    fn explanation(&self) -> &'static str {
+        match (self.proxmox, self.container, self.running) {
+            (true, true, true) => "Containers cannot live-migrate: it is stopped, moved and started again on the target node.",
+            (true, false, true) => "Online migration: the VM keeps running. Local disks are copied to the target node.",
+            (true, _, false) => "The guest is stopped: its configuration and local disks move to the target node.",
+            (false, _, true) => "Live migration (VM.pool_migrate): the VM keeps running. Its disks must be on shared storage.",
+            (false, _, false) => "The VM is not running: its home server (affinity) is set to the target host, where it will start next time.",
+        }
+    }
+}
+
 #[cfg(test)]
 mod screenshot_tests {
     use super::*;
@@ -4091,6 +4170,7 @@ mod screenshot_tests {
             source_host_ref: current_host.clone(),
             vm_name: vm_name.clone(),
             source_slot: 0,
+            source_pve: false,
         });
         assert!(app.dragged_vm.is_some());
 

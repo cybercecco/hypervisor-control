@@ -60,6 +60,11 @@ pub enum XenCommand {
         vm_ref: String,
         action: String,
     },
+    /// The same power action on several VMs, run in parallel
+    VmPowerMany {
+        vm_refs: Vec<String>,
+        action: String,
+    },
     VmCreate {
         name: String,
         description: String,
@@ -550,45 +555,61 @@ fn handle_op(cmd: XenCommand, sess: &String, url: &String, event_tx: &Sender<Xen
                 let _ = event_tx.send(XenEvent::RrdData { key, interval, points });
             }
             XenCommand::VmPower { vm_ref, action } => {
-                {
-                    let method = match action.as_str() {
-                        "start" => "VM.start",
-                        "shutdown" => "VM.clean_shutdown",
-                        "force_shutdown" => "VM.hard_shutdown",
-                        "reboot" => "VM.clean_reboot",
-                        "force_reboot" => "VM.hard_reboot",
-                        "suspend" => "VM.suspend",
-                        "resume" => "VM.resume",
-                        _ => "VM.start",
-                    };
-                    let params = match action.as_str() {
-                        "start" | "resume" => vec![
-                            serde_json::Value::String(sess.clone()),
-                            serde_json::Value::String(vm_ref.clone()),
-                            serde_json::Value::Bool(false),
-                            serde_json::Value::Bool(false),
-                        ],
-                        _ => vec![
-                            serde_json::Value::String(sess.clone()),
-                            serde_json::Value::String(vm_ref.clone()),
-                        ],
-                    };
-                    req_counter += 1;
-                    match execute_call_smart(url, method, params, req_counter) {
-                        Ok(_) => {
-                            let _ = event_tx.send(XenEvent::TaskCompleted {
-                                task_name: format!("VM.{}", action),
-                                success: true,
-                                message: format!("Operation '{}' on VM {} executed successfully", action, vm_ref),
-                            });
-                            // Refresh records
-                            fetch_and_dispatch_records(url, sess, &mut req_counter, event_tx);
-                        }
-                        Err(e) => {
-                            let _ = event_tx.send(XenEvent::Error(format!("VM action '{}' failed: {}", action, e)));
-                        }
+                let (method, params) = power_call(&action, sess, &vm_ref);
+                req_counter += 1;
+                match execute_call_smart(url, method, params, req_counter) {
+                    Ok(_) => {
+                        let _ = event_tx.send(XenEvent::TaskCompleted {
+                            task_name: format!("VM.{}", action),
+                            success: true,
+                            message: format!("Operation '{}' on VM {} executed successfully", action, vm_ref),
+                        });
+                        fetch_and_dispatch_records(url, sess, &mut req_counter, event_tx);
+                    }
+                    Err(e) => {
+                        let _ = event_tx.send(XenEvent::Error(format!("VM action '{}' failed: {}", action, e)));
                     }
                 }
+            }
+            XenCommand::VmPowerMany { vm_refs, action } => {
+                // XAPI power calls block until done: run them in parallel, a few at a time
+                const PARALLEL: usize = 6;
+                let base = req_counter;
+                let results: Vec<(String, Result<(), String>)> = std::thread::scope(|scope| {
+                    let mut out = Vec::new();
+                    for (ci, chunk) in vm_refs.chunks(PARALLEL).enumerate() {
+                        let handles: Vec<_> = chunk
+                            .iter()
+                            .enumerate()
+                            .map(|(i, vm_ref)| {
+                                let action = action.as_str();
+                                let id = base + 1 + (ci * PARALLEL + i) as u64;
+                                scope.spawn(move || {
+                                    let (method, params) = power_call(action, sess, vm_ref);
+                                    (vm_ref.clone(), execute_call_smart(url, method, params, id).map(|_| ()))
+                                })
+                            })
+                            .collect();
+                        for h in handles {
+                            if let Ok(r) = h.join() {
+                                out.push(r);
+                            }
+                        }
+                    }
+                    out
+                });
+                req_counter += vm_refs.len() as u64;
+                let failed: Vec<String> = results.iter().filter_map(|(r, res)| res.as_ref().err().map(|e| format!("{}: {}", r, e))).collect();
+                let _ = event_tx.send(XenEvent::TaskCompleted {
+                    task_name: format!("VM.{}", action),
+                    success: failed.is_empty(),
+                    message: if failed.is_empty() {
+                        format!("'{}' completed on {} VMs", action, results.len())
+                    } else {
+                        format!("'{}' completed on {} of {} VMs; failed: {}", action, results.len() - failed.len(), results.len(), failed.join("; "))
+                    },
+                });
+                fetch_and_dispatch_records(url, sess, &mut req_counter, event_tx);
             }
             XenCommand::VmCreate { name, description, vcpus, memory_bytes, host_ref, template_ref } => {
                 {
@@ -771,50 +792,56 @@ fn handle_op(cmd: XenCommand, sess: &String, url: &String, event_tx: &Sender<Xen
                 }
             }
             XenCommand::VmPoolMigrate { vm_ref, host_ref } => {
-                {
-                    req_counter += 1;
-                    let options = serde_json::Map::new();
-                    match execute_call_smart(
-                        url,
+                // Running VM: live migration. Halted VM: nothing to migrate, set its home server.
+                req_counter += 1;
+                let power = execute_call_smart(
+                    url,
+                    "VM.get_power_state",
+                    vec![serde_json::Value::String(sess.clone()), serde_json::Value::String(vm_ref.clone())],
+                    req_counter,
+                )
+                .ok()
+                .and_then(|v| v.as_str().map(str::to_string))
+                .unwrap_or_default();
+                req_counter += 1;
+                let (task_name, result) = if power == "Halted" {
+                    (
+                        "VM.set_affinity",
+                        execute_call_smart(
+                            url,
+                            "VM.set_affinity",
+                            vec![
+                                serde_json::Value::String(sess.clone()),
+                                serde_json::Value::String(vm_ref.clone()),
+                                serde_json::Value::String(host_ref.clone()),
+                            ],
+                            req_counter,
+                        )
+                        .map(|_| "VM is halted: home server set to the target host".to_string()),
+                    )
+                } else {
+                    (
                         "VM.pool_migrate",
-                        vec![
-                            serde_json::Value::String(sess.clone()),
-                            serde_json::Value::String(vm_ref.clone()),
-                            serde_json::Value::String(host_ref.clone()),
-                            serde_json::Value::Object(options),
-                        ],
-                        req_counter,
-                    ) {
-                        Ok(_) => {
-                            let _ = event_tx.send(XenEvent::TaskCompleted {
-                                task_name: "VM.pool_migrate".into(),
-                                success: true,
-                                message: format!("Live migration of VM {} to host {} accepted", vm_ref, host_ref),
-                            });
-                            fetch_and_dispatch_records(url, sess, &mut req_counter, event_tx);
-                        }
-                        Err(e) => {
-                            // If live migration returned error (e.g. halted VM or lack of shared storage), set affinity instead
-                            req_counter += 1;
-                            let _ = execute_call_smart(
-                                url,
-                                "VM.set_affinity",
-                                vec![
-                                    serde_json::Value::String(sess.clone()),
-                                    serde_json::Value::String(vm_ref.clone()),
-                                    serde_json::Value::String(host_ref.clone()),
-                                ],
-                                req_counter,
-                            );
-                            let _ = event_tx.send(XenEvent::TaskCompleted {
-                                task_name: "VM.set_affinity".into(),
-                                success: true,
-                                message: format!("Updated home server/affinity of VM {} to host {} (pool_migrate: {})", vm_ref, host_ref, e),
-                            });
-                            fetch_and_dispatch_records(url, sess, &mut req_counter, event_tx);
-                        }
-                    }
-                }
+                        execute_call_smart(
+                            url,
+                            "VM.pool_migrate",
+                            vec![
+                                serde_json::Value::String(sess.clone()),
+                                serde_json::Value::String(vm_ref.clone()),
+                                serde_json::Value::String(host_ref.clone()),
+                                serde_json::Value::Object(serde_json::Map::new()),
+                            ],
+                            req_counter,
+                        )
+                        .map(|_| "Live migration completed".to_string()),
+                    )
+                };
+                let (success, message) = match result {
+                    Ok(m) => (true, m),
+                    Err(e) => (false, format!("{} failed: {}", task_name, e)),
+                };
+                let _ = event_tx.send(XenEvent::TaskCompleted { task_name: task_name.into(), success, message });
+                fetch_and_dispatch_records(url, sess, &mut req_counter, event_tx);
             }
             XenCommand::VmClone { vm_ref, new_name } => {
                 {
@@ -2966,6 +2993,27 @@ pub(crate) fn async_result_value(raw: &str) -> serde_json::Value {
 
 /// `execute_call`, but long-running methods go through an Async task.
 /// `params[0]` must be the session id (true for every XenAPI method call).
+/// XAPI method and parameters of a VM power action.
+fn power_call(action: &str, sess: &str, vm_ref: &str) -> (&'static str, Vec<serde_json::Value>) {
+    let method = match action {
+        "start" => "VM.start",
+        "shutdown" => "VM.clean_shutdown",
+        "force_shutdown" => "VM.hard_shutdown",
+        "reboot" => "VM.clean_reboot",
+        "force_reboot" => "VM.hard_reboot",
+        "suspend" => "VM.suspend",
+        "resume" => "VM.resume",
+        _ => "VM.start",
+    };
+    let mut params = vec![serde_json::Value::String(sess.to_string()), serde_json::Value::String(vm_ref.to_string())];
+    if matches!(action, "start" | "resume") {
+        // start_paused = false, force = false
+        params.push(serde_json::Value::Bool(false));
+        params.push(serde_json::Value::Bool(false));
+    }
+    (method, params)
+}
+
 pub(crate) fn execute_call_smart(
     base_url: &str,
     method: &str,

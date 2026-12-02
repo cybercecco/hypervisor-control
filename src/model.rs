@@ -331,6 +331,8 @@ pub struct VmDragPayload {
     pub vm_name: String,
     /// Connection slot (pool) the VM belongs to
     pub source_slot: u64,
+    /// The source pool is a Proxmox VE cluster
+    pub source_pve: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

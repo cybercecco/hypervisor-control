@@ -500,6 +500,25 @@ fn handle_op(ctx: &Ctx, cmd: XenCommand) {
             });
             ctx.done(format!("{} {}", action, vm_ref.trim_start_matches("pve:")), r);
         }
+        XenCommand::VmPowerMany { vm_refs, action } => {
+            // Proxmox answers each request with a task id at once: start all, then wait
+            let mut started = Vec::new();
+            for vm_ref in &vm_refs {
+                let r = ctx.guest(vm_ref).and_then(|g| {
+                    let ep = power_endpoint(g.kind, &action).ok_or_else(|| format!("'{}' is not available for {} guests", action, g.kind))?;
+                    let a = api.post(&format!("{}/status/{}", g.path(), ep), &[])?;
+                    Ok((g.node.clone(), a))
+                });
+                match r {
+                    Ok(t) => started.push((vm_ref.clone(), t)),
+                    Err(e) => ctx.done(format!("{} {}", action, vm_ref.trim_start_matches("pve:")), Err(e)),
+                }
+            }
+            for (vm_ref, (node, answer)) in started {
+                let r = ctx.task(&node, answer, TASK_TIMEOUT).map(ok);
+                ctx.done(format!("{} {}", action, vm_ref.trim_start_matches("pve:")), r);
+            }
+        }
         XenCommand::HostReboot { host_ref } => {
             let node = map::parse_host_ref(&host_ref).unwrap_or_default().to_string();
             let r = api.post(&format!("/nodes/{}/status", enc(&node)), &[("command", "reboot")]).map(|_| String::new());
