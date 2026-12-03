@@ -66,9 +66,18 @@ impl Write for WsStream {
 
 /// Open the console of `path` (guest or node). Returns the stream and the VNC password.
 pub fn connect_pve(api: &Api, path: &str) -> Result<(Box<dyn ReadWriteStream>, String), String> {
+    // "/nodes/<n>#upgrade": node shell running the package upgrade
+    let (path, upgrade) = match path.strip_suffix(crate::pve::UPGRADE_MARK) {
+        Some(p) => (p, true),
+        None => (path, false),
+    };
     let is_node = path.matches('/').count() == 2; // "/nodes/<n>"
     let proxy = if is_node { format!("{}/vncshell", path) } else { format!("{}/vncproxy", path) };
-    let data = api.post(&proxy, &[("websocket", "1")]).map_err(|e| format!("Proxmox console: {}", e))?;
+    let mut params: Vec<(&str, &str)> = vec![("websocket", "1")];
+    if upgrade && is_node {
+        params.push(("cmd", "upgrade"));
+    }
+    let data = api.post(&proxy, &params).map_err(|e| format!("Proxmox console: {}", e))?;
     let port = data.get("port").map(|p| p.as_u64().map(|n| n.to_string()).unwrap_or_else(|| p.as_str().unwrap_or("").to_string())).unwrap_or_default();
     let ticket = data.get("ticket").and_then(|t| t.as_str()).ok_or("Proxmox console: no ticket in vncproxy answer")?.to_string();
     if port.is_empty() || !port.chars().all(|c| c.is_ascii_digit()) {

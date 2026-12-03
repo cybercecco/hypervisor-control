@@ -4,6 +4,7 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::thread;
 use std::time::Duration;
 
+pub mod admin;
 pub mod ha;
 pub mod rrd;
 pub mod transfer;
@@ -352,6 +353,14 @@ pub enum XenCommand {
     PveQuery(crate::pve::admin::Query),
     /// Write for the Proxmox administration windows (answered by `TaskCompleted`)
     PveCall(crate::pve::admin::Call),
+    /// Upload an ISO / container template from this PC to a Proxmox storage
+    PveUpload { node: String, storage: String, content: String, file: std::path::PathBuf },
+
+    // XCP-ng administration window (answered with an error by the Proxmox backend)
+    /// Read (answered by `XapiData`)
+    XapiQuery(admin::Query),
+    /// Write (answered by `TaskCompleted`, then the pool records and `requery` are reloaded)
+    XapiCall(admin::Call),
 }
 
 #[derive(Debug, Clone)]
@@ -397,6 +406,8 @@ pub enum XenEvent {
     PveFiles { volid: String, filepath: String, entries: Result<Vec<crate::pve::extra::FileEntry>, String> },
     /// Answer to a `PveQuery`
     PveData { key: String, data: Result<serde_json::Value, String> },
+    /// Answer to a `XapiQuery`
+    XapiData { key: String, data: Result<serde_json::Value, String> },
 }
 
 pub struct XenClient {
@@ -1940,10 +1951,39 @@ fn handle_op(cmd: XenCommand, sess: &String, url: &String, event_tx: &Sender<Xen
         | XenCommand::PveFileList { .. }
         | XenCommand::PveFileDownload { .. }
         | XenCommand::PveQuery(_)
-        | XenCommand::PveCall(_) => {
+        | XenCommand::PveCall(_)
+        | XenCommand::PveUpload { .. } => {
             let _ = event_tx.send(XenEvent::Error("Proxmox-only operation sent to an XCP-ng pool".into()));
         }
+        XenCommand::XapiQuery(q) => {
+            run_xapi_query(url, sess, &q, &mut req_counter, event_tx);
+        }
+        XenCommand::XapiCall(call) => {
+            let mut exec = |method: &str, params: Vec<serde_json::Value>| {
+                req_counter += 1;
+                execute_call_smart(url, method, params, req_counter)
+            };
+            let r = admin::run_call(&call, sess, &mut exec);
+            let _ = event_tx.send(XenEvent::TaskCompleted {
+                task_name: call.label.clone(),
+                success: r.is_ok(),
+                message: r.unwrap_or_else(|e| e),
+            });
+            fetch_and_dispatch_records(url, sess, &mut req_counter, event_tx);
+            for q in &call.requery {
+                run_xapi_query(url, sess, q, &mut req_counter, event_tx);
+            }
+        }
     }
+}
+
+/// Run one administration read and send its answer as `XapiData`.
+fn run_xapi_query(url: &str, sess: &str, q: &admin::Query, req_counter: &mut u64, event_tx: &Sender<XenEvent>) {
+    *req_counter += 1;
+    let mut params = vec![serde_json::Value::String(sess.to_string())];
+    params.extend(q.params.iter().cloned());
+    let data = execute_call_smart(url, &q.method, params, *req_counter);
+    let _ = event_tx.send(XenEvent::XapiData { key: q.key.clone(), data });
 }
 
 /// Pool members inherit the TLS policy of the login host, and their certificates
@@ -3095,6 +3135,11 @@ const LONG_RUNNING: &[&str] = &[
     "VBD.plug", "VBD.unplug", "VBD.insert", "VBD.eject",
     "host.evacuate", "host.reboot", "host.shutdown", "host.disable", "host.enable",
     "pool.eject", "pool.join",
+    // administration window
+    "host.call_plugin", "pool.designate_new_master", "pool.create_VLAN_from_PIF", "Bond.create", "Bond.destroy",
+    "VDI.pool_migrate", "VMSS.snapshot_now", "VM_appliance.start", "VM_appliance.clean_shutdown",
+    "VM_appliance.hard_shutdown", "pool.enable_external_auth", "pool.disable_external_auth", "PUSB.scan",
+    "PUSB.set_passthrough_enabled",
 ];
 
 /// Maximum wait for a long-running task (large migrations / copies take a while).

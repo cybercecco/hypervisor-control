@@ -1526,6 +1526,7 @@ impl ClusterState {
             XenEvent::PveExtra(extra) => self.pve = (**extra).clone(),
             XenEvent::PveFiles { .. } => {} // consumed by the file browser
             XenEvent::PveData { .. } => {} // consumed by the Proxmox administration windows
+            XenEvent::XapiData { .. } => {} // consumed by the XCP-ng administration window
             XenEvent::HaMaxFailures(..) => {}
         }
     }

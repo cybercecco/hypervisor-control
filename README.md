@@ -115,17 +115,29 @@ Drag a VM from the tree and drop it:
   - real link speed and duplex where the NIC reports them;
   - real IP addresses of the guests (guest agent / LXC).
 
+#### XCP-ng / XenServer administration
+
+- **XCP-ng administration** window (*Pool*, *Server* and *VM* menus):
+  - *Pool*: alerts (filter by priority, dismiss), networks (VLAN, bond, SR-IOV where supported), access (roles, Active Directory subjects, external authentication), certificates, hardware (PCI / GPU / USB).
+  - *Server*: maintenance (checks which VMs block the evacuation, then evacuates and disables the host), updates (check and install with `updater.py`; the host restart stays manual), host log, USB passthrough.
+  - *VM*: VM options (vTPM on XCP-ng 8.3 with UEFI VMs, appliance membership), move a disk to another SR, snapshot schedules (VMSS), vApps.
+- *Server → Restart Toolstack* runs `host.restart_agent`; *Add VLAN* creates the network and the VLAN on the chosen NIC.
+- Every destructive action asks for confirmation.
+
 #### Proxmox VE administration
 
 - **Guests** (*VM* menu and right-click in the tree):
   - clone (full or linked from a template, to another node or storage), convert to template, delete with the disks;
   - new guest from a snapshot (*Snapshots* tab);
-  - *Proxmox Guest Tools*: start at boot and start order, protection, tags, move a disk to another storage, guest firewall (on / off, rules).
-- **Pool → Proxmox Administration...** (also from the node menu):
-  - node updates (list and package index refresh), services (start / stop / restart), syslog, certificate expiry;
-  - storage replication jobs (create, run now, enable / disable, delete) and resource pools;
-  - Ceph health and the cluster firewall rules (read-only);
-  - download an ISO image or a container template from a URL to a storage.
+  - *Proxmox Guest Tools*: start at boot and start order, protection, tags, move a disk to another storage, guest firewall (on / off, rules);
+  - hardware: CPU type, sockets / NUMA, SeaBIOS or UEFI (with the EFI disk), i440fx / q35, display, PCI and USB passthrough (host devices or cluster mappings);
+  - cloud-init (user, password, SSH keys, IP, DNS, drive, regenerate), QEMU guest agent (OS, file systems, fstrim, freeze / thaw, run a command and read its output);
+  - unused disks (destroy), reassign a disk to another guest, migration to another Proxmox cluster.
+- **Pool → Proxmox Administration...** (also from the node menu), in three groups:
+  - *Node*: updates (list, index refresh, **install** in the node console), services, syslog, certificates and ACME order / renew, physical disks with SMART, ZFS / LVM / LVM-thin (create, wipe, GPT), DNS / time zone / `/etc/hosts` / subscription, network interfaces (bridge, bond, VLAN, apply / revert), start / stop / migrate all, download from a URL;
+  - *Storage*: content browser (delete, notes, protection), backup prune (dry run first), upload of ISO / templates from this PC, container template catalogue, storage definitions (directory, NFS, SMB, Proxmox Backup Server);
+  - *Cluster*: replication, resource pools, HA groups (and PVE 9 rules), users / groups / permissions / API tokens, SDN zones / VNets / subnets, notification targets and metric servers, PCI / USB mappings, Ceph health and cluster firewall (read-only), cluster log, datacenter options, task list with logs.
+  - Every destructive action asks for confirmation; the interfaces carrying the node's management address cannot be deleted.
 - Coverage of the Proxmox VE API and what is still missing: [docs/PROXMOX_FEATURE_MAP.md](docs/PROXMOX_FEATURE_MAP.md) (Italian).
 
 ### Guidelines for safe use
@@ -299,17 +311,29 @@ Trascinare una VM dall'albero e rilasciarla:
   - velocità e duplex reali dove la scheda li fornisce;
   - IP reali dei guest (guest agent / LXC).
 
+#### Amministrazione XCP-ng / XenServer
+
+- Finestra **XCP-ng administration** (menu *Pool*, *Server* e *VM*):
+  - *Pool*: alert (filtro per priorità, archiviazione), reti (VLAN, bond, SR-IOV dove supportato), accessi (ruoli, utenti e gruppi Active Directory, autenticazione esterna), certificati, hardware (PCI / GPU / USB).
+  - *Server*: manutenzione (controlla quali VM bloccano l'evacuazione, poi evacua e disabilita l'host), aggiornamenti (verifica e installazione con `updater.py`; il riavvio dell'host resta manuale), log dell'host, passthrough USB.
+  - *VM*: opzioni della VM (vTPM su XCP-ng 8.3 con VM UEFI, appartenenza a una vApp), spostamento di un disco su un altro SR, pianificazione degli snapshot (VMSS), vApp.
+- *Server → Restart Toolstack* esegue `host.restart_agent`; *Add VLAN* crea la rete e la VLAN sulla scheda scelta.
+- Ogni azione distruttiva chiede conferma.
+
 #### Amministrazione Proxmox VE
 
 - **Guest** (menu *VM* e tasto destro nell'albero):
   - clone (completo, o linked da un template, verso un altro nodo o storage), conversione in template, eliminazione con i dischi;
   - nuovo guest da uno snapshot (tab *Snapshots*);
-  - *Proxmox Guest Tools*: avvio al boot e ordine di avvio, protezione, tag, spostamento di un disco su un altro storage, firewall del guest (on / off, regole).
-- **Pool → Proxmox Administration...** (anche dal menu del nodo):
-  - aggiornamenti del nodo (elenco e refresh dell'indice dei pacchetti), servizi (start / stop / restart), syslog, scadenza dei certificati;
-  - job di replica dello storage (creazione, esecuzione immediata, abilita / disabilita, eliminazione) e pool di risorse;
-  - stato di Ceph e regole del firewall del cluster (sola lettura);
-  - download di un'immagine ISO o di un template di container da un URL su uno storage.
+  - *Proxmox Guest Tools*: avvio al boot e ordine di avvio, protezione, tag, spostamento di un disco su un altro storage, firewall del guest (on / off, regole);
+  - hardware: tipo di CPU, socket / NUMA, SeaBIOS o UEFI (con il disco EFI), i440fx / q35, display, passthrough PCI e USB (dispositivi dell'host o mapping del cluster);
+  - cloud-init (utente, password, chiavi SSH, IP, DNS, drive, rigenerazione), guest agent QEMU (sistema operativo, file system, fstrim, freeze / thaw, esecuzione di un comando con il suo output);
+  - dischi inutilizzati (eliminazione), riassegnazione di un disco a un altro guest, migrazione verso un altro cluster Proxmox.
+- **Pool → Proxmox Administration...** (anche dal menu del nodo), in tre gruppi:
+  - *Nodo*: aggiornamenti (elenco, refresh dell'indice, **installazione** nella console del nodo), servizi, syslog, certificati e ordine / rinnovo ACME, dischi fisici con SMART, ZFS / LVM / LVM-thin (creazione, wipe, GPT), DNS / fuso orario / `/etc/hosts` / subscription, interfacce di rete (bridge, bond, VLAN, apply / revert), avvio / arresto / migrazione di tutti i guest, download da URL;
+  - *Storage*: contenuto (eliminazione, note, protezione), prune dei backup (prima la simulazione), upload di ISO / template dal PC, catalogo dei template di container, definizioni degli storage (directory, NFS, SMB, Proxmox Backup Server);
+  - *Cluster*: replica, pool di risorse, gruppi HA (e regole PVE 9), utenti / gruppi / permessi / token API, SDN (zone, VNet, subnet), target di notifica e server di metriche, mapping PCI / USB, stato di Ceph e firewall del cluster (sola lettura), log del cluster, opzioni del datacenter, elenco dei task con i log.
+  - Ogni azione distruttiva chiede conferma; le interfacce che portano l'indirizzo di gestione del nodo non si possono eliminare.
 - Copertura dell'API di Proxmox VE e cosa manca ancora: [docs/PROXMOX_FEATURE_MAP.md](docs/PROXMOX_FEATURE_MAP.md).
 
 ### Linee guida per un uso sicuro
@@ -378,13 +402,13 @@ BSD-2-Clause — vedi [LICENSE](LICENSE). © 2026 inXpire S.r.l.
 
 ---
 
-### ⬇ Download — version 0.9.23
+### ⬇ Download — version 0.9.24
 
 | Platform / Piattaforma | Direct link / Link diretto |
 |---|---|
-| Debian / Ubuntu (amd64) | [inxpire-xcp-control_0.9.23_amd64.deb](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.23/inxpire-xcp-control_0.9.23_amd64.deb) |
-| macOS (Apple Silicon + Intel) | [inXpire-Hypervisor-Control-0.9.23.dmg](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.23/inXpire-Hypervisor-Control-0.9.23.dmg) |
-| Windows (x64) | [inxpire-xcp-control.exe](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.23/inxpire-xcp-control.exe) |
-| Checksums | [SHA256SUMS.txt](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.23/SHA256SUMS.txt) |
+| Debian / Ubuntu (amd64) | [inxpire-xcp-control_0.9.24_amd64.deb](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.24/inxpire-xcp-control_0.9.24_amd64.deb) |
+| macOS (Apple Silicon + Intel) | [inXpire-Hypervisor-Control-0.9.24.dmg](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.24/inXpire-Hypervisor-Control-0.9.24.dmg) |
+| Windows (x64) | [inxpire-xcp-control.exe](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.24/inxpire-xcp-control.exe) |
+| Checksums | [SHA256SUMS.txt](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.24/SHA256SUMS.txt) |
 
 All versions / Tutte le versioni: [Releases](https://github.com/cybercecco/hypervisor-control/releases)

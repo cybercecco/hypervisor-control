@@ -25,7 +25,7 @@ pub fn render_general_tab(ui: &mut Ui, state: &ClusterState, selected: &Selected
                     &mut action,
                 );
 
-                render_section_title(ui, "Pool Properties & Configuration", Some(("⚙ Properties...", &pool_item, "General")), &mut action);
+                render_section_title(ui, "Pool Properties & Configuration", None, &mut action);
                 egui::Grid::new("pool_general_grid")
                     .num_columns(2)
                     .spacing([24.0, 8.0])
@@ -82,7 +82,7 @@ pub fn render_general_tab(ui: &mut Ui, state: &ClusterState, selected: &Selected
                         &mut action,
                     );
 
-                    render_section_title(ui, "Hypervisor & Hardware Specifications", Some(("⚙ Properties...", &host_item, "General")), &mut action);
+                    render_section_title(ui, "Hypervisor & Hardware Specifications", None, &mut action);
                     egui::Grid::new("host_general_grid")
                         .num_columns(2)
                         .spacing([24.0, 8.0])
@@ -120,7 +120,7 @@ pub fn render_general_tab(ui: &mut Ui, state: &ClusterState, selected: &Selected
                         &mut action,
                     );
 
-                    render_section_title(ui, "General Properties", Some(("⚙ Properties...", &vm_item, "General")), &mut action);
+                    render_section_title(ui, "General Properties", None, &mut action);
                     egui::Grid::new("vm_general_grid")
                         .num_columns(2)
                         .spacing([24.0, 8.0])
@@ -184,7 +184,7 @@ pub fn render_general_tab(ui: &mut Ui, state: &ClusterState, selected: &Selected
                         &mut action,
                     );
 
-                    render_section_title(ui, "Storage Repository Details", Some(("⚙ Properties...", &sr_item, "General")), &mut action);
+                    render_section_title(ui, "Storage Repository Details", None, &mut action);
                     egui::Grid::new("sr_general_grid")
                         .num_columns(2)
                         .spacing([24.0, 8.0])
@@ -213,7 +213,7 @@ pub fn render_general_tab(ui: &mut Ui, state: &ClusterState, selected: &Selected
                         &mut action,
                     );
 
-                    render_section_title(ui, "Network Configuration", Some(("⚙ Properties...", &net_item, "General")), &mut action);
+                    render_section_title(ui, "Network Configuration", None, &mut action);
                     egui::Grid::new("net_general_grid")
                         .num_columns(2)
                         .spacing([24.0, 8.0])

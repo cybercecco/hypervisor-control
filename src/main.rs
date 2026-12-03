@@ -214,6 +214,9 @@ struct XcpCenterApp {
     pve_admin: ui::dialogs::pve_admin::PveAdminDialog,
     pve_guest: ui::dialogs::pve_guest::PveGuestDialog,
     pve_data: ui::dialogs::pve_admin::PveDataCache,
+    /// XCP-ng administration window and the answers to its queries
+    xapi_admin: ui::dialogs::xapi_admin::XapiAdminDialog,
+    xapi_data: ui::dialogs::xapi_admin::XapiDataCache,
     /// Xen Orchestra (backups)
     /// One Xen Orchestra per pool (or standalone server), keyed by pool UUID
     xo_sessions: std::collections::HashMap<String, XoSession>,
@@ -307,6 +310,8 @@ impl XcpCenterApp {
             pve_admin: Default::default(),
             pve_guest: Default::default(),
             pve_data: Default::default(),
+            xapi_admin: Default::default(),
+            xapi_data: Default::default(),
             xo_sessions: std::collections::HashMap::new(),
             xo_files_pool: String::new(),
             xo_trust_pool: None,
@@ -856,6 +861,11 @@ impl XcpCenterApp {
             if let XenEvent::PveFiles { volid, filepath, entries } = &ev {
                 self.pve_files.on_files(volid, filepath, entries);
             }
+            if let XenEvent::XapiData { key, data } = &ev {
+                self.xapi_data.use_slot(self.active_slot_id);
+                self.xapi_admin.on_data(key);
+                self.xapi_data.put(key.clone(), data.clone());
+            }
             if let XenEvent::PveData { key, data } = &ev {
                 self.pve_data.use_slot(self.active_slot_id);
                 self.pve_admin.on_data(key);
@@ -1107,6 +1117,23 @@ impl eframe::App for XcpCenterApp {
                             self.pve_admin.open(&self.state, None, None);
                             ui.close_menu();
                         }
+                        if !self.state.is_proxmox() {
+                            use ui::dialogs::xapi_admin::Section as XS;
+                            for (sec, label) in [
+                                (XS::Alerts, "🧰 XCP-ng Administration (alerts)..."),
+                                (XS::Networks, "🔌 Networks, VLANs, Bonds..."),
+                                (XS::Schedules, "⏰ Snapshot Schedules..."),
+                                (XS::Vapps, "📦 vApps..."),
+                                (XS::Access, "👤 Users, Roles, Active Directory..."),
+                                (XS::Certificates, "🔐 Certificates..."),
+                                (XS::Hardware, "🧩 Hardware (PCI, GPU, SR-IOV)..."),
+                            ] {
+                                if ui.button(label).clicked() {
+                                    self.xapi_admin.open(&self.state, None, None, Some(sec));
+                                    ui.close_menu();
+                                }
+                            }
+                        }
                         if ui.add_enabled(!self.state.is_proxmox(), egui::Button::new("💾 Storage Defaults...")).on_disabled_hover_text(crate::ui::PVE_NA).clicked() {
                             self.properties_dialog.open_for_category(&self.state, SelectedItem::Pool(self.state.pool.opaque_ref.clone()), "Storage");
                             ui.close_menu();
@@ -1168,11 +1195,31 @@ impl eframe::App for XcpCenterApp {
                                 self.pve_admin.open(&self.state, node.as_deref(), Some(ui::dialogs::pve_admin::Section::Services));
                                 ui.close_menu();
                             }
+                            for (sec, label) in [
+                                (ui::dialogs::pve_admin::Section::Disks, "💽 Node Disks / ZFS / LVM..."),
+                                (ui::dialogs::pve_admin::Section::Network, "🔌 Node Network..."),
+                                (ui::dialogs::pve_admin::Section::System, "🕒 Node DNS / Time / Hosts..."),
+                                (ui::dialogs::pve_admin::Section::Bulk, "⏯ Start / Stop / Migrate All..."),
+                            ] {
+                                if ui.button(label).clicked() {
+                                    self.pve_admin.open(&self.state, node.as_deref(), Some(sec));
+                                    ui.close_menu();
+                                }
+                            }
                         }
                         ui.separator();
-                        if ui.add_enabled(!self.state.is_proxmox(), egui::Button::new("⏸ Enter Maintenance Mode")).on_disabled_hover_text(crate::ui::PVE_NA).clicked() {
-                            self.handle_host_action("disable");
+                        if ui.add_enabled(!self.state.is_proxmox(), egui::Button::new("⏸ Enter Maintenance Mode / Evacuate...")).on_disabled_hover_text(crate::ui::PVE_NA).clicked() {
+                            self.xapi_admin.open(&self.state, target_host.as_deref(), None, Some(ui::dialogs::xapi_admin::Section::Maintenance));
                             ui.close_menu();
+                        }
+                        if !self.state.is_proxmox() {
+                            use ui::dialogs::xapi_admin::Section as XS;
+                            for (sec, label) in [(XS::Updates, "⬆ XCP-ng Updates..."), (XS::HostLog, "📜 Host Kernel Log..."), (XS::Usb, "🔌 USB Passthrough...")] {
+                                if ui.button(label).clicked() {
+                                    self.xapi_admin.open(&self.state, target_host.as_deref(), None, Some(sec));
+                                    ui.close_menu();
+                                }
+                            }
                         }
                         if ui.add_enabled(!self.state.is_proxmox(), egui::Button::new("▶ Exit Maintenance Mode")).on_disabled_hover_text(crate::ui::PVE_NA).clicked() {
                             self.handle_host_action("enable");
@@ -1297,6 +1344,20 @@ impl eframe::App for XcpCenterApp {
                             }
                             ui.close_menu();
                         }
+                        if !self.state.is_proxmox() {
+                            use ui::dialogs::xapi_admin::Section as XS;
+                            for (sec, label) in [
+                                (XS::VmOptions, "⚙ VM Options (protection, auto power-on, boot, vTPM)..."),
+                                (XS::MoveDisk, "💽 Move Disk to Another SR..."),
+                                (XS::Schedules, "⏰ Snapshot Schedule..."),
+                                (XS::Vapps, "📦 vApp..."),
+                            ] {
+                                if ui.button(label).clicked() {
+                                    self.xapi_admin.open(&self.state, None, target_vm.as_deref(), Some(sec));
+                                    ui.close_menu();
+                                }
+                            }
+                        }
                         ui.separator();
                         if ui.button("📸 Take Snapshot...").clicked() {
                             self.take_vm_snapshot();
@@ -1320,6 +1381,21 @@ impl eframe::App for XcpCenterApp {
                             if ui.button("🧰 Proxmox Guest Tools (options, disks, firewall)...").clicked() {
                                 if let Some(v) = target_vm.clone() {
                                     self.open_pve_guest(&v, GS::Options);
+                                }
+                                ui.close_menu();
+                            }
+                            let is_qemu = target_vm.as_deref().map(|v| v.starts_with("pve:qemu:")).unwrap_or(false);
+                            for (sec, label) in [(GS::Hardware, "🖥 Hardware / Passthrough..."), (GS::CloudInit, "☁ Cloud-init..."), (GS::Agent, "🤖 Guest Agent...")] {
+                                if ui.add_enabled(is_qemu, egui::Button::new(label)).clicked() {
+                                    if let Some(v) = target_vm.clone() {
+                                        self.open_pve_guest(&v, sec);
+                                    }
+                                    ui.close_menu();
+                                }
+                            }
+                            if ui.button("🚚 Migrate to Another Cluster...").clicked() {
+                                if let Some(v) = target_vm.clone() {
+                                    self.open_pve_guest(&v, GS::Remote);
                                 }
                                 ui.close_menu();
                             }
@@ -2722,22 +2798,12 @@ impl eframe::App for XcpCenterApp {
                                 self.xen_client.send(XenCommand::PifScan { host_ref });
                             }
                             ui::tabs::networking::NetworkingAction::AddVlan { host_ref, pif_ref, vlan, network_name } => {
-                                let new_net_ref = format!("OpaqueRef:net_vlan_{}", vlan);
-                                self.state.networks.push(crate::model::NetworkRecord {
-                                    opaque_ref: new_net_ref.clone(),
-                                    uuid: uuid_like(),
-                                    name_label: network_name.clone(),
-                                    name_description: format!("VLAN {} on host {}", vlan, host_ref),
-                                    bridge: format!("xapi{}", vlan),
-                                    mtu: 1500,
-                                });
-                                self.state.events.insert(0, SystemEvent {
-                                    timestamp: chrono_now_string(),
-                                    level: "INFO",
-                                    source: "VLAN.create".into(),
-                                    description: format!("Created tagged VLAN {} ('{}') on physical interface {}", vlan, network_name, pif_ref),
-                                });
-                                self.networking_state.status_message = Some((format!("Created VLAN {} ('{}')", vlan, network_name), false));
+                                // network.create + pool.create_VLAN_from_PIF: the VLAN exists on every host of the pool
+                                let mtu = self.state.pifs.iter().find(|p| p.opaque_ref == pif_ref).map(|p| p.mtu).filter(|m| *m > 0).unwrap_or(1500);
+                                let call = xenapi::admin::create_vlan(&network_name, &format!("VLAN {}", vlan), &pif_ref, vlan as i64, mtu);
+                                self.state.push_event(&chrono_now_string(), "INFO", "VLAN.create", format!("{} (NIC of {})...", call.label, self.state.hosts.iter().find(|h| h.opaque_ref == host_ref).map(|h| h.name_label.as_str()).unwrap_or("?")));
+                                self.networking_state.status_message = Some((format!("Creating VLAN {} ('{}') on every host of the pool...", vlan, network_name), false));
+                                self.xen_client.send(XenCommand::XapiCall(call));
                             }
                             ui::tabs::networking::NetworkingAction::None => {}
                         }
@@ -3216,8 +3282,29 @@ impl eframe::App for XcpCenterApp {
         }
         // Proxmox: administration and guest tools windows
         self.pve_data.use_slot(self.active_slot_id);
+        self.pve_admin.current_user = self.active_cfg.as_ref().map(|c| c.username.split('!').next().unwrap_or("").to_string()).unwrap_or_default();
         let mut pve_cmds = ui::dialogs::pve_admin::render_pve_admin(ctx, &mut self.pve_admin, &self.state, &mut self.pve_data);
+        if let Some(node) = self.pve_admin.upgrade_shell.take() {
+            // a fresh node shell that runs `apt dist-upgrade` (vncshell cmd=upgrade)
+            pve::request_upgrade_shell(&node);
+            if let Some(old) = self.console_manager.sessions.remove(&format!("pve:shell:{}", node)) {
+                if let Some(s) = &old.vnc_session {
+                    s.disconnect();
+                }
+            }
+            self.selected = SelectedItem::Host(format!("pve:node:{}", node));
+            self.active_tab = DetailTab::Console;
+            self.state.push_event(&chrono_now_string(), "INFO", "proxmox", format!("Opening the upgrade shell of {} (apt dist-upgrade)", node));
+        }
         pve_cmds.extend(ui::dialogs::pve_guest::render_pve_guest(ctx, &mut self.pve_guest, &self.state, &mut self.pve_data));
+        // XCP-ng administration window
+        self.xapi_data.use_slot(self.active_slot_id);
+        for c in ui::dialogs::xapi_admin::render_xapi_admin(ctx, &mut self.xapi_admin, &self.state, &self.xapi_data) {
+            if let XenCommand::XapiCall(call) = &c {
+                self.state.push_event(&chrono_now_string(), "INFO", "xapi", format!("{}...", call.label));
+            }
+            self.xen_client.send(c);
+        }
         for c in pve_cmds {
             if let XenCommand::PveCall(call) = &c {
                 self.state.push_event(&chrono_now_string(), "INFO", "proxmox", format!("{}...", call.label));
@@ -3865,10 +3952,10 @@ impl XcpCenterApp {
                         self.state.events.insert(0, SystemEvent {
                             timestamp: chrono_now_string(),
                             level: "INFO",
-                            source: "host.restart_toolstack".into(),
+                            source: "host.restart_agent".into(),
                             description: format!("Restarting toolstack (xapi) on host '{}'...", h_name),
                         });
-                        self.xen_client.send(XenCommand::RefreshRecords);
+                        self.xen_client.send(XenCommand::XapiCall(xenapi::admin::restart_toolstack(&h_ref, &h_name)));
                     }
                     _ => {}
                 }

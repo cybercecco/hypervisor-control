@@ -7,8 +7,11 @@
 
 pub mod admin;
 pub mod api;
+pub mod cluster;
 pub mod extra;
+pub mod guest;
 pub mod map;
+pub mod node;
 pub mod rrd;
 
 use crate::xenapi::{ConnectConfig, XenCommand, XenEvent};
@@ -46,11 +49,30 @@ fn set_session(address: &str, api: Option<Api>) {
 /// Guests: `pve:qemu:<id>` / `pve:lxc:<id>` on `pve:node:<n>`; node shell: `pve:shell:<n>`.
 pub fn console_path(vm_ref: &str, host_ref: &str) -> Option<String> {
     if let Some(node) = vm_ref.strip_prefix("pve:shell:") {
+        let mut up = UPGRADE_SHELL.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(i) = up.iter().position(|n| n == node) {
+            up.remove(i);
+            // the next node shell runs `pveupgrade` (apt dist-upgrade) instead of a login shell
+            return Some(format!("/nodes/{}{}", enc(node), UPGRADE_MARK));
+        }
         return Some(format!("/nodes/{}", enc(node)));
     }
     let (kind, vmid) = map::parse_vm_ref(vm_ref)?;
     let node = map::parse_host_ref(host_ref)?;
     Some(format!("/nodes/{}/{}/{}", enc(node), kind, vmid))
+}
+
+/// Nodes whose next shell console should run the package upgrade.
+static UPGRADE_SHELL: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// Suffix of a console path asking `vncshell` for `cmd=upgrade`.
+pub const UPGRADE_MARK: &str = "#upgrade";
+
+/// Make the next shell console of `node` an upgrade shell.
+pub fn request_upgrade_shell(node: &str) {
+    let mut up = UPGRADE_SHELL.lock().unwrap_or_else(|e| e.into_inner());
+    if !up.iter().any(|n| n == node) {
+        up.push(node.to_string());
+    }
 }
 
 /// Default port of the Proxmox VE API / web UI.
@@ -916,8 +938,24 @@ fn handle_op(ctx: &Ctx, cmd: XenCommand) {
             ctx.done("New guest from snapshot".into(), r);
         }
         XenCommand::TaskCancel { task_ref } => {
-            let r = admin::task_cancel(&task_ref).and_then(|c| run_call(ctx, &c)).map(ok);
+            let r = admin::task_cancel(&task_ref).and_then(|c| run_call(ctx, &c)).map(|_| String::new());
             ctx.done("Cancel task".into(), r);
+        }
+
+        XenCommand::PveUpload { node, storage, content, file } => {
+            let r = (|| {
+                let name = file.file_name().and_then(|n| n.to_str()).ok_or("invalid file name")?.to_string();
+                admin::check_media_name(&name, &content)?;
+                let a = api.upload(&format!("/nodes/{}/storage/{}/upload", enc(&node), enc(&storage)), &[("content", content.as_str())], &file, &name)?;
+                if let Some(u) = a.as_str().filter(|u| u.starts_with("UPID:")) {
+                    api.wait_task(&node, u, Duration::from_secs(3600))?;
+                }
+                Ok(format!("{} uploaded to {}", name, storage))
+            })();
+            ctx.done("Upload".into(), r);
+            let q = node::q_content(&node, &storage);
+            let data = api.get(&q.path);
+            let _ = ctx.events.send(XenEvent::PveData { key: q.key, data });
         }
 
         // ---- Administration windows
@@ -926,8 +964,11 @@ fn handle_op(ctx: &Ctx, cmd: XenCommand) {
             let _ = ctx.events.send(XenEvent::PveData { key: q.key, data });
         }
         XenCommand::PveCall(call) => {
-            let r = run_call(ctx, &call).map(ok);
-            ctx.done(call.label.clone(), r);
+            let r = run_call(ctx, &call);
+            if let Some(key) = &call.reply {
+                let _ = ctx.events.send(XenEvent::PveData { key: key.clone(), data: r.clone() });
+            }
+            ctx.done(call.label.clone(), r.map(|_| String::new()));
             for q in call.requery {
                 let data = api.get(&q.path);
                 let _ = ctx.events.send(XenEvent::PveData { key: q.key, data });
@@ -944,7 +985,8 @@ fn handle_op(ctx: &Ctx, cmd: XenCommand) {
 }
 
 /// Send an administration call; wait for its task when the answer is a UPID.
-fn run_call(ctx: &Ctx, c: &admin::Call) -> Result<(), String> {
+/// Returns the answer of the call (the UPID for tasks).
+fn run_call(ctx: &Ctx, c: &admin::Call) -> Result<Value, String> {
     let p: Vec<(&str, &str)> = c.params.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
     let a = match c.method {
         admin::Method::Post => ctx.api.post(&c.path, &p)?,
@@ -954,10 +996,11 @@ fn run_call(ctx: &Ctx, c: &admin::Call) -> Result<(), String> {
     match a.as_str() {
         Some(u) if u.starts_with("UPID:") => {
             let node = admin::upid_node(u).ok_or("malformed task id")?;
-            ctx.api.wait_task(node, u, Duration::from_secs(c.timeout_secs))
+            ctx.api.wait_task(node, u, Duration::from_secs(c.timeout_secs))?;
         }
-        _ => Ok(()),
+        _ => {}
     }
+    Ok(a)
 }
 
 fn snapshot(ctx: &Ctx, vm_ref: &str, label: &str, with_memory: bool) {
@@ -1107,6 +1150,9 @@ mod tests {
         assert_eq!(console_path("pve:qemu:100", "pve:node:pve1").as_deref(), Some("/nodes/pve1/qemu/100"));
         assert_eq!(console_path("pve:lxc:200", "pve:node:pve 2").as_deref(), Some("/nodes/pve%202/lxc/200"));
         assert_eq!(console_path("pve:shell:pve1", "").as_deref(), Some("/nodes/pve1"));
+        request_upgrade_shell("pve9");
+        assert_eq!(console_path("pve:shell:pve9", "").as_deref(), Some("/nodes/pve9#upgrade"));
+        assert_eq!(console_path("pve:shell:pve9", "").as_deref(), Some("/nodes/pve9"));
         assert_eq!(console_path("OpaqueRef:x", "OpaqueRef:h"), None);
     }
 

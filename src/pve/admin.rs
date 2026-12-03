@@ -36,12 +36,14 @@ pub struct Call {
     pub timeout_secs: u64,
     /// Re-read after the call (also after a failure), so the window shows the new state
     pub requery: Vec<Query>,
+    /// Send the answer of the call itself as `PveData { key: reply }` (token secrets, exec pids)
+    pub reply: Option<String>,
 }
 
 const MIN: u64 = 60;
 
 impl Call {
-    fn new(label: impl Into<String>, method: Method, path: impl Into<String>, params: Vec<(&str, String)>) -> Self {
+    pub(crate) fn new(label: impl Into<String>, method: Method, path: impl Into<String>, params: Vec<(&str, String)>) -> Self {
         Call {
             label: label.into(),
             method,
@@ -49,13 +51,18 @@ impl Call {
             params: params.into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
             timeout_secs: 15 * MIN,
             requery: Vec::new(),
+            reply: None,
         }
+    }
+    pub(crate) fn replying(mut self, key: impl Into<String>) -> Self {
+        self.reply = Some(key.into());
+        self
     }
     pub fn then(mut self, q: Query) -> Self {
         self.requery.push(q);
         self
     }
-    fn timeout(mut self, secs: u64) -> Self {
+    pub(crate) fn timeout(mut self, secs: u64) -> Self {
         self.timeout_secs = secs;
         self
     }
@@ -77,7 +84,7 @@ pub fn guest_path(node: &str, kind: &str, vmid: u64) -> String {
     format!("/nodes/{}/{}/{}", enc(node), if kind == "lxc" { "lxc" } else { "qemu" }, vmid)
 }
 
-fn what(kind: &str, vmid: u64) -> String {
+pub(crate) fn what(kind: &str, vmid: u64) -> String {
     format!("{} {}", if kind == "lxc" { "CT" } else { "VM" }, vmid)
 }
 
@@ -207,6 +214,16 @@ impl GuestOptions {
             .filter_map(|(k, v)| v.map(|n| format!("{}={}", k, n)))
             .collect::<Vec<_>>()
             .join(",")
+    }
+}
+
+/// `1` / `"1"` / `true`
+pub(crate) fn flag(v: &Value, k: &str) -> bool {
+    match v.get(k) {
+        Some(Value::Number(n)) => n.as_u64() == Some(1),
+        Some(Value::String(s)) => s == "1",
+        Some(Value::Bool(b)) => *b,
+        _ => false,
     }
 }
 
@@ -502,6 +519,18 @@ pub fn download_url(node: &str, storage: &str, url: &str, filename: &str, conten
         return Err("the URL must start with http:// or https://".into());
     }
     let filename = filename.trim();
+    check_media_name(filename, content)?;
+    Ok(Call::new(
+        format!("Download {} to {}", filename, storage),
+        Method::Post,
+        format!("/nodes/{}/storage/{}/download-url", enc(node), enc(storage)),
+        vec![("url", url.to_string()), ("filename", filename.to_string()), ("content", content.to_string())],
+    )
+    .timeout(6 * 3600))
+}
+
+/// File name accepted by a storage for `iso` / `vztmpl` content.
+pub fn check_media_name(filename: &str, content: &str) -> Result<(), String> {
     if filename.is_empty() || filename.contains(['/', '\\']) || filename.starts_with('.') {
         return Err("give a plain file name".into());
     }
@@ -513,13 +542,7 @@ pub fn download_url(node: &str, storage: &str, url: &str, filename: &str, conten
     if !ok_ext {
         return Err(if content == "iso" { "an ISO image must end in .iso or .img".into() } else { "a container template must end in .tar.gz, .tar.xz or .tar.zst".into() });
     }
-    Ok(Call::new(
-        format!("Download {} to {}", filename, storage),
-        Method::Post,
-        format!("/nodes/{}/storage/{}/download-url", enc(node), enc(storage)),
-        vec![("url", url.to_string()), ("filename", filename.to_string()), ("content", content.to_string())],
-    )
-    .timeout(6 * 3600))
+    Ok(())
 }
 
 /// File name at the end of a URL (query string removed).
@@ -745,11 +768,11 @@ pub fn parse_ceph(v: &Value) -> CephStatus {
 
 // ---------------------------------------------------------------- helpers
 
-fn arr(v: &Value) -> &[Value] {
+pub(crate) fn arr(v: &Value) -> &[Value] {
     v.as_array().map(|a| a.as_slice()).unwrap_or(&[])
 }
 
-fn st(v: &Value, k: &str) -> String {
+pub(crate) fn st(v: &Value, k: &str) -> String {
     match v.get(k) {
         Some(Value::String(s)) => s.clone(),
         Some(Value::Number(n)) => n.to_string(),
@@ -757,7 +780,7 @@ fn st(v: &Value, k: &str) -> String {
     }
 }
 
-fn num(v: &Value, k: &str) -> u64 {
+pub(crate) fn num(v: &Value, k: &str) -> u64 {
     match v.get(k) {
         Some(Value::Number(n)) => n.as_u64().or_else(|| n.as_f64().map(|f| f.max(0.0) as u64)).unwrap_or(0),
         Some(Value::String(s)) => s.parse().unwrap_or(0),

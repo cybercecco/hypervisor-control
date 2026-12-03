@@ -64,6 +64,21 @@ struct Head {
 
 /// Send a request and read the response head; the body is left in the stream.
 fn send(method: &str, url: &str, headers: &[(String, String)], body: Option<&str>, timeout: Duration) -> Result<(Box<dyn crate::net::ReadWrite>, Head), String> {
+    let body = body.unwrap_or("");
+    let ctype = (method != "GET").then_some("application/x-www-form-urlencoded");
+    send_with(method, url, headers, ctype, body.len() as u64, timeout, &mut |w| w.write_all(body.as_bytes()))
+}
+
+/// Like `send`, with the body written by `write_body` (`len` bytes, `ctype`).
+fn send_with(
+    method: &str,
+    url: &str,
+    headers: &[(String, String)],
+    ctype: Option<&str>,
+    len: u64,
+    timeout: Duration,
+    write_body: &mut dyn FnMut(&mut dyn Write) -> std::io::Result<()>,
+) -> Result<(Box<dyn crate::net::ReadWrite>, Head), String> {
     let (mut stream, u) = crate::net::connect_url(url, timeout)?;
     let host_hdr = if u.host.contains(':') { format!("[{}]:{}", u.host, u.port) } else { format!("{}:{}", u.host, u.port) };
     let mut req = format!(
@@ -76,13 +91,12 @@ fn send(method: &str, url: &str, headers: &[(String, String)], body: Option<&str
         }
         req.push_str(&format!("{}: {}\r\n", k, v));
     }
-    let body = body.unwrap_or("");
-    if method != "GET" {
-        req.push_str(&format!("Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n", body.len()));
+    if let Some(ct) = ctype {
+        req.push_str(&format!("Content-Type: {}\r\nContent-Length: {}\r\n", ct, len));
     }
     req.push_str("\r\n");
     stream.write_all(req.as_bytes()).map_err(|e| format!("write error: {}", e))?;
-    stream.write_all(body.as_bytes()).map_err(|e| format!("write error: {}", e))?;
+    write_body(&mut stream).map_err(|e| format!("write error: {}", e))?;
     stream.flush().ok();
 
     // Head (kept here instead of net::read_http_head: PVE puts its error text in the reason phrase)
@@ -293,6 +307,31 @@ impl Api {
         Ok(n)
     }
 
+    /// Upload a file (`multipart/form-data`, streamed) with extra form fields;
+    /// the answer is usually a UPID (the node copies the file into place).
+    pub fn upload(&self, path: &str, fields: &[(&str, &str)], file: &std::path::Path, filename: &str) -> Result<Value, String> {
+        let size = std::fs::metadata(file).map_err(|e| format!("cannot read {:?}: {}", file, e))?.len();
+        let boundary = format!("----inxpire{:x}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
+        let (head, tail) = multipart_parts(&boundary, fields, filename);
+        let len = head.len() as u64 + size + tail.len() as u64;
+        let mut f = std::fs::File::open(file).map_err(|e| format!("cannot open {:?}: {}", file, e))?;
+        let ctype = format!("multipart/form-data; boundary={}", boundary);
+        let (mut stream, h) = send_with("POST", &format!("{}{}", self.base, path), &self.headers(true), Some(&ctype), len, Duration::from_secs(600), &mut |w| {
+            w.write_all(head.as_bytes())?;
+            let n = std::io::copy(&mut (&mut f).take(size), w)?;
+            if n != size {
+                return Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "file changed during the upload"));
+            }
+            w.write_all(tail.as_bytes())
+        })?;
+        let mut b = String::new();
+        let _ = (&mut stream).take(1024 * 1024).read_to_string(&mut b);
+        if h.chunked {
+            b = String::from_utf8_lossy(&crate::net::decode_chunked(b.as_bytes()).unwrap_or_default()).into_owned();
+        }
+        unwrap_data(h.status, &h.reason, &b)
+    }
+
     pub fn get(&self, path: &str) -> Result<Value, String> {
         let (s, r, b) = http("GET", &format!("{}{}", self.base, path), &self.headers(false), None)?;
         unwrap_data(s, &r, &b)
@@ -330,9 +369,29 @@ impl Api {
     }
 }
 
+/// Multipart text before and after the file content.
+fn multipart_parts(boundary: &str, fields: &[(&str, &str)], filename: &str) -> (String, String) {
+    let clean: String = filename.chars().filter(|c| !matches!(c, '"' | '\r' | '\n' | '/' | '\\')).collect();
+    let mut head = String::new();
+    for (k, v) in fields {
+        head.push_str(&format!("--{}\r\nContent-Disposition: form-data; name=\"{}\"\r\n\r\n{}\r\n", boundary, k, v));
+    }
+    head.push_str(&format!("--{}\r\nContent-Disposition: form-data; name=\"filename\"; filename=\"{}\"\r\nContent-Type: application/octet-stream\r\n\r\n", boundary, clean));
+    (head, format!("\r\n--{}--\r\n", boundary))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn multipart() {
+        let (h, t) = multipart_parts("B", &[("content", "iso")], "a\"b.iso");
+        assert!(h.starts_with("--B\r\nContent-Disposition: form-data; name=\"content\"\r\n\r\niso\r\n--B\r\n"));
+        assert!(h.contains("filename=\"ab.iso\""));
+        assert!(h.ends_with("\r\n\r\n"));
+        assert_eq!(t, "\r\n--B--\r\n");
+    }
 
     #[test]
     fn encoding() {

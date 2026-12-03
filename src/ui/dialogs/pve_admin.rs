@@ -1,7 +1,12 @@
 //! Proxmox administration window: node updates, services, syslog,
 //! certificates, replication, resource pools, Ceph, cluster firewall,
 //! downloads to a storage. Plus the cache of the answers to `PveQuery`.
+//! Node, storage and cluster sections live in `pve_admin_node`,
+//! `pve_admin_storage` and `pve_admin_cluster`.
 
+use super::pve_admin_cluster::{self as cl, ClusterUi};
+use super::pve_admin_node::{self as nd, NodeUi};
+use super::pve_admin_storage::{self as sto, StorageUi};
 use super::pve_create::{node_names, storages};
 use crate::model::ClusterState;
 use crate::pve::admin::{self, Query};
@@ -41,7 +46,7 @@ impl PveDataCache {
         self.data.get(key).and_then(|r| r.as_ref().ok())
     }
     /// Query, marking it as loading (an old answer stays shown until then)
-    fn ask(&mut self, q: Query, out: &mut Vec<XenCommand>) {
+    pub(super) fn ask(&mut self, q: Query, out: &mut Vec<XenCommand>) {
         out.push(XenCommand::PveQuery(q));
     }
     /// Query once (when nothing is cached yet).
@@ -59,30 +64,66 @@ pub enum Section {
     Services,
     Syslog,
     Certificates,
+    Disks,
+    System,
+    Network,
+    Bulk,
+    Download,
+    Content,
+    Storages,
     Replication,
     Pools,
-    Ceph,
+    Ha,
+    Access,
+    Sdn,
     Firewall,
-    Download,
+    Notify,
+    Mappings,
+    Ceph,
+    ClusterLog,
+    Options,
+    Tasks,
 }
 
-const SECTIONS: [(Section, &str); 9] = [
+const NODE_SECTIONS: [(Section, &str); 9] = [
     (Section::Updates, "⬆ Updates"),
     (Section::Services, "⚙ Services"),
     (Section::Syslog, "📜 Syslog"),
     (Section::Certificates, "🔐 Certificates"),
+    (Section::Disks, "💽 Disks"),
+    (Section::System, "🕒 DNS / time / hosts"),
+    (Section::Network, "🔌 Network"),
+    (Section::Bulk, "⏯ Bulk actions"),
+    (Section::Download, "📥 Download URL"),
+];
+const STORAGE_SECTIONS: [(Section, &str); 2] = [(Section::Content, "🗄 Content"), (Section::Storages, "🧱 Storages")];
+const CLUSTER_SECTIONS: [(Section, &str); 12] = [
     (Section::Replication, "🔁 Replication"),
     (Section::Pools, "🗂 Pools"),
-    (Section::Ceph, "🐙 Ceph"),
+    (Section::Ha, "🛡 HA"),
+    (Section::Access, "👤 Access"),
+    (Section::Sdn, "🕸 SDN"),
     (Section::Firewall, "🔥 Firewall"),
-    (Section::Download, "📥 Download to storage"),
+    (Section::Notify, "🔔 Notifications / metrics"),
+    (Section::Mappings, "🔗 Mappings"),
+    (Section::Ceph, "🐙 Ceph"),
+    (Section::ClusterLog, "📋 Cluster log"),
+    (Section::Options, "🛠 Options"),
+    (Section::Tasks, "⏱ Tasks"),
 ];
 
 #[derive(Default)]
 pub struct PveAdminDialog {
     pub is_open: bool,
     section: Section,
-    node: String,
+    pub(super) node: String,
+    /// User of this connection (cannot be deleted from here)
+    pub current_user: String,
+    /// Node whose upgrade shell main.rs must open
+    pub upgrade_shell: Option<String>,
+    pub(super) node_ui: NodeUi,
+    pub(super) storage_ui: StorageUi,
+    pub(super) cluster_ui: ClusterUi,
     /// Queries already sent while their answer is missing (no resend each frame)
     asked: std::collections::HashSet<String>,
     syslog_filter: String,
@@ -101,8 +142,8 @@ pub struct PveAdminDialog {
     dl_name: String,
     dl_storage: String,
     dl_content: String,
-    confirm: Option<(String, admin::Call)>,
-    error: Option<String>,
+    pub(super) confirm: Option<(String, admin::Call)>,
+    pub(super) error: Option<String>,
 }
 
 impl PveAdminDialog {
@@ -135,16 +176,16 @@ impl PveAdminDialog {
     }
 }
 
-fn red(t: impl Into<String>) -> RichText {
+pub(super) fn red(t: impl Into<String>) -> RichText {
     RichText::new(t.into()).color(Color32::from_rgb(200, 40, 40))
 }
 
-fn green(t: impl Into<String>) -> RichText {
+pub(super) fn green(t: impl Into<String>) -> RichText {
     RichText::new(t.into()).color(Color32::from_rgb(30, 150, 60))
 }
 
 /// Spinner / error; true when there is nothing to show yet.
-fn pending(ui: &mut egui::Ui, cache: &PveDataCache, key: &str) -> bool {
+pub(super) fn pending(ui: &mut egui::Ui, cache: &PveDataCache, key: &str) -> bool {
     match cache.get(key) {
         None => {
             ui.horizontal(|ui| {
@@ -177,16 +218,19 @@ pub fn render_pve_admin(ctx: &egui::Context, d: &mut PveAdminDialog, state: &Clu
         .default_width(860.0)
         .default_height(560.0)
         .show(ctx, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                for (s, label) in SECTIONS {
-                    if ui.selectable_label(d.section == s, label).clicked() {
-                        d.section = s;
-                        d.error = None;
-                        d.confirm = None;
+            for (group, list) in [("Node", &NODE_SECTIONS[..]), ("Storage", &STORAGE_SECTIONS[..]), ("Cluster", &CLUSTER_SECTIONS[..])] {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(format!("{}:", group)).strong().color(Color32::GRAY));
+                    for (s, label) in list {
+                        if ui.selectable_label(d.section == *s, *label).clicked() {
+                            d.section = *s;
+                            d.error = None;
+                            d.confirm = None;
+                        }
                     }
-                }
-            });
-            let node_scoped = matches!(d.section, Section::Updates | Section::Services | Section::Syslog | Section::Certificates | Section::Download);
+                });
+            }
+            let node_scoped = NODE_SECTIONS.iter().any(|x| x.0 == d.section) || d.section == Section::Content;
             ui.horizontal(|ui| {
                 if node_scoped {
                     ui.label("Node:");
@@ -197,7 +241,7 @@ pub fn render_pve_admin(ctx: &egui::Context, d: &mut PveAdminDialog, state: &Clu
                     });
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if d.section != Section::Download && ui.button("🔄 Refresh").clicked() {
+                    if !matches!(d.section, Section::Download | Section::Bulk) && ui.button("🔄 Refresh").clicked() {
                         for q in queries(d, state) {
                             d.asked.insert(q.key.clone());
                             out.push(XenCommand::PveQuery(q));
@@ -234,6 +278,24 @@ pub fn render_pve_admin(ctx: &egui::Context, d: &mut PveAdminDialog, state: &Clu
                 Section::Ceph => ceph(ui, cache),
                 Section::Firewall => cluster_firewall(ui, cache),
                 Section::Download => download(ui, d, state, &mut out),
+                Section::Disks => nd::disks(ui, d, cache, &mut out),
+                Section::System => nd::system(ui, d, cache, &mut out),
+                Section::Network => nd::network(ui, d, cache, &mut out),
+                Section::Bulk => nd::bulk(ui, d, state),
+                Section::Tasks => nd::tasks(ui, d, cache, &mut out),
+                Section::Content => sto::content(ui, d, cache, &mut out),
+                Section::Storages => sto::definitions(ui, d, cache, &mut out),
+                Section::Ha => cl::ha(ui, d, state, cache, &mut out),
+                Section::Access => cl::access(ui, d, cache, &mut out),
+                Section::Sdn => cl::sdn(ui, d, cache, &mut out),
+                Section::Notify => cl::notify(ui, d, cache, &mut out),
+                Section::Mappings => cl::mappings(ui, d, state, cache, &mut out),
+                Section::ClusterLog => cl::cluster_log(ui, d, cache),
+                Section::Options => cl::options(ui, d, cache, &mut out),
+            }
+            if d.section == Section::Certificates {
+                ui.separator();
+                nd::acme(ui, d, cache, &mut out);
             }
             if let Some(e) = &d.error {
                 ui.add_space(6.0);
@@ -253,7 +315,24 @@ fn queries(d: &PveAdminDialog, state: &ClusterState) -> Vec<Query> {
         Section::Updates if !n.is_empty() => vec![admin::q_updates(n)],
         Section::Services if !n.is_empty() => vec![admin::q_services(n)],
         Section::Syslog if !n.is_empty() => vec![admin::q_syslog(n, 500)],
-        Section::Certificates if !n.is_empty() => vec![admin::q_certs(n)],
+        Section::Certificates if !n.is_empty() => {
+            let mut q = vec![admin::q_certs(n)];
+            q.extend(nd::queries_acme(n));
+            q
+        }
+        Section::Disks if !n.is_empty() => nd::queries_disks(n, &d.node_ui),
+        Section::System if !n.is_empty() => nd::queries_system(n),
+        Section::Network if !n.is_empty() => vec![crate::pve::node::q_network(n)],
+        Section::Content if !n.is_empty() => sto::queries_content(n, &d.storage_ui),
+        Section::Storages => vec![crate::pve::node::q_storages()],
+        Section::Tasks => nd::queries_tasks(&d.node_ui),
+        Section::Ha => cl::queries_ha(),
+        Section::Access => cl::queries_access(),
+        Section::Sdn => cl::queries_sdn(&d.cluster_ui),
+        Section::Notify => cl::queries_notify(),
+        Section::Mappings => cl::queries_mappings(&d.cluster_ui),
+        Section::ClusterLog => vec![crate::pve::cluster::q_cluster_log()],
+        Section::Options => vec![crate::pve::cluster::q_options()],
         Section::Replication => {
             let mut q = vec![admin::q_replication()];
             q.extend(node_names(state).iter().map(|n| admin::q_replication_status(n)));
@@ -278,7 +357,9 @@ fn updates(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &PveDataCache, out:
         if ui.button("🔄 Refresh package index (apt update)").clicked() {
             out.push(XenCommand::PveCall(admin::apt_refresh(&d.node)));
         }
-        ui.label(RichText::new("Install the updates from the node shell (Console tab of the node): apt dist-upgrade.").small().color(Color32::GRAY));
+        if ui.button("⬆ Install updates...").on_hover_text("Opens the node console running apt dist-upgrade (answer its questions there)").clicked() {
+            d.upgrade_shell = Some(d.node.clone());
+        }
     });
     ui.add_space(4.0);
     if pending(ui, cache, &key) {
@@ -386,7 +467,6 @@ fn certificates(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &PveDataCache)
             ui.label(if days < 0 { red(format!("EXPIRED — {}", exp)) } else if days < 30 { RichText::new(exp).color(Color32::from_rgb(190, 120, 0)) } else { green(exp) });
         });
     }
-    ui.label(RichText::new("Ordering / renewing ACME certificates: Proxmox web UI (Node > Certificates).").small().color(Color32::GRAY));
 }
 
 fn replication(ui: &mut egui::Ui, d: &mut PveAdminDialog, state: &ClusterState, cache: &PveDataCache, out: &mut Vec<XenCommand>) {

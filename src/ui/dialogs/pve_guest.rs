@@ -1,7 +1,10 @@
 //! Proxmox guest tools: options (start at boot, order, protection, tags),
 //! clone, convert to template, move a disk to another storage, firewall.
+//! Hardware, cloud-init, guest agent, disks and remote migration are in
+//! `pve_guest_ext`.
 
 use super::pve_admin::PveDataCache;
+use super::pve_guest_ext::{self as ext, GuestExt};
 use super::pve_create::{node_names, storages};
 use crate::model::ClusterState;
 use crate::pve::admin::{self, CloneSpec, FwRule, GuestOptions};
@@ -16,15 +19,23 @@ pub enum Section {
     Clone,
     MoveDisk,
     Firewall,
+    Hardware,
+    CloudInit,
+    Agent,
+    Disks,
+    Remote,
 }
 
 #[derive(Default)]
 pub struct PveGuestDialog {
     pub is_open: bool,
-    name: String,
-    kind: String,
-    vmid: u64,
-    node: String,
+    pub(super) name: String,
+    pub(super) kind: String,
+    pub(super) vmid: u64,
+    pub(super) node: String,
+    pub(super) ext: GuestExt,
+    /// Reads sent while their answer is missing
+    pub(super) asked: std::collections::HashSet<String>,
     is_template: bool,
     section: Section,
     /// Edited options (None until the configuration arrived)
@@ -40,8 +51,8 @@ pub struct PveGuestDialog {
     move_delete: bool,
     rule: FwRule,
     /// Action waiting for a second click
-    confirm: Option<(String, admin::Call)>,
-    error: Option<String>,
+    pub(super) confirm: Option<(String, admin::Call)>,
+    pub(super) error: Option<String>,
 }
 
 fn guest_key(kind: &str, vmid: u64) -> String {
@@ -120,16 +131,29 @@ pub fn render_pve_guest(ctx: &egui::Context, d: &mut PveGuestDialog, state: &Clu
         .default_width(640.0)
         .default_height(460.0)
         .show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                for (s, label) in [(Section::Options, "⚙ Options"), (Section::Clone, "📋 Clone / template"), (Section::MoveDisk, "💾 Move disk"), (Section::Firewall, "🔥 Firewall")] {
+            let running = state.vms.iter().find(|v| parse_vm_ref(&v.opaque_ref) == Some((d.kind.as_str(), d.vmid))).map(|v| v.power_state == crate::model::VmPowerState::Running).unwrap_or(false);
+            let qemu = d.kind == "qemu";
+            ui.horizontal_wrapped(|ui| {
+                let mut list = vec![(Section::Options, "⚙ Options"), (Section::Clone, "📋 Clone / template"), (Section::MoveDisk, "💾 Move disk"), (Section::Disks, "🗑 Unused / reassign disks")];
+                if qemu {
+                    list.extend([(Section::Hardware, "🖥 Hardware"), (Section::CloudInit, "☁ Cloud-init"), (Section::Agent, "🤖 Guest agent")]);
+                }
+                list.extend([(Section::Firewall, "🔥 Firewall"), (Section::Remote, "🚚 Remote migration")]);
+                for (s, label) in list {
                     if ui.selectable_label(d.section == s, label).clicked() {
                         d.section = s;
                         d.error = None;
+                        d.confirm = None;
                     }
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.button("🔄").on_hover_text("Reload from Proxmox").clicked() {
                         d.opts = None;
+                        d.ext = GuestExt::default();
+                        d.asked.clear();
+                        for q in ext::queries(d, running) {
+                            cache.forget(&q.key);
+                        }
                         for c in d.reads() {
                             if let XenCommand::PveQuery(q) = &c {
                                 cache.forget(&q.key);
@@ -155,8 +179,20 @@ pub fn render_pve_guest(ctx: &egui::Context, d: &mut PveGuestDialog, state: &Clu
                 ui.separator();
             }
 
+            if d.section == Section::Agent {
+                for q in ext::queries(d, running) {
+                    if cache.get(&q.key).is_none() && d.asked.insert(q.key.clone()) {
+                        out.push(XenCommand::PveQuery(q));
+                    }
+                }
+            }
             let cfg_key = admin::q_guest_config(&d.node, &d.kind, d.vmid).key;
             match d.section {
+                Section::Hardware => ext::hardware(ui, d, state, cache, &mut out),
+                Section::CloudInit => ext::cloudinit(ui, d, state, cache, &mut out),
+                Section::Agent => ext::agent(ui, d, running, cache, &mut out),
+                Section::Disks => ext::disks(ui, d, state, cache),
+                Section::Remote => ext::remote(ui, d, running),
                 Section::Options => options(ui, d, cache, &cfg_key, &mut out),
                 Section::Clone => clone_section(ui, d, state, &mut out),
                 Section::MoveDisk => move_section(ui, d, state, cache, &cfg_key, &mut out),
