@@ -22,7 +22,7 @@ const OSTYPES: [(&str, &str); 6] = [
 ];
 
 /// Storages usable on `node` for `content` ("images" for VM disks, "rootdir" for containers).
-fn storages(state: &ClusterState, node: &str, content: &str) -> Vec<String> {
+pub fn storages(state: &ClusterState, node: &str, content: &str) -> Vec<String> {
     let mut v: Vec<String> = state
         .srs
         .iter()
@@ -37,7 +37,7 @@ fn storages(state: &ClusterState, node: &str, content: &str) -> Vec<String> {
     v
 }
 
-fn node_names(state: &ClusterState) -> Vec<String> {
+pub fn node_names(state: &ClusterState) -> Vec<String> {
     state.hosts.iter().filter(|h| h.enabled).filter_map(|h| parse_host_ref(&h.opaque_ref).map(String::from)).collect()
 }
 

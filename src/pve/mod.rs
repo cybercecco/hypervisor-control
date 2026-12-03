@@ -5,6 +5,7 @@
 //! any other pool. Commands the backend does not implement yet answer with a
 //! clear error instead of being sent to XAPI.
 
+pub mod admin;
 pub mod api;
 pub mod extra;
 pub mod map;
@@ -876,12 +877,86 @@ fn handle_op(ctx: &Ctx, cmd: XenCommand) {
             })();
             let _ = ctx.events.send(XenEvent::RrdData { key, interval, points });
         }
+        // ---- Delete, clone, template
+        XenCommand::VmDestroy { vm_ref } => {
+            let r = ctx.guest(&vm_ref).and_then(|g| {
+                if g.running {
+                    return Err("shut the guest down first".to_string());
+                }
+                run_call(ctx, &admin::delete_guest(&g.node, g.kind, g.vmid)).map(|_| "guest and its disks deleted".to_string())
+            });
+            ctx.done(format!("Delete {}", vm_ref.trim_start_matches("pve:")), r);
+        }
+        XenCommand::VmClone { vm_ref, new_name } => {
+            let r = ctx.guest(&vm_ref).and_then(|g| {
+                let newid = ctx.next_vmid()?;
+                let spec = admin::CloneSpec { node: g.node.clone(), kind: g.kind.into(), vmid: g.vmid, newid, name: new_name.clone(), full: true, ..Default::default() };
+                run_call(ctx, &admin::clone(&spec)?).map(|_| format!("new guest {}", newid))
+            });
+            ctx.done(format!("Clone of {}", vm_ref.trim_start_matches("pve:")), r);
+        }
+        XenCommand::VmCloneSnapshot { snapshot_ref, new_name } => {
+            let r = (|| {
+                let (vref, snap) = map::parse_snap_ref(&snapshot_ref).ok_or("not a Proxmox snapshot")?;
+                let g = ctx.guest(&vref)?;
+                let newid = ctx.next_vmid()?;
+                let name: String = new_name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '.' { c } else { '-' }).collect();
+                let spec = admin::CloneSpec {
+                    node: g.node.clone(),
+                    kind: g.kind.into(),
+                    vmid: g.vmid,
+                    newid,
+                    name: name.trim_matches('-').to_string(),
+                    full: true,
+                    snapname: snap,
+                    ..Default::default()
+                };
+                run_call(ctx, &admin::clone(&spec)?).map(|_| format!("new guest {}", newid))
+            })();
+            ctx.done("New guest from snapshot".into(), r);
+        }
+        XenCommand::TaskCancel { task_ref } => {
+            let r = admin::task_cancel(&task_ref).and_then(|c| run_call(ctx, &c)).map(ok);
+            ctx.done("Cancel task".into(), r);
+        }
+
+        // ---- Administration windows
+        XenCommand::PveQuery(q) => {
+            let data = api.get(&q.path);
+            let _ = ctx.events.send(XenEvent::PveData { key: q.key, data });
+        }
+        XenCommand::PveCall(call) => {
+            let r = run_call(ctx, &call).map(ok);
+            ctx.done(call.label.clone(), r);
+            for q in call.requery {
+                let data = api.get(&q.path);
+                let _ = ctx.events.send(XenEvent::PveData { key: q.key, data });
+            }
+        }
+
         XenCommand::HaComputeMax { seq, .. } => {
             let _ = ctx.events.send(XenEvent::HaMaxFailures(seq, Err("XCP-ng HA is not available on Proxmox (use Pool > Proxmox HA)".into())));
         }
         other => {
             let _ = ctx.events.send(XenEvent::Error(format!("Not available on Proxmox yet: {}", command_name(&other))));
         }
+    }
+}
+
+/// Send an administration call; wait for its task when the answer is a UPID.
+fn run_call(ctx: &Ctx, c: &admin::Call) -> Result<(), String> {
+    let p: Vec<(&str, &str)> = c.params.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let a = match c.method {
+        admin::Method::Post => ctx.api.post(&c.path, &p)?,
+        admin::Method::Put => ctx.api.put(&c.path, &p)?,
+        admin::Method::Delete => ctx.api.delete(&c.path)?,
+    };
+    match a.as_str() {
+        Some(u) if u.starts_with("UPID:") => {
+            let node = admin::upid_node(u).ok_or("malformed task id")?;
+            ctx.api.wait_task(node, u, Duration::from_secs(c.timeout_secs))
+        }
+        _ => Ok(()),
     }
 }
 

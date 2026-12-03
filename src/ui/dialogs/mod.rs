@@ -12,3 +12,5 @@ pub mod pve_ha;
 pub mod pve_backup_job;
 pub mod pve_files;
 pub mod xo_backup_job;
+pub mod pve_admin;
+pub mod pve_guest;

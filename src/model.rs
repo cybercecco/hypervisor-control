@@ -1525,6 +1525,7 @@ impl ClusterState {
             XenEvent::RrdData { .. } => {} // consumed by the Performance tab
             XenEvent::PveExtra(extra) => self.pve = (**extra).clone(),
             XenEvent::PveFiles { .. } => {} // consumed by the file browser
+            XenEvent::PveData { .. } => {} // consumed by the Proxmox administration windows
             XenEvent::HaMaxFailures(..) => {}
         }
     }

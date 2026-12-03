@@ -90,7 +90,7 @@ Drag a VM from the tree and drop it:
 
 #### Snapshots
 
-- **Snapshots tab:** take, revert and delete snapshots.
+- **Snapshots tab:** take, revert and delete snapshots; on Proxmox VE also create a new guest from a snapshot.
 - Before reverting, the app can take a safety snapshot of the current state.
 
 #### Backups
@@ -114,6 +114,19 @@ Drag a VM from the tree and drop it:
   - networks and physical NICs, with VLAN tags;
   - real link speed and duplex where the NIC reports them;
   - real IP addresses of the guests (guest agent / LXC).
+
+#### Proxmox VE administration
+
+- **Guests** (*VM* menu and right-click in the tree):
+  - clone (full or linked from a template, to another node or storage), convert to template, delete with the disks;
+  - new guest from a snapshot (*Snapshots* tab);
+  - *Proxmox Guest Tools*: start at boot and start order, protection, tags, move a disk to another storage, guest firewall (on / off, rules).
+- **Pool → Proxmox Administration...** (also from the node menu):
+  - node updates (list and package index refresh), services (start / stop / restart), syslog, certificate expiry;
+  - storage replication jobs (create, run now, enable / disable, delete) and resource pools;
+  - Ceph health and the cluster firewall rules (read-only);
+  - download an ISO image or a container template from a URL to a storage.
+- Coverage of the Proxmox VE API and what is still missing: [docs/PROXMOX_FEATURE_MAP.md](docs/PROXMOX_FEATURE_MAP.md) (Italian).
 
 ### Guidelines for safe use
 
@@ -261,7 +274,7 @@ Trascinare una VM dall'albero e rilasciarla:
 
 #### Snapshot
 
-- **Tab Snapshots:** creare, ripristinare ed eliminare snapshot.
+- **Tab Snapshots:** creare, ripristinare ed eliminare snapshot; su Proxmox VE anche creare un nuovo guest da uno snapshot.
 - Prima di un ripristino l'app può fare uno snapshot di sicurezza dello stato attuale.
 
 #### Backup
@@ -285,6 +298,19 @@ Trascinare una VM dall'albero e rilasciarla:
   - reti e schede fisiche, con i tag VLAN;
   - velocità e duplex reali dove la scheda li fornisce;
   - IP reali dei guest (guest agent / LXC).
+
+#### Amministrazione Proxmox VE
+
+- **Guest** (menu *VM* e tasto destro nell'albero):
+  - clone (completo, o linked da un template, verso un altro nodo o storage), conversione in template, eliminazione con i dischi;
+  - nuovo guest da uno snapshot (tab *Snapshots*);
+  - *Proxmox Guest Tools*: avvio al boot e ordine di avvio, protezione, tag, spostamento di un disco su un altro storage, firewall del guest (on / off, regole).
+- **Pool → Proxmox Administration...** (anche dal menu del nodo):
+  - aggiornamenti del nodo (elenco e refresh dell'indice dei pacchetti), servizi (start / stop / restart), syslog, scadenza dei certificati;
+  - job di replica dello storage (creazione, esecuzione immediata, abilita / disabilita, eliminazione) e pool di risorse;
+  - stato di Ceph e regole del firewall del cluster (sola lettura);
+  - download di un'immagine ISO o di un template di container da un URL su uno storage.
+- Copertura dell'API di Proxmox VE e cosa manca ancora: [docs/PROXMOX_FEATURE_MAP.md](docs/PROXMOX_FEATURE_MAP.md).
 
 ### Linee guida per un uso sicuro
 

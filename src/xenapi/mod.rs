@@ -348,6 +348,10 @@ pub enum XenCommand {
     PveFileList { node: String, storage: String, volid: String, filepath: String },
     /// Download a file (or a directory as .zip) from such a backup into `dest_dir`
     PveFileDownload { node: String, storage: String, volid: String, filepath: String, name: String, is_dir: bool, dest_dir: std::path::PathBuf },
+    /// Read for the Proxmox administration windows (answered by `PveData`)
+    PveQuery(crate::pve::admin::Query),
+    /// Write for the Proxmox administration windows (answered by `TaskCompleted`)
+    PveCall(crate::pve::admin::Call),
 }
 
 #[derive(Debug, Clone)]
@@ -391,6 +395,8 @@ pub enum XenEvent {
     PveExtra(Box<crate::pve::Extra>),
     /// Entries of `filepath` in backup `volid`
     PveFiles { volid: String, filepath: String, entries: Result<Vec<crate::pve::extra::FileEntry>, String> },
+    /// Answer to a `PveQuery`
+    PveData { key: String, data: Result<serde_json::Value, String> },
 }
 
 pub struct XenClient {
@@ -1932,7 +1938,9 @@ fn handle_op(cmd: XenCommand, sess: &String, url: &String, event_tx: &Sender<Xen
         | XenCommand::PveBackupJobSave(_)
         | XenCommand::PveBackupJobDelete { .. }
         | XenCommand::PveFileList { .. }
-        | XenCommand::PveFileDownload { .. } => {
+        | XenCommand::PveFileDownload { .. }
+        | XenCommand::PveQuery(_)
+        | XenCommand::PveCall(_) => {
             let _ = event_tx.send(XenEvent::Error("Proxmox-only operation sent to an XCP-ng pool".into()));
         }
     }

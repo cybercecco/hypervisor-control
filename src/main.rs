@@ -211,6 +211,9 @@ struct XcpCenterApp {
     pve_ha: ui::dialogs::pve_ha::PveHaDialog,
     pve_backups: ui::tabs::backups::PveBackupsUi,
     pve_files: ui::dialogs::pve_files::PveFilesDialog,
+    pve_admin: ui::dialogs::pve_admin::PveAdminDialog,
+    pve_guest: ui::dialogs::pve_guest::PveGuestDialog,
+    pve_data: ui::dialogs::pve_admin::PveDataCache,
     /// Xen Orchestra (backups)
     /// One Xen Orchestra per pool (or standalone server), keyed by pool UUID
     xo_sessions: std::collections::HashMap<String, XoSession>,
@@ -301,6 +304,9 @@ impl XcpCenterApp {
             pve_ha: Default::default(),
             pve_backups: Default::default(),
             pve_files: Default::default(),
+            pve_admin: Default::default(),
+            pve_guest: Default::default(),
+            pve_data: Default::default(),
             xo_sessions: std::collections::HashMap::new(),
             xo_files_pool: String::new(),
             xo_trust_pool: None,
@@ -850,6 +856,11 @@ impl XcpCenterApp {
             if let XenEvent::PveFiles { volid, filepath, entries } = &ev {
                 self.pve_files.on_files(volid, filepath, entries);
             }
+            if let XenEvent::PveData { key, data } = &ev {
+                self.pve_data.use_slot(self.active_slot_id);
+                self.pve_admin.on_data(key);
+                self.pve_data.put(key.clone(), data.clone());
+            }
             self.on_pool_event(self.active_slot_id, self.active_server_id.clone(), &ev);
             self.state.apply_event(&ev, &now);
         }
@@ -1092,6 +1103,10 @@ impl eframe::App for XcpCenterApp {
                             self.pve_ha.open();
                             ui.close_menu();
                         }
+                        if self.state.is_proxmox() && ui.button("🧰 Proxmox Administration...").clicked() {
+                            self.pve_admin.open(&self.state, None, None);
+                            ui.close_menu();
+                        }
                         if ui.add_enabled(!self.state.is_proxmox(), egui::Button::new("💾 Storage Defaults...")).on_disabled_hover_text(crate::ui::PVE_NA).clicked() {
                             self.properties_dialog.open_for_category(&self.state, SelectedItem::Pool(self.state.pool.opaque_ref.clone()), "Storage");
                             ui.close_menu();
@@ -1142,6 +1157,17 @@ impl eframe::App for XcpCenterApp {
                         if ui.add_enabled(!self.state.is_proxmox(), egui::Button::new("🔄 Restart Toolstack (xapi)")).on_disabled_hover_text(crate::ui::PVE_NA).clicked() {
                             self.handle_host_action("restart_toolstack");
                             ui.close_menu();
+                        }
+                        if self.state.is_proxmox() {
+                            let node = target_host.as_deref().and_then(crate::pve::map::parse_host_ref).map(String::from);
+                            if ui.button("⬆ Node Updates...").clicked() {
+                                self.pve_admin.open(&self.state, node.as_deref(), Some(ui::dialogs::pve_admin::Section::Updates));
+                                ui.close_menu();
+                            }
+                            if ui.button("⚙ Node Services / Syslog...").clicked() {
+                                self.pve_admin.open(&self.state, node.as_deref(), Some(ui::dialogs::pve_admin::Section::Services));
+                                ui.close_menu();
+                            }
                         }
                         ui.separator();
                         if ui.add_enabled(!self.state.is_proxmox(), egui::Button::new("⏸ Enter Maintenance Mode")).on_disabled_hover_text(crate::ui::PVE_NA).clicked() {
@@ -1272,11 +1298,32 @@ impl eframe::App for XcpCenterApp {
                             ui.close_menu();
                         }
                         ui.separator();
-                        if ui.add_enabled(!self.state.is_proxmox(), egui::Button::new("📸 Take Snapshot...")).on_disabled_hover_text(crate::ui::PVE_NA).clicked() {
+                        if ui.button("📸 Take Snapshot...").clicked() {
                             self.take_vm_snapshot();
                             ui.close_menu();
                         }
-                        if ui.add_enabled(!self.state.is_proxmox(), egui::Button::new("📋 Convert to Template...")).on_disabled_hover_text(crate::ui::PVE_NA).clicked() {
+                        if self.state.is_proxmox() {
+                            use ui::dialogs::pve_guest::Section as GS;
+                            if ui.button("📋 Clone...").clicked() {
+                                if let Some(v) = target_vm.clone() {
+                                    self.open_pve_guest(&v, GS::Clone);
+                                }
+                                ui.close_menu();
+                            }
+                            if ui.button("📋 Convert to Template...").clicked() {
+                                if let Some(v) = target_vm.clone() {
+                                    self.open_pve_guest(&v, GS::Options);
+                                    self.pve_guest.ask_template();
+                                }
+                                ui.close_menu();
+                            }
+                            if ui.button("🧰 Proxmox Guest Tools (options, disks, firewall)...").clicked() {
+                                if let Some(v) = target_vm.clone() {
+                                    self.open_pve_guest(&v, GS::Options);
+                                }
+                                ui.close_menu();
+                            }
+                        } else if ui.button("📋 Convert to Template...").clicked() {
                             if let Some(v) = target_vm.clone() {
                                 if let Some(vm) = self.state.vms.iter_mut().find(|v_mut| v_mut.opaque_ref == v) {
                                     vm.is_template = true;
@@ -1295,7 +1342,7 @@ impl eframe::App for XcpCenterApp {
                             if let Some(vm) = self.state.vms.iter().find(|v| &v.opaque_ref == v_ref) {
                                 let v_name = vm.name_label.clone();
                                 let v_opaque = v_ref.clone();
-                                if ui.add_enabled(!self.state.is_proxmox(), egui::Button::new(RichText::new(format!("🗑 Delete VM '{}'...", v_name)).color(Color32::from_rgb(200, 30, 30)))).on_disabled_hover_text(crate::ui::PVE_NA).clicked() {
+                                if ui.button(RichText::new(format!("🗑 Delete VM '{}'...", v_name)).color(Color32::from_rgb(200, 30, 30))).clicked() {
                                     self.confirm_delete_dialog = ConfirmDeleteDialog {
                                         is_open: true,
                                         kind: DeleteTargetKind::Vm,
@@ -1670,6 +1717,11 @@ impl eframe::App for XcpCenterApp {
                 }
             }
             TreeAction::DisconnectPool => self.disconnect_active(),
+            TreeAction::PveGuestTools { vm_ref, clone } => {
+                use ui::dialogs::pve_guest::Section as GS;
+                self.open_pve_guest(&vm_ref, if clone { GS::Clone } else { GS::Options });
+            }
+            TreeAction::PveAdmin { node } => self.pve_admin.open(&self.state, Some(&node), Some(ui::dialogs::pve_admin::Section::Updates)),
             TreeAction::CrossPoolCopy { .. } => {}
             TreeAction::AddServer => self.add_server_dialog.is_open = true,
             TreeAction::NewVm => self.new_vm_dialog.is_open = true,
@@ -2786,20 +2838,35 @@ impl eframe::App for XcpCenterApp {
                     }
                     DetailTab::Snapshots => {
                         if self.state.is_proxmox() {
-                            pve_banner(ui, "Proxmox: take, revert and delete snapshots here; clone, template and rename from the Proxmox web UI.");
+                            pve_banner(ui, "Proxmox: take, revert, delete snapshots, new guest from a snapshot and snapshot descriptions work here (snapshot names cannot be changed).");
                         }
                         let mut snap_act = ui::tabs::snapshots::render_snapshots_tab(ui, &self.state, &self.selected, &mut self.snapshots_state);
-                        if self.state.is_proxmox()
-                            && !matches!(
-                                snap_act,
-                                ui::tabs::snapshots::SnapshotsAction::None
-                                    | ui::tabs::snapshots::SnapshotsAction::TakeSnapshot { .. }
-                                    | ui::tabs::snapshots::SnapshotsAction::RevertSnapshot { .. }
-                                    | ui::tabs::snapshots::SnapshotsAction::DeleteSnapshot { .. }
-                            )
-                        {
-                            self.state.push_event(&chrono_now_string(), "INFO", "proxmox", crate::ui::PVE_NA.into());
-                            snap_act = ui::tabs::snapshots::SnapshotsAction::None;
+                        if self.state.is_proxmox() {
+                            use ui::tabs::snapshots::SnapshotsAction as SA;
+                            match std::mem::replace(&mut snap_act, SA::None) {
+                                SA::NewVmFromSnapshot { snapshot_ref, new_vm_name } => {
+                                    self.state.push_event(&chrono_now_string(), "INFO", "proxmox", format!("Creating '{}' from snapshot...", new_vm_name));
+                                    self.snapshots_state.status_message = Some((format!("Creating '{}' from the snapshot (see Tasks)", new_vm_name), false));
+                                    self.xen_client.send(XenCommand::VmCloneSnapshot { snapshot_ref, new_name: new_vm_name });
+                                }
+                                SA::EditSnapshot { snapshot_ref, new_description, .. } => {
+                                    let target = crate::pve::map::parse_snap_ref(&snapshot_ref).and_then(|(vref, snap)| {
+                                        let (kind, vmid) = crate::pve::map::parse_vm_ref(&vref)?;
+                                        let vm = self.state.vms.iter().find(|v| v.opaque_ref == vref)?;
+                                        let node = crate::pve::map::parse_host_ref(&vm.host_ref)?.to_string();
+                                        Some(crate::pve::admin::snapshot_description(&node, kind, vmid, &snap, &new_description))
+                                    });
+                                    match target {
+                                        Some(call) => {
+                                            self.xen_client.send(XenCommand::PveCall(call));
+                                            self.snapshots_state.status_message = Some(("Snapshot description sent to Proxmox".into(), false));
+                                        }
+                                        None => self.state.push_event(&chrono_now_string(), "WARN", "proxmox", "Snapshot not found".into()),
+                                    }
+                                }
+                                a @ (SA::None | SA::TakeSnapshot { .. } | SA::RevertSnapshot { .. } | SA::DeleteSnapshot { .. }) => snap_act = a,
+                                _ => self.state.push_event(&chrono_now_string(), "INFO", "proxmox", crate::ui::PVE_NA.into()),
+                            }
                         }
                         match snap_act {
                             ui::tabs::snapshots::SnapshotsAction::TakeSnapshot { vm_ref, name, description, with_memory, quiesce: _ } => {
@@ -3146,6 +3213,16 @@ impl eframe::App for XcpCenterApp {
             let what = if spec.container { "container" } else { "VM" };
             self.state.push_event(&chrono_now_string(), "INFO", "proxmox.create", format!("Creating {} '{}' ({}) on {}...", what, spec.name, spec.vmid, spec.node));
             self.xen_client.send(XenCommand::PveCreate(spec));
+        }
+        // Proxmox: administration and guest tools windows
+        self.pve_data.use_slot(self.active_slot_id);
+        let mut pve_cmds = ui::dialogs::pve_admin::render_pve_admin(ctx, &mut self.pve_admin, &self.state, &mut self.pve_data);
+        pve_cmds.extend(ui::dialogs::pve_guest::render_pve_guest(ctx, &mut self.pve_guest, &self.state, &mut self.pve_data));
+        for c in pve_cmds {
+            if let XenCommand::PveCall(call) = &c {
+                self.state.push_event(&chrono_now_string(), "INFO", "proxmox", format!("{}...", call.label));
+            }
+            self.xen_client.send(c);
         }
         for ch in ui::dialogs::pve_ha::render_pve_ha(ctx, &mut self.pve_ha, &self.state) {
             let st = ch.state.clone().unwrap_or_else(|| "not managed".into());
@@ -3857,6 +3934,14 @@ impl XcpCenterApp {
             host_ref: default_host,
             template_ref: None,
         });
+    }
+
+    /// Open the Proxmox guest tools on a guest and send its reads.
+    fn open_pve_guest(&mut self, vm_ref: &str, section: ui::dialogs::pve_guest::Section) {
+        self.pve_data.use_slot(self.active_slot_id);
+        for c in self.pve_guest.open(&self.state, vm_ref, section) {
+            self.xen_client.send(c);
+        }
     }
 
     fn take_vm_snapshot(&mut self) {

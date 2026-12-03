@@ -32,6 +32,10 @@ pub enum TreeAction {
     CrossPoolCopy { source_slot: u64, vm_ref: String, vm_name: String },
     OpenHa,
     DisconnectPool,
+    /// Proxmox guest tools (clone = open on the Clone section)
+    PveGuestTools { vm_ref: String, clone: bool },
+    /// Proxmox administration window on a node
+    PveAdmin { node: String },
 }
 
 /// One connected pool as shown in the tree.
@@ -476,6 +480,12 @@ fn render_pool(
                                         action = TreeAction::ShutdownHost { host_ref: h_ref.clone() };
                                         ui.close_menu();
                                     }
+                                    if let Some(node) = crate::pve::map::parse_host_ref(&h_ref) {
+                                        if ui.button("🧰 Updates, Services, Syslog...").clicked() {
+                                            action = TreeAction::PveAdmin { node: node.to_string() };
+                                            ui.close_menu();
+                                        }
+                                    }
                                     if host.enabled {
                                         if ui.add_enabled(!state.is_proxmox(), egui::Button::new("⏸ Enter Maintenance Mode")).on_disabled_hover_text(crate::ui::PVE_NA).clicked() {
                                             action = TreeAction::EnterMaintenance { host_ref: h_ref.clone() };
@@ -806,7 +816,16 @@ fn render_vm_row(
                                                 });
                                             }
 
-                                            if ui.add_enabled(!state.is_proxmox(), egui::Button::new("📑 Copia / Clona nel Pool...")).on_disabled_hover_text(crate::ui::PVE_NA).clicked() {
+                                            if state.is_proxmox() {
+                                                if ui.button("📋 Clone...").clicked() {
+                                                    *action = TreeAction::PveGuestTools { vm_ref: v_ref.clone(), clone: true };
+                                                    ui.close_menu();
+                                                }
+                                                if ui.button("🧰 Guest Tools (options, disks, firewall)...").clicked() {
+                                                    *action = TreeAction::PveGuestTools { vm_ref: v_ref.clone(), clone: false };
+                                                    ui.close_menu();
+                                                }
+                                            } else if ui.button("📑 Copia / Clona nel Pool...").clicked() {
                                                 *action = TreeAction::CopyVmToPool {
                                                     vm_ref: v_ref.clone(),
                                                     target_pool_ref: state.pool.opaque_ref.clone(),
@@ -849,7 +868,7 @@ fn render_vm_row(
                                                 *action = TreeAction::OpenConsole { vm_ref: v_ref.clone() };
                                                 ui.close_menu();
                                             }
-                                            if ui.add_enabled(!state.is_proxmox(), egui::Button::new("📸 Take Snapshot...")).on_disabled_hover_text(crate::ui::PVE_NA).clicked() {
+                                            if ui.button("📸 Take Snapshot...").clicked() {
                                                 *action = TreeAction::TakeSnapshot {
                                                     vm_ref: v_ref.clone(),
                                                     name: format!("{}-snapshot", v_name),
@@ -857,7 +876,7 @@ fn render_vm_row(
                                                 ui.close_menu();
                                             }
                                             ui.separator();
-                                            if ui.add_enabled(!state.is_proxmox(), egui::Button::new(RichText::new("🗑 Delete VM...").color(Color32::from_rgb(200, 30, 30)))).on_disabled_hover_text(crate::ui::PVE_NA).clicked() {
+                                            if ui.button(RichText::new("🗑 Delete VM...").color(Color32::from_rgb(200, 30, 30))).clicked() {
                                                 *action = TreeAction::ConfirmDeleteVm {
                                                     opaque_ref: v_ref.clone(),
                                                     name: v_name.clone(),
