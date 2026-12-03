@@ -481,6 +481,9 @@ mod tests {
 /// - Master key (32 random bytes) lives in the OS credential store: Windows Credential
 ///   Manager, macOS Keychain, Linux Secret Service (GNOME Keyring / KWallet), entry
 ///   service "inxpire-xcp-control" / account "master-key".
+/// - macOS: `master.key` (mode 0600) in the per-user config directory, because
+///   keychain access is re-asked after every update without an Apple Developer ID
+///   signature; a key found in the Keychain is moved to the file once.
 /// - Fallback when no keychain exists (headless Linux): `master.key` in the per-user
 ///   config directory, mode 0600. This still keeps passwords out of the config file
 ///   (backups, copies, screenshots), but not away from an attacker running as the user.
@@ -560,11 +563,49 @@ pub mod vault {
     }
 
     #[cfg(not(test))]
+    #[cfg_attr(target_os = "macos", allow(unreachable_code))]
     fn load_or_create_key() -> Result<[u8; 32], String> {
         const SERVICE: &str = "inxpire-xcp-control";
         const ACCOUNT: &str = "master-key";
         let key_file = super::AppConfig::config_dir().join("master.key");
         let entry = keyring::Entry::new(SERVICE, ACCOUNT);
+
+        // macOS: the key lives in master.key (0600). Keychain items are bound to
+        // the app's code signature through their partition list; without an Apple
+        // Developer ID that is the binary's cdhash, which changes with every build,
+        // so every update asked for the login password again (twice). A key already
+        // in the keychain is read one last time and moved to the file.
+        #[cfg(target_os = "macos")]
+        {
+            if let Ok(b64) = std::fs::read_to_string(&key_file) {
+                KEY_SOURCE.store(2, std::sync::atomic::Ordering::Relaxed);
+                return decode_key(&b64);
+            }
+            if let Ok(e) = &entry {
+                match e.get_password() {
+                    Ok(b64) => {
+                        let key = decode_key(&b64)?;
+                        // Only switch to the file once it holds exactly this key.
+                        if super::write_private_file(&key_file, b64.trim().as_bytes()).is_ok()
+                            && std::fs::read_to_string(&key_file).ok().as_deref() == Some(b64.trim())
+                        {
+                            let _ = e.delete_credential();
+                            KEY_SOURCE.store(2, std::sync::atomic::Ordering::Relaxed);
+                        } else {
+                            KEY_SOURCE.store(1, std::sync::atomic::Ordering::Relaxed);
+                        }
+                        return Ok(key);
+                    }
+                    Err(keyring::Error::NoEntry) => {}
+                    // Locked or denied: never mint a new key, saved passwords would be lost.
+                    Err(err) => return Err(format!("OS keychain locked or access denied: {}", err)),
+                }
+            }
+            let key: [u8; 32] = Aes256Gcm::generate_key(&mut OsRng).into();
+            super::write_private_file(&key_file, B64.encode(key).as_bytes())?;
+            KEY_SOURCE.store(2, std::sync::atomic::Ordering::Relaxed);
+            return Ok(key);
+        }
 
         // 1. Existing key in the OS keychain.
         let mut keychain_locked: Option<String> = None;

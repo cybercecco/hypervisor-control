@@ -257,11 +257,14 @@ pub fn render_add_server_dialog(
             ).on_hover_text("Saves IP, username and settings in connections.json. The password is encrypted (AES-256-GCM) with a key kept in the OS keychain.");
             if dialog.remember_credentials && crate::config::vault::key_in_file() {
                 ui.label(
-                    RichText::new(
+                    RichText::new(if cfg!(target_os = "macos") {
+                        "ℹ The encryption key is in master.key (readable only by your user) next to the configuration. \
+                         Anyone who can read your user files can decrypt saved passwords."
+                    } else {
                         "⚠ No OS keychain available: the encryption key is in master.key next to the configuration. \
                          Anyone who can read your user files can decrypt saved passwords. \
-                         Install/unlock a keyring (GNOME Keyring, KWallet) to protect it.",
-                    )
+                         Install/unlock a keyring (GNOME Keyring, KWallet) to protect it."
+                    })
                     .small()
                     .color(Color32::from_rgb(190, 110, 0)),
                 );
