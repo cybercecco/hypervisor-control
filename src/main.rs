@@ -11,6 +11,9 @@ mod pve;
 mod xo;
 mod ui;
 mod updater;
+mod sync;
+mod cloud;
+mod sync_ui;
 pub mod vnc;
 
 use std::path::PathBuf;
@@ -249,6 +252,9 @@ struct XcpCenterApp {
     update: updater::Shared,
     /// The user asked for the check: also show "up to date" / errors
     update_manual: bool,
+    /// Shared configuration file (see sync.rs)
+    sync_rt: sync::SyncRuntime,
+    sync_dialog: sync_ui::SyncDialog,
 }
 
 impl XcpCenterApp {
@@ -327,6 +333,8 @@ impl XcpCenterApp {
             show_about_dialog: false,
             update: Default::default(),
             update_manual: false,
+            sync_rt: Default::default(),
+            sync_dialog: Default::default(),
         };
 
         // New installation: nothing saved yet, ask for the first pool right away.
@@ -337,6 +345,14 @@ impl XcpCenterApp {
 
         // Screenshot runs (developer tool, demo data) never open real connections.
         let offline = cfg!(test) || app.screenshot_path.is_some();
+
+        // Shared configuration: load the profiles of the other PCs before auto-connecting.
+        if !offline {
+            app.sync_at_startup();
+            if !app.app_config.servers.is_empty() && app.add_server_dialog.is_open && app.sync_rt.unlocked() {
+                app.add_server_dialog.is_open = false;
+            }
+        }
 
         // Xen Orchestra: connect every saved XO flagged "auto connect" (one per pool)
         if !offline {
@@ -511,7 +527,7 @@ impl XcpCenterApp {
                 // One XO per pool: replace this pool's entry (and adopt a 0.4.x entry without pool).
                 self.app_config.xo_servers.retain(|e| e.pool_uuid != pool && !e.pool_uuid.is_empty());
                 self.app_config.xo_servers.push(x.clone());
-                if let Err(e) = self.app_config.save() {
+                if let Err(e) = self.save_config() {
                     self.state.push_event(&now, "ERROR", "config.save", e);
                 }
                 self.backups_tab.otp.clear();
@@ -909,6 +925,7 @@ impl eframe::App for XcpCenterApp {
         // Poll background XenAPI events of every connected pool
         self.poll_all_pools();
         self.poll_xo();
+        self.poll_sync();
 
         // Ensure continuous repainting when taking a screenshot
         if self.screenshot_path.is_some() {
@@ -953,6 +970,16 @@ impl eframe::App for XcpCenterApp {
                         }
                         if ui.button("🔄 Reconnect All").clicked() {
                             self.connect_to_active_server();
+                            ui.close_menu();
+                        }
+                        ui.separator();
+                        let sync_label = match (&self.app_config.sync, self.sync_rt.unlocked()) {
+                            (None, _) => "🔐 Shared Configuration...",
+                            (Some(_), true) => "🔐 Shared Configuration (unlocked)...",
+                            (Some(_), false) => "🔒 Shared Configuration (locked)...",
+                        };
+                        if ui.button(sync_label).on_hover_text("Share saved profiles and credentials with other PCs through an encrypted file").clicked() {
+                            self.sync_dialog.open = true;
                             ui.close_menu();
                         }
                         ui.separator();
@@ -1587,6 +1614,7 @@ impl eframe::App for XcpCenterApp {
 
         // 2b. SELF-UPDATE BANNER
         self.render_update_banner(ctx);
+        self.render_sync_dialog(ctx);
 
         // 3. BOTTOM STATUS BAR
         egui::TopBottomPanel::bottom("status_bar_panel")
@@ -3025,7 +3053,7 @@ impl eframe::App for XcpCenterApp {
                         kind: if proxmox { "proxmox".into() } else { String::new() },
                     };
                     self.app_config.add_or_update_server(srv);
-                    let _ = self.app_config.save();
+                    let _ = self.save_config();
                 }
                 let server_id = if remember { Some(saved_id.clone()) } else { None };
                 let label = host.clone();
@@ -3061,7 +3089,7 @@ impl eframe::App for XcpCenterApp {
                     kind: if proxmox { "proxmox".into() } else { String::new() },
                 };
                 self.app_config.add_or_update_server(srv);
-                match self.app_config.save() {
+                match self.save_config() {
                     Ok(path) => {
                         self.state.events.insert(0, SystemEvent {
                             timestamp: chrono_now_string(),
@@ -3077,7 +3105,7 @@ impl eframe::App for XcpCenterApp {
             }
             AddServerAction::DeleteProfile { id } => {
                 self.app_config.remove_server(&id);
-                let _ = self.app_config.save();
+                let _ = self.save_config();
                 self.state.events.insert(0, SystemEvent {
                     timestamp: chrono_now_string(),
                     level: "INFO",

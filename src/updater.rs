@@ -336,23 +336,7 @@ fn http_get(url: &str, max: usize) -> Result<Vec<u8>, String> {
     Err("too many redirects".into())
 }
 
-fn dechunk(mut b: &[u8]) -> Result<Vec<u8>, String> {
-    let mut out = Vec::with_capacity(b.len());
-    loop {
-        let eol = b.windows(2).position(|w| w == b"\r\n").ok_or("bad chunked body")?;
-        let size_txt = String::from_utf8_lossy(&b[..eol]);
-        let size = usize::from_str_radix(size_txt.split(';').next().unwrap_or("").trim(), 16).map_err(|_| "bad chunk size")?;
-        b = &b[eol + 2..];
-        if size == 0 {
-            return Ok(out);
-        }
-        if b.len() < size + 2 {
-            return Err("truncated chunked body".into());
-        }
-        out.extend_from_slice(&b[..size]);
-        b = &b[size + 2..];
-    }
-}
+use crate::net::dechunk;
 
 #[cfg(test)]
 mod tests {

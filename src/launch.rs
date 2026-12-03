@@ -16,6 +16,29 @@ pub fn open_url(url: &str) -> Result<(), String> {
     if !is_safe_http_url(url) {
         return Err(format!("Refused to open unsafe URL: {}", url));
     }
+    launch_browser(url)
+}
+
+/// Open a cloud sign-in page. The URL is built by the app itself (provider
+/// endpoint + percent-encoded query), so it may contain `&`, which
+/// `is_safe_http_url` rejects. Only the known authorization endpoints are
+/// accepted, the query must be percent-encoded, and the URL is still passed
+/// as a single argv element.
+pub fn open_sign_in_url(url: &str) -> Result<(), String> {
+    const ENDPOINTS: [&str; 3] = [
+        "https://accounts.google.com/o/oauth2/v2/auth?",
+        "https://www.dropbox.com/oauth2/authorize?",
+        "https://login.microsoftonline.com/common/oauth2/v2.0/authorize?",
+    ];
+    let allowed = ENDPOINTS.iter().any(|e| url.starts_with(e))
+        && url.chars().all(|c| c.is_ascii_alphanumeric() || "-._~%&=?/:".contains(c));
+    if !allowed {
+        return Err(format!("Refused to open unexpected sign-in URL: {}", url));
+    }
+    launch_browser(url)
+}
+
+fn launch_browser(url: &str) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
         // rundll32 receives the URL as a single argument, unlike `cmd /c start`,
@@ -101,5 +124,19 @@ pub fn ssh(user: &str, host: &str) -> Result<(), String> {
             }
         }
         Err(last)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sign_in_url_filter() {
+        // Rejected before any browser is launched.
+        assert!(open_sign_in_url("https://evil.example/o/oauth2/v2/auth?a=1&b=2").is_err());
+        assert!(open_sign_in_url("https://accounts.google.com/o/oauth2/v2/auth?a=1&b=\"x\"").is_err());
+        assert!(open_sign_in_url("https://accounts.google.com/o/oauth2/v2/auth?a=1 b").is_err());
+        assert!(open_sign_in_url("https://accounts.google.com.evil.example/?a=1").is_err());
     }
 }

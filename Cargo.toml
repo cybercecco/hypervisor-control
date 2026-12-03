@@ -1,6 +1,6 @@
 [package]
 name = "inxpire_xcp_control"
-version = "0.9.17"
+version = "0.9.22"
 edition = "2021"
 license = "BSD-2-Clause"
 description = "inXpire Hypervisor Control - management console for XCP-ng / XenServer pools and Proxmox VE clusters"
@@ -31,6 +31,7 @@ base64 = "0.22"
 tungstenite = { version = "0.24", default-features = false, features = ["handshake"] }
 keyring = { version = "3", features = ["apple-native", "windows-native", "async-secret-service", "tokio", "crypto-rust"] }
 des = "0.8"
+argon2 = "0.5"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.52", features = [

@@ -26,3 +26,6 @@ staging/
 *.swp
 .DS_Store
 Thumbs.db
+
+# OAuth client IDs embedded at build time (never commit)
+oauth-clients.env

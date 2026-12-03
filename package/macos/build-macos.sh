@@ -67,6 +67,10 @@ fi
 #    INXPIRE_MAC_SIGN_IDENTITY="Developer ID Application: inXpire S.r.l. (TEAMID)"
 #    -> Developer ID signature with hardened runtime and secure timestamp (required
 #       for notarization). Without it: ad-hoc signature (Gatekeeper warns).
+#    Otherwise, if ~/.ihc-signing holds a local self-signed identity (see below),
+#    that one is used. Last resort: ad-hoc signature.
+LOCAL_SIGN_DIR="${INXPIRE_MAC_LOCAL_SIGN_DIR:-${HOME}/.ihc-signing}"
+LOCAL_SIGN_KEYCHAIN="${HOME}/Library/Keychains/ihc-signing.keychain-db"
 if command -v codesign >/dev/null 2>&1; then
     if [[ -n "${INXPIRE_MAC_SIGN_IDENTITY:-}" ]]; then
         echo "Signing with Developer ID: ${INXPIRE_MAC_SIGN_IDENTITY}"
@@ -75,6 +79,17 @@ if command -v codesign >/dev/null 2>&1; then
         codesign --force --options runtime --timestamp \
             --sign "${INXPIRE_MAC_SIGN_IDENTITY}" "${BUNDLE_DIR}"
         codesign --verify --strict --verbose=2 "${BUNDLE_DIR}"
+    elif [[ -f "${LOCAL_SIGN_KEYCHAIN}" && -s "${LOCAL_SIGN_DIR}/identity" && -s "${LOCAL_SIGN_DIR}/pass" ]]; then
+        # Self-signed certificate kept in a dedicated keychain on the build Mac.
+        # Not trusted by Gatekeeper, but its designated requirement
+        # ("certificate leaf = H...") is the same for every build, so macOS keychain
+        # permissions granted with "Always Allow" survive updates (ad-hoc
+        # signatures change with every build and trigger a new prompt).
+        LOCAL_SIGN_ID="$(cat "${LOCAL_SIGN_DIR}/identity")"
+        echo "Signing with local certificate ${LOCAL_SIGN_ID}..."
+        security unlock-keychain -p "$(cat "${LOCAL_SIGN_DIR}/pass")" "${LOCAL_SIGN_KEYCHAIN}"
+        codesign --force --deep --sign "${LOCAL_SIGN_ID}" --keychain "${LOCAL_SIGN_KEYCHAIN}" "${BUNDLE_DIR}"
+        codesign --verify --verbose=2 "${BUNDLE_DIR}"
     else
         echo "Applying ad-hoc code signature (set INXPIRE_MAC_SIGN_IDENTITY for Developer ID)..."
         codesign --force --deep --sign - "${BUNDLE_DIR}"

@@ -55,6 +55,37 @@ pub struct AppConfig {
     /// Look for a new version at every start and install it where possible
     #[serde(default = "default_true")]
     pub check_updates: bool,
+    /// Shared configuration file (cloud / network folder), see `sync.rs`
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sync: Option<SyncConfig>,
+}
+
+/// Link of this PC to a shared, master-password protected configuration file.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct SyncConfig {
+    /// Full path of the shared file (Dropbox, OneDrive, Google Drive or network folder)
+    pub path: String,
+    /// Master password kept on this PC ("remember"), encrypted with the local key
+    /// like the other saved passwords. Empty = ask at every start.
+    #[serde(default)]
+    pub remembered: String,
+    /// Keyed fingerprints of every profile at the last sync (three-way merge base).
+    /// They reveal nothing without the master password.
+    #[serde(default)]
+    pub base: std::collections::BTreeMap<String, String>,
+    /// Date of the last successful sync, for display
+    #[serde(default)]
+    pub last_sync: Option<String>,
+    /// "" = file in a folder / network share (`path`); "dropbox", "gdrive", "onedrive" =
+    /// file in the provider's app folder (`path` is then the file name)
+    #[serde(default)]
+    pub provider: String,
+    /// OAuth refresh token of the provider, encrypted with the local key
+    #[serde(default)]
+    pub cloud_token: String,
+    /// Signed-in account, for display
+    #[serde(default)]
+    pub cloud_account: String,
 }
 
 fn default_true() -> bool {
@@ -95,6 +126,7 @@ impl Default for AppConfig {
             auto_connect_on_startup: true,
             xo_servers: Vec::new(),
             check_updates: true,
+            sync: None,
         }
     }
 }
@@ -300,12 +332,18 @@ impl AppConfig {
     }
 }
 
+/// Tests that point `INXPIRE_XCP_CONFIG` at a temporary file hold this lock, so they
+/// never run at the same time (and never write the real user configuration).
+#[cfg(test)]
+pub static TEST_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn test_password_goes_to_keychain_not_file() {
+        let _guard = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!("inxpire_cfg_test_{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let file = dir.join("connections.json");
@@ -389,6 +427,7 @@ mod tests {
             auto_connect_on_startup: true,
             xo_servers: Vec::new(),
             check_updates: true,
+            sync: None,
         };
 
         let srv1 = ServerConnectionConfig {
