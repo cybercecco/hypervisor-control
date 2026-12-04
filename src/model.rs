@@ -32,6 +32,9 @@ pub struct VmRecord {
     pub uuid: String,
     pub name_label: String,
     pub name_description: String,
+    /// Free-form labels (XAPI `tags`, Proxmox guest `tags`)
+    #[serde(default)]
+    pub tags: Vec<String>,
     pub power_state: VmPowerState,
     pub vcpus: u32,
     pub memory_actual_bytes: u64,
@@ -68,6 +71,9 @@ pub struct HostRecord {
     pub uuid: String,
     pub name_label: String,
     pub name_description: String,
+    /// Free-form labels (XAPI `tags`, Proxmox guest `tags`)
+    #[serde(default)]
+    pub tags: Vec<String>,
     pub address: String,
     pub version: String,
     pub is_master: bool,
@@ -91,6 +97,9 @@ pub struct SrRecord {
     pub uuid: String,
     pub name_label: String,
     pub name_description: String,
+    /// Free-form labels (XAPI `tags`, Proxmox guest `tags`)
+    #[serde(default)]
+    pub tags: Vec<String>,
     pub sr_type: String,
     pub physical_size_bytes: u64,
     pub physical_utilisation_bytes: u64,
@@ -104,6 +113,9 @@ pub struct NetworkRecord {
     pub uuid: String,
     pub name_label: String,
     pub name_description: String,
+    /// Free-form labels (XAPI `tags`, Proxmox guest `tags`)
+    #[serde(default)]
+    pub tags: Vec<String>,
     pub bridge: String,
     pub mtu: u32,
 }
@@ -272,6 +284,9 @@ pub struct PoolRecord {
     pub uuid: String,
     pub name_label: String,
     pub name_description: String,
+    /// Free-form labels (XAPI `tags`, Proxmox guest `tags`)
+    #[serde(default)]
+    pub tags: Vec<String>,
     pub master_host_ref: String,
     pub default_sr_ref: String,
     pub ha_enabled: bool,
@@ -446,6 +461,7 @@ impl ClusterState {
             uuid: "a1b2c3d4-e5f6-7890-abcd-ef1234567890".into(),
             name_label: "inXpire Cloud Pool".into(),
             name_description: "Primary Virtualization Cluster (High Availability)".into(),
+            tags: Vec::new(),
             master_host_ref: "OpaqueRef:host_1".into(),
             default_sr_ref: "OpaqueRef:sr_2".into(),
             ha_enabled: false,
@@ -462,6 +478,7 @@ impl ClusterState {
                 uuid: "11111111-2222-3333-4444-555555555555".into(),
                 name_label: "host-01".into(),
                 name_description: "Supermicro Server - Pool Coordinator".into(),
+                tags: Vec::new(),
                 address: "192.0.2.101".into(),
                 version: "XCP-ng 8.3.0 (xen 4.17.4)".into(),
                 is_master: true,
@@ -480,6 +497,7 @@ impl ClusterState {
                 uuid: "22222222-3333-4444-5555-666666666666".into(),
                 name_label: "host-02".into(),
                 name_description: "Supermicro Compute Node".into(),
+                tags: Vec::new(),
                 address: "192.0.2.102".into(),
                 version: "XCP-ng 8.3.0 (xen 4.17.4)".into(),
                 is_master: false,
@@ -498,6 +516,7 @@ impl ClusterState {
                 uuid: "33333333-4444-5555-6666-777777777777".into(),
                 name_label: "host-03".into(),
                 name_description: "Supermicro Compute Node".into(),
+                tags: Vec::new(),
                 address: "192.0.2.103".into(),
                 version: "XCP-ng 8.3.0 (xen 4.17.4)".into(),
                 is_master: false,
@@ -519,6 +538,7 @@ impl ClusterState {
                 uuid: "a001-0001-0001-0001".into(),
                 name_label: "docker-node-01".into(),
                 name_description: "Docker Swarm Worker & Application Container Host".into(),
+                tags: Vec::new(),
                 power_state: VmPowerState::Running,
                 vcpus: 4,
                 memory_actual_bytes: 8589934592, // 8 GB
@@ -543,6 +563,7 @@ impl ClusterState {
                 uuid: "a002-0002-0002-0002".into(),
                 name_label: "web-frontend-01".into(),
                 name_description: "Automated Maintenance & Scrubbing Daemon".into(),
+                tags: Vec::new(),
                 power_state: VmPowerState::Running,
                 vcpus: 2,
                 memory_actual_bytes: 4294967296,
@@ -567,6 +588,7 @@ impl ClusterState {
                 uuid: "a003-0003-0003-0003".into(),
                 name_label: "win-dc-01".into(),
                 name_description: "Active Directory Domain Controller Primary".into(),
+                tags: Vec::new(),
                 power_state: VmPowerState::Running,
                 vcpus: 4,
                 memory_actual_bytes: 17179869184, // 16 GB
@@ -591,6 +613,7 @@ impl ClusterState {
                 uuid: "a004-0004-0004-0004".into(),
                 name_label: "staging-k8s-worker-01".into(),
                 name_description: "Kubernetes Staging Node".into(),
+                tags: Vec::new(),
                 power_state: VmPowerState::Suspended,
                 vcpus: 4,
                 memory_actual_bytes: 17179869184,
@@ -615,6 +638,7 @@ impl ClusterState {
                 uuid: "a005-0005-0005-0005".into(),
                 name_label: "backup-veeam-proxy".into(),
                 name_description: "Offline Backup Proxy (Scheduled Job)".into(),
+                tags: Vec::new(),
                 power_state: VmPowerState::Halted,
                 vcpus: 4,
                 memory_actual_bytes: 8589934592,
@@ -642,6 +666,7 @@ impl ClusterState {
                 uuid: "b001-0001-0001-0001".into(),
                 name_label: "Local storage (xcp-host-01)".into(),
                 name_description: "Local NVMe storage on host 1".into(),
+                tags: Vec::new(),
                 sr_type: "ext4".into(),
                 physical_size_bytes: 2000398934016, // ~2 TB
                 physical_utilisation_bytes: 852391280640, // ~852 GB
@@ -653,6 +678,7 @@ impl ClusterState {
                 uuid: "b002-0002-0002-0002".into(),
                 name_label: "SAN-iSCSI-Flash-Pool".into(),
                 name_description: "Shared 10GbE TrueNAS iSCSI Target".into(),
+                tags: Vec::new(),
                 sr_type: "lvmoiscsi".into(),
                 physical_size_bytes: 17592186044416, // 16 TB
                 physical_utilisation_bytes: 7856429383680, // ~7.8 TB
@@ -664,6 +690,7 @@ impl ClusterState {
                 uuid: "b003-0003-0003-0003".into(),
                 name_label: "NFS ISO Library".into(),
                 name_description: "Installation media and OS ISO images".into(),
+                tags: Vec::new(),
                 sr_type: "nfs_iso".into(),
                 physical_size_bytes: 1099511627776, // 1 TB
                 physical_utilisation_bytes: 429496729600, // 400 GB
@@ -675,6 +702,7 @@ impl ClusterState {
                 uuid: "b004-0004-0004-0004".into(),
                 name_label: "Backup-NFS-Archive".into(),
                 name_description: "Synology NAS Backup Share (Ready to Attach)".into(),
+                tags: Vec::new(),
                 sr_type: "nfs".into(),
                 physical_size_bytes: 8796093022208, // 8 TB
                 physical_utilisation_bytes: 3298534883328, // 3.3 TB
@@ -689,6 +717,7 @@ impl ClusterState {
                 uuid: "c001-0001-0001-0001".into(),
                 name_label: "Pool-wide network (eth0)".into(),
                 name_description: "Primary Production LAN - Trunked".into(),
+                tags: Vec::new(),
                 bridge: "xenbr0".into(),
                 mtu: 1500,
             },
@@ -697,6 +726,7 @@ impl ClusterState {
                 uuid: "c002-0002-0002-0002".into(),
                 name_label: "Storage Dedicated Network (eth1)".into(),
                 name_description: "10GbE iSCSI Multipath Network".into(),
+                tags: Vec::new(),
                 bridge: "xenbr1".into(),
                 mtu: 9000,
             },
@@ -705,6 +735,7 @@ impl ClusterState {
                 uuid: "c003-0003-0003-0003".into(),
                 name_label: "DMZ VLAN 100".into(),
                 name_description: "Isolated Perimeter Network".into(),
+                tags: Vec::new(),
                 bridge: "xapi100".into(),
                 mtu: 1500,
             },
@@ -1417,6 +1448,7 @@ impl ClusterState {
                 uuid: String::new(),
                 name_label: address.to_string(),
                 name_description: String::new(),
+                tags: Vec::new(),
                 master_host_ref: String::new(),
                 default_sr_ref: String::new(),
                 ha_enabled: false,

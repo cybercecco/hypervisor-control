@@ -933,6 +933,11 @@ impl eframe::App for XcpCenterApp {
             setup_xcp_theme(ctx);
         }
 
+        // Ctrl+F: search field above the tree (not on the console tab: there the keys go to the guest)
+        if self.active_tab != DetailTab::Console && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F)) {
+            ctx.memory_mut(|m| m.request_focus(egui::Id::new(ui::tree::SEARCH_FIELD_ID)));
+        }
+
         // Guarantee that the application actively renders and presents its first frames
         // (continuous 60 FPS repaints for the first 240 frames / 5 seconds) to ensure that the
         // window surface, GPU swapchain, and DWM compositor display the full UI immediately.
@@ -1591,8 +1596,8 @@ impl eframe::App for XcpCenterApp {
                             self.active_tab = DetailTab::History;
                             ui.close_menu();
                         }
-                        if ui.button("🔍 Filter Infrastructure    Ctrl+F").clicked() {
-                            self.filter_text.clear();
+                        if ui.button("🔍 Search Infrastructure    Ctrl+F").clicked() {
+                            ctx.memory_mut(|m| m.request_focus(egui::Id::new(ui::tree::SEARCH_FIELD_ID)));
                             ui.close_menu();
                         }
                         ui.separator();
@@ -1687,7 +1692,7 @@ impl eframe::App for XcpCenterApp {
             egui::TopBottomPanel::top("toolbar_panel")
                 .frame(egui::Frame::default().fill(Color32::from_rgb(240, 243, 246)).inner_margin(Margin::symmetric(8.0, 5.0)))
                 .show(ctx, |ui| {
-                    let action = ui::toolbar::render_toolbar(ui, &self.state, &self.selected, &mut self.filter_text, self.multi_vms.many(self.active_slot_id));
+                    let action = ui::toolbar::render_toolbar(ui, &self.state, &self.selected, self.multi_vms.many(self.active_slot_id));
 
                     if action.quick_connect {
                         self.connect_to_active_server();
@@ -1763,7 +1768,7 @@ impl eframe::App for XcpCenterApp {
                 }
                 // Stable order: by slot id, so the tree does not jump when the active pool changes
                 pools.sort_by_key(|p| p.slot_id);
-                let (slot, act) = ui::tree::render_tree_multi(ui, &pools, &mut self.selected, &self.filter_text, &mut self.dragged_vm, &mut self.multi_vms);
+                let (slot, act) = ui::tree::render_tree_multi(ui, &pools, &mut self.selected, &mut self.filter_text, &mut self.dragged_vm, &mut self.multi_vms);
                 tree_slot = slot;
                 tree_action = act;
             });
@@ -2028,10 +2033,16 @@ impl eframe::App for XcpCenterApp {
                 match self.active_tab {
                     DetailTab::General => {
                         let gen_act = ui::tabs::general::render_general_tab(ui, &self.state, &self.selected);
-                        if self.state.is_proxmox() && !matches!(gen_act, GeneralAction::None | GeneralAction::OpenProperties { target: SelectedItem::Vm(_), .. }) {
+                        let pve_ok = matches!(
+                            gen_act,
+                            GeneralAction::None | GeneralAction::OpenProperties { target: SelectedItem::Vm(_), .. } | GeneralAction::Tag { target: SelectedItem::Vm(_), .. }
+                        );
+                        if self.state.is_proxmox() && !pve_ok {
                             self.state.push_event(&chrono_now_string(), "INFO", "proxmox", crate::ui::PVE_NA.into());
                         } else if let GeneralAction::OpenProperties { target, category } = gen_act {
                             self.properties_dialog.open_for_category(&self.state, target, category);
+                        } else if let GeneralAction::Tag { target, tag, add } = gen_act {
+                            self.apply_tag(&target, &tag, add);
                         }
                     }
                     DetailTab::Memory => {
@@ -2135,6 +2146,7 @@ impl eframe::App for XcpCenterApp {
                                     uuid: uuid_like(),
                                     name_label: name.clone(),
                                     name_description: description.clone(),
+                                    tags: Vec::new(),
                                     sr_type: sr_type.clone(),
                                     physical_size_bytes: size_bytes,
                                     physical_utilisation_bytes: 0,
@@ -2198,6 +2210,7 @@ impl eframe::App for XcpCenterApp {
                                     uuid: uuid.clone(),
                                     name_label: name.clone(),
                                     name_description: description.clone(),
+                                    tags: Vec::new(),
                                     sr_type: sr_type.clone(),
                                     physical_size_bytes: 4 * 1024 * 1024 * 1024 * 1024,
                                     physical_utilisation_bytes: 1024 * 1024 * 1024 * 1024,
@@ -3025,6 +3038,7 @@ impl eframe::App for XcpCenterApp {
                                     uuid: uuid_like(),
                                     name_label: new_vm_name.clone(),
                                     name_description: format!("Cloned from snapshot {}", snapshot_ref),
+                                    tags: Vec::new(),
                                     power_state: crate::model::VmPowerState::Halted,
                                     vcpus: 2,
                                     memory_actual_bytes: 4 * 1024 * 1024 * 1024,
@@ -3062,6 +3076,7 @@ impl eframe::App for XcpCenterApp {
                                     uuid: uuid_like(),
                                     name_label: template_name.clone(),
                                     name_description: format!("Template created from snapshot {}", snapshot_ref),
+                                    tags: Vec::new(),
                                     power_state: crate::model::VmPowerState::Halted,
                                     vcpus: 2,
                                     memory_actual_bytes: 4 * 1024 * 1024 * 1024,
@@ -3974,6 +3989,7 @@ impl XcpCenterApp {
             uuid: format!("quick-uuid-{}", count),
             name_label: new_name.clone(),
             name_description: "Quick-created from standard Linux template".into(),
+            tags: Vec::new(),
             power_state: VmPowerState::Halted,
             vcpus: 2,
             memory_actual_bytes: 2 * 1024 * 1024 * 1024,
@@ -4042,6 +4058,59 @@ impl XcpCenterApp {
                 self.snapshots_state.new_snap_desc = String::new();
                 self.snapshots_state.new_snap_with_memory = vm.power_state == crate::model::VmPowerState::Running;
             }
+        }
+    }
+
+    /// Add or remove one tag of an object of the active pool (XAPI add_tags / remove_tags,
+    /// Proxmox guest configuration); the record is updated at once, the next refresh confirms it.
+    fn apply_tag(&mut self, target: &SelectedItem, tag: &str, add: bool) {
+        let st = &self.state;
+        let found: Option<(&'static str, String, Vec<String>)> = match target {
+            SelectedItem::Vm(r) => st.vms.iter().find(|v| &v.opaque_ref == r).map(|v| ("VM", v.name_label.clone(), v.tags.clone())),
+            SelectedItem::Host(r) => st.hosts.iter().find(|h| &h.opaque_ref == r).map(|h| ("host", h.name_label.clone(), h.tags.clone())),
+            SelectedItem::Sr(r) => st.srs.iter().find(|s| &s.opaque_ref == r).map(|s| ("SR", s.name_label.clone(), s.tags.clone())),
+            SelectedItem::Network(r) => st.networks.iter().find(|n| &n.opaque_ref == r).map(|n| ("network", n.name_label.clone(), n.tags.clone())),
+            SelectedItem::Pool(_) | SelectedItem::None => Some(("pool", st.pool.name_label.clone(), st.pool.tags.clone())),
+        };
+        let Some((class, name, mut tags)) = found else { return };
+        let obj_ref = match target {
+            SelectedItem::Vm(r) | SelectedItem::Host(r) | SelectedItem::Sr(r) | SelectedItem::Network(r) => r.clone(),
+            _ => st.pool.opaque_ref.clone(),
+        };
+        let tag = if st.is_proxmox() { tag.trim().to_lowercase() } else { tag.trim().to_string() };
+        if add {
+            if !tags.contains(&tag) {
+                tags.push(tag.clone());
+            }
+        } else {
+            tags.retain(|t| t != &tag);
+        }
+        let sent = if st.is_proxmox() {
+            let node = st.vms.iter().find(|v| v.opaque_ref == obj_ref).and_then(|v| crate::pve::map::parse_host_ref(&v.host_ref)).map(str::to_string);
+            match (crate::pve::map::parse_vm_ref(&obj_ref), node) {
+                (Some((kind, vmid)), Some(node)) => crate::pve::admin::set_tags(&node, kind, vmid, &tags).map(|c| self.xen_client.send(XenCommand::PveCall(c))),
+                _ => Err("tags can be changed only on Proxmox VMs and containers".into()),
+            }
+        } else {
+            crate::xenapi::admin::tag(class, &obj_ref, &name, &tag, add).map(|c| self.xen_client.send(XenCommand::XapiCall(c)))
+        };
+        match sent {
+            Ok(()) => {
+                let st = &mut self.state;
+                let slot: Option<&mut Vec<String>> = match target {
+                    SelectedItem::Vm(r) => st.vms.iter_mut().find(|v| &v.opaque_ref == r).map(|v| &mut v.tags),
+                    SelectedItem::Host(r) => st.hosts.iter_mut().find(|h| &h.opaque_ref == r).map(|h| &mut h.tags),
+                    SelectedItem::Sr(r) => st.srs.iter_mut().find(|s| &s.opaque_ref == r).map(|s| &mut s.tags),
+                    SelectedItem::Network(r) => st.networks.iter_mut().find(|n| &n.opaque_ref == r).map(|n| &mut n.tags),
+                    _ => Some(&mut st.pool.tags),
+                };
+                if let Some(t) = slot {
+                    *t = tags;
+                }
+                let verb = if add { "Adding" } else { "Removing" };
+                self.state.push_event(&chrono_now_string(), "INFO", "tags", format!("{} tag '{}' on {}", verb, tag, name));
+            }
+            Err(e) => self.state.push_event(&chrono_now_string(), "WARN", "tags", format!("Tag not changed on {}: {}", name, e)),
         }
     }
 

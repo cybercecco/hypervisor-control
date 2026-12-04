@@ -440,7 +440,12 @@ pub struct PveBackupsUi {
     pub confirm_delete: Option<String>,
     /// Backup the user wants to browse (file-level restore, PBS only)
     pub open_files: Option<crate::pve::extra::Volume>,
+    /// Number of "Backup job" results in the event log when the last save /
+    /// delete was sent: a newer one is shown under the jobs list.
+    pub job_result_base: Option<usize>,
 }
+
+const JOB_EVENT: &str = "Backup job";
 
 /// Storages on `node` holding `content` (shared ones everywhere).
 fn pve_storages(state: &ClusterState, node: &str, content: &str) -> Vec<String> {
@@ -516,6 +521,28 @@ pub fn render_pve_backups(ui: &mut Ui, state: &ClusterState, selected: &Selected
         }
         if let Some(spec) = crate::ui::dialogs::pve_backup_job::render_pve_job(ui.ctx(), &mut t.job, state) {
             cmd = Some(XenCommand::PveBackupJobSave(spec));
+        }
+        if matches!(cmd, Some(XenCommand::PveBackupJobSave(_)) | Some(XenCommand::PveBackupJobDelete { .. })) {
+            t.job_result_base = Some(state.events.iter().filter(|e| e.source == JOB_EVENT).count());
+        }
+        // Outcome of the last save / delete, as Proxmox answered it
+        if let Some(base) = t.job_result_base {
+            let results: Vec<_> = state.events.iter().filter(|e| e.source == JOB_EVENT).collect();
+            if results.len() > base {
+                let e = results[0];
+                let col = if e.level == "ERROR" { Color32::from_rgb(200, 40, 40) } else { Color32::from_rgb(30, 150, 60) };
+                ui.horizontal_wrapped(|ui| {
+                    ui.colored_label(col, format!("{} {}", if e.level == "ERROR" { "⚠" } else { "✔" }, e.description));
+                    if ui.small_button("OK").on_hover_text("Hide this message").clicked() {
+                        t.job_result_base = None;
+                    }
+                });
+            } else {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label("Saving the backup job on Proxmox...");
+                });
+            }
         }
         ui.add_space(10.0);
 

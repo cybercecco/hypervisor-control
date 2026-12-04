@@ -43,7 +43,6 @@ pub fn render_toolbar(
     ui: &mut Ui,
     state: &ClusterState,
     selected: &SelectedItem,
-    filter_text: &mut String,
     multi: Option<&[String]>,
 ) -> ToolbarAction {
     let mut actions = ToolbarAction::default();
@@ -270,14 +269,6 @@ pub fn render_toolbar(
             if ui.add(btn_props).on_hover_text("Open Properties dialog for selected object").clicked() {
                 actions.open_properties = true;
             }
-        });
-
-        // Right aligned filter input
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let search_edit = egui::TextEdit::singleline(filter_text)
-                .hint_text("🔍 Search infrastructure...")
-                .desired_width(190.0);
-            ui.add(search_edit);
         });
     });
 

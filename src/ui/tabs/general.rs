@@ -5,6 +5,8 @@ use crate::model::{ClusterState, SelectedItem, VmPowerState};
 pub enum GeneralAction {
     None,
     OpenProperties { target: SelectedItem, category: &'static str },
+    /// Add (`add`) or remove one tag of the object
+    Tag { target: SelectedItem, tag: String, add: bool },
 }
 
 pub fn render_general_tab(ui: &mut Ui, state: &ClusterState, selected: &SelectedItem) -> GeneralAction {
@@ -32,6 +34,7 @@ pub fn render_general_tab(ui: &mut Ui, state: &ClusterState, selected: &Selected
                     .striped(true)
                     .show(ui, |ui| {
                         prop_row(ui, "Pool UUID:", &state.pool.uuid);
+                        tags_row(ui, &pool_item, &state.pool.tags, !state.is_proxmox(), &mut action);
                         let master_name = state.hosts.iter().find(|h| h.is_master).map(|h| h.name_label.as_str()).unwrap_or("Unknown");
                         prop_row(ui, "Master Host Coordinator:", master_name);
                         prop_row(ui, "Connected Hypervisor Hosts:", &format!("{} hosts", state.hosts.len()));
@@ -89,6 +92,7 @@ pub fn render_general_tab(ui: &mut Ui, state: &ClusterState, selected: &Selected
                         .striped(true)
                         .show(ui, |ui| {
                             prop_row(ui, "Host UUID:", &host.uuid);
+                            tags_row(ui, &host_item, &host.tags, !state.is_proxmox(), &mut action);
                             prop_row(ui, "IP Address / Management:", &host.address);
                             prop_row(ui, "Software Version:", &host.version);
                             prop_row(ui, "CPU Model & Topology:", &format!("{} ({} logical cores)", host.cpu_model, host.cpu_count));
@@ -127,6 +131,7 @@ pub fn render_general_tab(ui: &mut Ui, state: &ClusterState, selected: &Selected
                         .striped(true)
                         .show(ui, |ui| {
                             prop_row(ui, "VM UUID:", &vm.uuid);
+                            tags_row(ui, &vm_item, &vm.tags, true, &mut action);
                             let host_name = state.hosts.iter().find(|h| h.opaque_ref == vm.host_ref).map(|h| h.name_label.as_str()).unwrap_or("unknown host");
                             prop_row(ui, "Assigned Home Server:", host_name);
                             prop_row(ui, "Operating System:", &vm.os_name);
@@ -191,6 +196,7 @@ pub fn render_general_tab(ui: &mut Ui, state: &ClusterState, selected: &Selected
                         .striped(true)
                         .show(ui, |ui| {
                             prop_row(ui, "Repository UUID:", &sr.uuid);
+                            tags_row(ui, &sr_item, &sr.tags, !state.is_proxmox(), &mut action);
                             prop_row(ui, "Storage Type:", &sr.sr_type);
                             let used_gb = sr.physical_utilisation_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
                             let total_gb = sr.physical_size_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
@@ -220,6 +226,7 @@ pub fn render_general_tab(ui: &mut Ui, state: &ClusterState, selected: &Selected
                         .striped(true)
                         .show(ui, |ui| {
                             prop_row(ui, "Network UUID:", &net.uuid);
+                            tags_row(ui, &net_item, &net.tags, !state.is_proxmox(), &mut action);
                             prop_row(ui, "Bridge Interface:", &net.bridge);
                             prop_row(ui, "MTU Frame Size:", &format!("{} bytes", net.mtu));
                         });
@@ -307,5 +314,46 @@ fn render_section_title(
 fn prop_row(ui: &mut Ui, label: &str, val: &str) {
     ui.label(RichText::new(label).strong().size(12.0).color(Color32::from_rgb(50, 60, 75)));
     ui.label(RichText::new(val).size(12.0).color(Color32::from_rgb(20, 25, 35)));
+    ui.end_row();
+}
+
+/// "Tags:" grid row: one chip per tag (✕ removes it) and a field to add one.
+/// Not `editable` (Proxmox objects other than guests): the tags, or "—".
+fn tags_row(ui: &mut Ui, item: &SelectedItem, tags: &[String], editable: bool, action: &mut GeneralAction) {
+    ui.label(RichText::new("Tags:").strong().size(12.0).color(Color32::from_rgb(50, 60, 75)));
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        if tags.is_empty() && !editable {
+            ui.label(RichText::new("—").size(12.0).color(Color32::GRAY));
+        }
+        for t in tags {
+            ui.label(
+                RichText::new(format!(" 🏷 {} ", t))
+                    .size(11.5)
+                    .color(Color32::from_rgb(0, 80, 160))
+                    .background_color(Color32::from_rgb(225, 238, 252)),
+            );
+            if editable && ui.small_button("✕").on_hover_text(format!("Remove tag '{}'", t)).clicked() {
+                *action = GeneralAction::Tag { target: item.clone(), tag: t.clone(), add: false };
+            }
+            ui.add_space(4.0);
+        }
+        if editable {
+            // text being typed, kept per object between frames
+            let id = egui::Id::new(("general_tag_input", format!("{:?}", item)));
+            let mut text: String = ui.data_mut(|d| d.get_temp::<String>(id)).unwrap_or_default();
+            let resp = ui.add(egui::TextEdit::singleline(&mut text).hint_text("new tag").desired_width(110.0));
+            let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            let add = ui.add_enabled(!text.trim().is_empty(), egui::Button::new("➕").small()).on_hover_text("Add tag").clicked();
+            if (enter || add) && !text.trim().is_empty() {
+                let tag = text.trim().to_string();
+                if !tags.contains(&tag) {
+                    *action = GeneralAction::Tag { target: item.clone(), tag, add: true };
+                }
+                text.clear();
+            }
+            ui.data_mut(|d| d.insert_temp(id, text));
+        }
+    });
     ui.end_row();
 }

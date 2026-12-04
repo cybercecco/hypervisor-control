@@ -274,6 +274,7 @@ pub fn build(inp: &Inputs) -> Records {
             uuid: format!("pve-node-{}", name),
             name_label: name.clone(),
             name_description: if s(n, "status") == "online" { String::new() } else { "offline".into() },
+            tags: Vec::new(),
             address,
             version: inp.versions.get(&name).map(|v| format!("Proxmox VE {}", v)).unwrap_or_else(|| "Proxmox VE".into()),
             is_master: name == local_node,
@@ -295,6 +296,7 @@ pub fn build(inp: &Inputs) -> Records {
         uuid: format!("pve-cluster-{}", cluster_name),
         name_label: cluster_name,
         name_description: "Proxmox VE".into(),
+        tags: Vec::new(),
         master_host_ref: host_ref(&local_node),
         default_sr_ref: String::new(),
         ha_enabled: false,
@@ -327,6 +329,7 @@ pub fn build(inp: &Inputs) -> Records {
             uuid: sref.replace(':', "-"),
             name_label: if shared { name.clone() } else { format!("{} ({})", name, node) },
             name_description: s(e, "content"),
+            tags: Vec::new(),
             sr_type: s(e, "plugintype"),
             physical_size_bytes: u(e, "maxdisk"),
             physical_utilisation_bytes: u(e, "disk"),
@@ -349,7 +352,8 @@ pub fn build(inp: &Inputs) -> Records {
             opaque_ref: vref.clone(),
             uuid: format!("pve-{}-{}", kind, vmid),
             name_label: if name.is_empty() { format!("{} {}", kind, vmid) } else { name },
-            name_description: format!("{} {}", if kind == "lxc" { "LXC container" } else { "QEMU VM" }, vmid),
+            name_description: guest_description(&kind, vmid, inp.vm_configs.get(&vref)),
+            tags: guest_tags(g, inp.vm_configs.get(&vref)),
             power_state: if running { VmPowerState::Running } else { VmPowerState::Halted },
             vcpus: u(g, "maxcpu") as u32,
             memory_actual_bytes: if running { u(g, "mem") } else { 0 },
@@ -448,6 +452,7 @@ pub fn build(inp: &Inputs) -> Records {
                     uuid: format!("pve-net-{}", br),
                     name_label: br.clone(),
                     name_description: s(i, "comments").trim().to_string(),
+                    tags: Vec::new(),
                     bridge: br.clone(),
                     mtu: u(i, "mtu").max(1500) as u32,
                 });
@@ -501,6 +506,23 @@ pub fn build(inp: &Inputs) -> Records {
         });
     }
     r
+}
+
+/// Guest description: the `description` of its configuration, else "QEMU VM 100" / "LXC container 101".
+fn guest_description(kind: &str, vmid: u64, cfg: Option<&Value>) -> String {
+    let d = cfg.and_then(|c| c.get("description")).and_then(|v| v.as_str()).unwrap_or("").trim();
+    if d.is_empty() {
+        format!("{} {}", if kind == "lxc" { "LXC container" } else { "QEMU VM" }, vmid)
+    } else {
+        d.to_string()
+    }
+}
+
+/// Guest tags: `tags` of /cluster/resources, else of the configuration (separator `;`).
+fn guest_tags(res: &Value, cfg: Option<&Value>) -> Vec<String> {
+    let t = s(res, "tags");
+    let t = if t.is_empty() { cfg.and_then(|c| c.get("tags")).and_then(|v| v.as_str()).unwrap_or("").to_string() } else { t };
+    super::admin::parse_tags(&t)
 }
 
 /// Sample two-node cluster for `--demo-pve` screenshots (same path as live data).
@@ -675,6 +697,17 @@ fn guest_devices(r: &mut Records, vref: &str, kind: &str, node: &str, cfg: &Valu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn guest_tags_and_description() {
+        let cfg = serde_json::json!({"description": "  ERP database\n", "tags": "old"});
+        assert_eq!(guest_description("qemu", 100, Some(&cfg)), "ERP database");
+        assert_eq!(guest_description("lxc", 101, None), "LXC container 101");
+        // /cluster/resources wins over the configuration
+        assert_eq!(guest_tags(&serde_json::json!({"tags": "prod;Web"}), Some(&cfg)), vec!["prod", "web"]);
+        assert_eq!(guest_tags(&serde_json::json!({}), Some(&cfg)), vec!["old"]);
+        assert!(guest_tags(&serde_json::json!({}), None).is_empty());
+    }
     use serde_json::json;
 
     #[test]

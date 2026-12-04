@@ -98,6 +98,7 @@ pub fn render_new_sr_dialog(
                         uuid: "s9d3-0001-custom-uuid".into(),
                         name_label: dialog.name.clone(),
                         name_description: dialog.description.clone(),
+                        tags: Vec::new(),
                         sr_type: dialog.sr_type.clone(),
                         physical_size_bytes: (dialog.size_gb as u64) * 1024 * 1024 * 1024,
                         physical_utilisation_bytes: 0,

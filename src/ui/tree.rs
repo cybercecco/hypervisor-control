@@ -124,6 +124,82 @@ impl VmMultiSelect {
     }
 }
 
+/// Id of the search field above the tree (Ctrl+F focuses it).
+pub const SEARCH_FIELD_ID: &str = "tree_search_field";
+
+/// True when `q` (already lower case, trimmed) is in the name, description or one of the tags.
+pub fn matches_query(q: &str, name: &str, description: &str, tags: &[String]) -> bool {
+    q.is_empty()
+        || name.to_lowercase().contains(q)
+        || description.to_lowercase().contains(q)
+        || tags.iter().any(|t| t.to_lowercase().contains(q))
+}
+
+/// Objects of one pool that stay visible while searching: the matches and their ancestors.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct PoolMatches {
+    /// The pool itself matches
+    pub pool: bool,
+    /// Hosts shown: matching ones and the hosts of matching VMs
+    pub hosts: std::collections::HashSet<String>,
+    pub vms: std::collections::HashSet<String>,
+    pub srs: std::collections::HashSet<String>,
+    pub networks: std::collections::HashSet<String>,
+}
+
+impl PoolMatches {
+    /// Something of this pool is shown (the pool header at least).
+    pub fn any(&self) -> bool {
+        self.pool || !self.hosts.is_empty() || !self.vms.is_empty() || !self.srs.is_empty() || !self.networks.is_empty()
+    }
+}
+
+/// Search `query` (any case) in a pool shown as `pool_name`. Templates are not in the tree, so they never match.
+pub fn search_pool(state: &ClusterState, pool_name: &str, query: &str) -> PoolMatches {
+    let q = query.trim().to_lowercase();
+    let mut m = PoolMatches {
+        pool: matches_query(&q, pool_name, &state.pool.name_description, &state.pool.tags),
+        ..Default::default()
+    };
+    for h in &state.hosts {
+        if matches_query(&q, &h.name_label, &h.name_description, &h.tags) {
+            m.hosts.insert(h.opaque_ref.clone());
+        }
+    }
+    for v in state.vms.iter().filter(|v| !v.is_template) {
+        if matches_query(&q, &v.name_label, &v.name_description, &v.tags) {
+            m.vms.insert(v.opaque_ref.clone());
+            // ancestor: the host it runs on (VMs on no host hang from the pool)
+            if state.hosts.iter().any(|h| h.opaque_ref == v.host_ref) {
+                m.hosts.insert(v.host_ref.clone());
+            }
+        }
+    }
+    for s in &state.srs {
+        if matches_query(&q, &s.name_label, &s.name_description, &s.tags) {
+            m.srs.insert(s.opaque_ref.clone());
+        }
+    }
+    for n in &state.networks {
+        if matches_query(&q, &n.name_label, &n.name_description, &n.tags) {
+            m.networks.insert(n.opaque_ref.clone());
+        }
+    }
+    m
+}
+
+/// Collapsing state of a tree node: while searching a separate, always-open state,
+/// so clearing the search gives back the tree as the user left it.
+fn node_state(ui: &Ui, id: egui::Id, default_open: bool, searching: bool) -> egui::collapsing_header::CollapsingState {
+    if searching {
+        let mut st = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id.with("search"), true);
+        st.set_open(true);
+        st
+    } else {
+        egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, default_open)
+    }
+}
+
 /// What dropping a dragged VM on a tree item does.
 #[derive(Clone, Debug, PartialEq)]
 pub enum DropOutcome {
@@ -182,12 +258,40 @@ pub fn render_tree_multi(
     ui: &mut Ui,
     pools: &[TreePool],
     selected: &mut SelectedItem,
-    filter_text: &str,
+    filter_text: &mut String,
     dragged_vm: &mut Option<VmDragPayload>,
     multi: &mut VmMultiSelect,
 ) -> (u64, TreeAction) {
     let mut result = (pools.first().map(|p| p.slot_id).unwrap_or(0), TreeAction::None);
     multi.order_next.clear();
+
+    // SEARCH: name, description and tags of VMs, hosts, storage, networks and pools
+    // Fixed row: the field takes the width the panel already has and never widens it.
+    let row_w = ui.available_width();
+    ui.allocate_ui_with_layout(egui::vec2(row_w, 22.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.set_max_width(row_w);
+        ui.spacing_mut().item_spacing.x = 4.0;
+        let clear = ui
+            .add_enabled(!filter_text.is_empty(), egui::Button::new("✕").min_size(egui::vec2(22.0, 20.0)))
+            .on_hover_text("Clear the search");
+        if clear.clicked() {
+            filter_text.clear();
+        }
+        let field_w = (ui.available_width() - 2.0).max(40.0);
+        let resp = ui.add_sized(
+            [field_w, 20.0],
+            egui::TextEdit::singleline(filter_text)
+                .id(egui::Id::new(SEARCH_FIELD_ID))
+                .hint_text("🔍 Search name, description, tag…")
+                .desired_width(field_w),
+        );
+        if resp.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            filter_text.clear();
+        }
+    });
+    ui.add_space(4.0);
+    let filter_text: &str = filter_text.as_str();
+    let searching = !filter_text.trim().is_empty();
 
     ui.horizontal(|ui| {
         ui.label(RichText::new("🗄 Infrastructure").strong().size(14.0).color(Color32::from_rgb(30, 40, 55)));
@@ -208,10 +312,16 @@ pub fn render_tree_multi(
             ui.add_space(12.0);
             ui.label(RichText::new("🔴 Disconnected").strong().color(Color32::from_rgb(210, 40, 40)));
         }
+        let mut shown = 0;
         for pool in pools.iter().filter(|p| !p.state.is_placeholder()) {
             // Selection highlight only applies to the active pool (refs are per pool)
             let mut local_sel = if pool.active { selected.clone() } else { SelectedItem::None };
-            let action = render_pool(ui, pool.state, pool.slot_id, &mut local_sel, filter_text, dragged_vm, multi, pool.backups);
+            let matches = searching.then(|| search_pool(pool.state, &pool_display_name(pool.state), filter_text));
+            if matches.as_ref().is_some_and(|m| !m.any()) {
+                continue;
+            }
+            shown += 1;
+            let action = render_pool(ui, pool.state, pool.slot_id, &mut local_sel, matches.as_ref(), dragged_vm, multi, pool.backups);
             if action != TreeAction::None {
                 if let TreeAction::Select(sel) = &action {
                     *selected = sel.clone();
@@ -219,6 +329,10 @@ pub fn render_tree_multi(
                 result = (pool.slot_id, action);
             }
             ui.add_space(8.0);
+        }
+        if searching && shown == 0 && pools.iter().any(|p| !p.state.is_placeholder()) {
+            ui.add_space(8.0);
+            ui.label(RichText::new(format!("No object matches \"{}\"", filter_text.trim())).italics().color(Color32::GRAY));
         }
     });
 
@@ -240,7 +354,8 @@ pub fn render_tree(
     filter_text: &str,
     dragged_vm: &mut Option<VmDragPayload>,
 ) -> TreeAction {
-    render_tree_multi(ui, &[TreePool { slot_id: 0, state, active: true, backups: None }], selected, filter_text, dragged_vm, &mut VmMultiSelect::default()).1
+    let mut filter = filter_text.to_string();
+    render_tree_multi(ui, &[TreePool { slot_id: 0, state, active: true, backups: None }], selected, &mut filter, dragged_vm, &mut VmMultiSelect::default()).1
 }
 
 fn render_pool(
@@ -248,34 +363,31 @@ fn render_pool(
     state: &ClusterState,
     slot_id: u64,
     selected: &mut SelectedItem,
-    filter_text: &str,
+    matches: Option<&PoolMatches>,
     dragged_vm: &mut Option<VmDragPayload>,
     multi: &mut VmMultiSelect,
     backups: Option<&crate::xo::XoState>,
 ) -> TreeAction {
     let mut action = TreeAction::None;
     {
-        let filter = filter_text.to_lowercase();
+        let searching = matches.is_some();
+        let host_shown = |r: &str| matches.is_none_or(|m| m.hosts.contains(r));
+        let vm_shown = |r: &str| matches.is_none_or(|m| m.vms.contains(r));
+        let sr_shown = |r: &str| matches.is_none_or(|m| m.srs.contains(r));
+        let net_shown = |r: &str| matches.is_none_or(|m| m.networks.contains(r));
 
         // 1. POOL LEVEL (Also a Drop Zone for copying/cloning VMs)
-        let pool_name = if state.connected || state.is_demo {
-            state.pool.name_label.clone()
-        } else if state.connection_address.contains(&state.pool.name_label) {
-            state.connection_address.clone()
-        } else {
-            format!("{} ({})", state.pool.name_label, state.connection_address)
-        };
+        let pool_name = pool_display_name(state);
         let pool_name = &pool_name;
-        let pool_match = filter.is_empty() || pool_name.to_lowercase().contains(&filter);
 
         let pool_id = egui::Id::new(("pool", slot_id));
         let pool_open = true;
 
-        if pool_match || filter.is_empty() {
+        {
             let pool_drop = dragged_vm.as_ref().map(|d| drop_on_pool(d, slot_id, state.is_proxmox())).unwrap_or(DropOutcome::Nothing);
             let pool_hint = drop_hint(&pool_drop);
 
-            egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), pool_id, pool_open)
+            node_state(ui, pool_id, pool_open, searching)
                 .show_header(ui, |ui| {
                     let is_sel = matches!(selected, SelectedItem::Pool(r) if r == &state.pool.opaque_ref);
 
@@ -377,7 +489,7 @@ fn render_pool(
                 })
                 .body(|ui| {
                     // HOSTS (Servers) - Also Drop Zones for Live Migration (Spostamento)
-                    for host in &state.hosts {
+                    for host in state.hosts.iter().filter(|h| host_shown(&h.opaque_ref)) {
                         let host_name = &host.name_label;
                         let host_id = egui::Id::new(("host", slot_id, &host.opaque_ref));
                         let host_drop = dragged_vm
@@ -386,7 +498,7 @@ fn render_pool(
                             .unwrap_or(DropOutcome::Nothing);
                         let host_hint = drop_hint(&host_drop);
 
-                        egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), host_id, true)
+                        node_state(ui, host_id, true, searching)
                             .show_header(ui, |ui| {
                                 let is_sel = matches!(selected, SelectedItem::Host(r) if r == &host.opaque_ref);
                                 let icon = if host.is_master { "🖥★" } else { "🖥" };
@@ -517,32 +629,31 @@ fn render_pool(
                             })
                             .body(|ui| {
                                 // VMs ON THIS HOST
-                                for vm in state.vms.iter().filter(|v| v.host_ref == host.opaque_ref && !v.is_template) {
-                                    render_vm_row(ui, state, slot_id, vm, &host.opaque_ref, selected, &filter, dragged_vm, multi, &mut action, backups);
+                                for vm in state.vms.iter().filter(|v| v.host_ref == host.opaque_ref && !v.is_template && vm_shown(&v.opaque_ref)) {
+                                    render_vm_row(ui, state, slot_id, vm, &host.opaque_ref, selected, dragged_vm, multi, &mut action, backups);
                                 }
                             });
                     }
 
                     // HALTED VMs NOT RESIDENT ON ANY HOST (shown under the pool, like XenCenter)
                     let host_refs: Vec<&str> = state.hosts.iter().map(|h| h.opaque_ref.as_str()).collect();
-                    for vm in state.vms.iter().filter(|v| !v.is_template && !host_refs.contains(&v.host_ref.as_str())) {
-                        render_vm_row(ui, state, slot_id, vm, "", selected, &filter, dragged_vm, multi, &mut action, backups);
+                    for vm in state.vms.iter().filter(|v| !v.is_template && !host_refs.contains(&v.host_ref.as_str()) && vm_shown(&v.opaque_ref)) {
+                        render_vm_row(ui, state, slot_id, vm, "", selected, dragged_vm, multi, &mut action, backups);
                     }
 
                     ui.add_space(6.0);
 
+                    // While searching a folder shows only when something in it matches
+                    if !searching || state.srs.iter().any(|s| sr_shown(&s.opaque_ref)) {
+
                     // STORAGE REPOSITORIES FOLDER
                     let sr_folder_id = egui::Id::new(("sr_folder", slot_id));
-                    egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), sr_folder_id, false)
+                    node_state(ui, sr_folder_id, false, searching)
                         .show_header(ui, |ui| {
                             ui.label(RichText::new("📁 Storage Repositories").strong().size(12.5).color(Color32::from_rgb(40, 50, 65)));
                         })
                         .body(|ui| {
-                            for sr in &state.srs {
-                                let sr_match = filter.is_empty() || sr.name_label.to_lowercase().contains(&filter);
-                                if !sr_match {
-                                    continue;
-                                }
+                            for sr in state.srs.iter().filter(|s| sr_shown(&s.opaque_ref)) {
                                 let is_sel = matches!(selected, SelectedItem::Sr(r) if r == &sr.opaque_ref);
                                 let util_pct = if sr.physical_size_bytes > 0 {
                                     (sr.physical_utilisation_bytes as f64 / sr.physical_size_bytes as f64) * 100.0
@@ -602,20 +713,19 @@ fn render_pool(
                             }
                         });
 
+                    }
+
                     ui.add_space(6.0);
 
                     // NETWORKS FOLDER
+                    if !searching || state.networks.iter().any(|n| net_shown(&n.opaque_ref)) {
                     let net_folder_id = egui::Id::new(("net_folder", slot_id));
-                    egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), net_folder_id, false)
+                    node_state(ui, net_folder_id, false, searching)
                         .show_header(ui, |ui| {
                             ui.label(RichText::new("📁 Networks").strong().size(12.5).color(Color32::from_rgb(40, 50, 65)));
                         })
                         .body(|ui| {
-                            for net in &state.networks {
-                                let net_match = filter.is_empty() || net.name_label.to_lowercase().contains(&filter);
-                                if !net_match {
-                                    continue;
-                                }
+                            for net in state.networks.iter().filter(|n| net_shown(&n.opaque_ref)) {
                                 let is_sel = matches!(selected, SelectedItem::Network(r) if r == &net.opaque_ref);
                                 ui.horizontal(|ui| {
                                     ui.add_space(6.0);
@@ -655,11 +765,23 @@ fn render_pool(
                                 });
                             }
                         });
+                    }
                 });
         }
     }
 
     action
+}
+
+/// Pool name as the tree shows it (the address while not connected).
+fn pool_display_name(state: &ClusterState) -> String {
+    if state.connected || state.is_demo {
+        state.pool.name_label.clone()
+    } else if state.connection_address.contains(&state.pool.name_label) {
+        state.connection_address.clone()
+    } else {
+        format!("{} ({})", state.pool.name_label, state.connection_address)
+    }
 }
 
 /// One VM line (status badge, drag source, context menu).
@@ -671,16 +793,11 @@ fn render_vm_row(
     vm: &crate::model::VmRecord,
     host_ref: &str,
     selected: &mut SelectedItem,
-    filter: &str,
     dragged_vm: &mut Option<VmDragPayload>,
     multi: &mut VmMultiSelect,
     action: &mut TreeAction,
     backups: Option<&crate::xo::XoState>,
 ) {
-                                    let vm_match = filter.is_empty() || vm.name_label.to_lowercase().contains(filter);
-                                    if !vm_match {
-                                        return;
-                                    }
                                     multi.order_next.push((slot_id, vm.opaque_ref.clone()));
                                     let bulk = multi.many(slot_id).map(|r| r.to_vec());
                                     let is_sel = match &bulk {
@@ -1009,6 +1126,67 @@ mod tests {
         assert_eq!((n.slot, n.refs.clone()), (2, vec!["x".to_string()]));
         n.click(2, "y", false, false, None);
         assert_eq!(n.refs, vec!["y"]);
+    }
+
+    fn set(v: &[&str]) -> std::collections::HashSet<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn test_matches_query() {
+        let tags = vec!["Prod".to_string(), "web".to_string()];
+        assert!(matches_query("", "x", "", &[]));
+        assert!(matches_query("front", "Web-FRONTEND-01", "", &[]));
+        assert!(matches_query("domain", "dc", "Active Directory Domain Controller", &[]));
+        assert!(matches_query("prod", "a", "", &tags));
+        assert!(!matches_query("db", "web-01", "frontend", &tags));
+    }
+
+    #[test]
+    fn test_search_by_name_keeps_ancestors() {
+        let st = ClusterState::mock_cluster();
+        let m = search_pool(&st, "inXpire Cloud Pool", "WIN-DC");
+        assert_eq!(m.vms, set(&["OpaqueRef:vm_3"]));
+        // the host the VM runs on stays visible, the other hosts do not
+        assert_eq!(m.hosts, set(&["OpaqueRef:host_2"]));
+        assert!(m.srs.is_empty() && m.networks.is_empty() && !m.pool);
+        assert!(m.any());
+    }
+
+    #[test]
+    fn test_search_by_description_and_tags() {
+        let mut st = ClusterState::mock_cluster();
+        // description
+        let m = search_pool(&st, "inXpire Cloud Pool", "domain controller");
+        assert_eq!(m.vms, set(&["OpaqueRef:vm_3"]));
+        // tags, on a VM, an SR and a network
+        st.vms.iter_mut().find(|v| v.opaque_ref == "OpaqueRef:vm_1").unwrap().tags = vec!["Customer-ACME".into()];
+        st.srs[1].tags = vec!["acme".into()];
+        st.networks[0].tags = vec!["acme-lan".into()];
+        let m = search_pool(&st, "inXpire Cloud Pool", "acme");
+        assert_eq!(m.vms, set(&["OpaqueRef:vm_1"]));
+        assert_eq!(m.hosts, set(&["OpaqueRef:host_1"]));
+        assert_eq!(m.srs, set(&[st.srs[1].opaque_ref.as_str()]));
+        assert_eq!(m.networks, set(&[st.networks[0].opaque_ref.as_str()]));
+        // a host matching by itself, without its VMs
+        let m = search_pool(&st, "inXpire Cloud Pool", "host-03");
+        assert_eq!(m.hosts, set(&["OpaqueRef:host_3"]));
+        assert!(m.vms.is_empty());
+    }
+
+    #[test]
+    fn test_search_pool_and_no_match() {
+        let mut st = ClusterState::mock_cluster();
+        st.pool.tags = vec!["datacenter-a".into()];
+        let m = search_pool(&st, "inXpire Cloud Pool", "DATACENTER");
+        assert!(m.pool && m.vms.is_empty() && m.any());
+        assert!(search_pool(&st, "inXpire Cloud Pool", "cloud pool").pool);
+        let none = search_pool(&st, "inXpire Cloud Pool", "zzz-nothing");
+        assert!(!none.any());
+        // templates are not in the tree: never a match
+        st.vms[0].is_template = true;
+        let name = st.vms[0].name_label.clone();
+        assert!(!search_pool(&st, "p", &name).vms.contains(&st.vms[0].opaque_ref));
     }
 
     #[test]

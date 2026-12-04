@@ -723,6 +723,7 @@ fn dom0_console_vm(host: &crate::model::HostRecord) -> Option<VmRecord> {
         uuid: String::new(),
         name_label: if host.dom0_console_url == "pve:shell" { format!("Shell of {}", host.name_label) } else { format!("Control domain on {}", host.name_label) },
         name_description: String::new(),
+        tags: Vec::new(),
         power_state: VmPowerState::Running,
         vcpus: 0,
         memory_actual_bytes: 0,

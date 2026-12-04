@@ -211,6 +211,26 @@ fn sv(v: &Value, k: &str) -> String {
         _ => String::new(),
     }
 }
+/// A Proxmox property string (`a=1,b=2`) that the API may return either as text
+/// or already parsed into an object (e.g. `prune-backups` of backup jobs).
+fn prop_str(v: &Value, k: &str) -> String {
+    match v.get(k) {
+        Some(Value::Object(m)) => m
+            .iter()
+            .filter_map(|(key, val)| {
+                let val = match val {
+                    Value::String(s) => s.clone(),
+                    Value::Number(n) => n.to_string(),
+                    Value::Bool(b) => (if *b { "1" } else { "0" }).to_string(),
+                    _ => return None,
+                };
+                Some(format!("{}={}", key, val))
+            })
+            .collect::<Vec<_>>()
+            .join(","),
+        _ => sv(v, k),
+    }
+}
 fn uv(v: &Value, k: &str) -> u64 {
     match v.get(k) {
         Some(Value::Number(n)) => n.as_u64().or_else(|| n.as_f64().map(|f| f.max(0.0) as u64)).unwrap_or(0),
@@ -388,7 +408,7 @@ fn fetch_extra(api: &Api, resources: &[Value]) -> Extra {
             comment: sv(&j, "comment"),
             all,
             compress: sv(&j, "compress"),
-            prune: sv(&j, "prune-backups"),
+            prune: prop_str(&j, "prune-backups"),
         });
     }
     let status: HashMap<String, String> = api
@@ -1136,6 +1156,16 @@ fn command_name(cmd: &XenCommand) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prune_backups_as_object_or_text() {
+        let obj = serde_json::json!({"prune-backups": {"keep-daily": 7, "keep-weekly": "4", "keep-all": false}});
+        let r = extra::Retention::parse(&prop_str(&obj, "prune-backups"));
+        assert_eq!((r.daily, r.weekly, r.keep_all), (Some(7), Some(4), false));
+        let txt = serde_json::json!({"prune-backups": "keep-last=3"});
+        assert_eq!(extra::Retention::parse(&prop_str(&txt, "prune-backups")).last, Some(3));
+        assert_eq!(prop_str(&serde_json::json!({}), "prune-backups"), "");
+    }
 
     #[test]
     fn power_map() {

@@ -1,6 +1,6 @@
 [package]
 name = "inxpire_xcp_control"
-version = "0.9.25"
+version = "0.9.26"
 edition = "2021"
 license = "BSD-2-Clause"
 description = "inXpire Hypervisor Control - management console for XCP-ng / XenServer pools and Proxmox VE clusters"

@@ -117,6 +117,7 @@ pub fn render_new_vm_dialog(
                         uuid: "c8e2-0001-custom-uuid".into(),
                         name_label: dialog.name.clone(),
                         name_description: dialog.description.clone(),
+                        tags: Vec::new(),
                         power_state: VmPowerState::Halted,
                         vcpus: dialog.vcpus,
                         memory_actual_bytes: mem_bytes,

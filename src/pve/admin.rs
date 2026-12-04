@@ -261,6 +261,15 @@ pub fn set_options(node: &str, kind: &str, vmid: u64, o: &GuestOptions) -> Resul
     Ok(Call::new(format!("Options of {}", what(kind, vmid)), Method::Put, format!("{}/config", guest_path(node, kind, vmid)), p))
 }
 
+/// Replace the tags of a guest (`tags` = `a;b`, or `delete=tags` when none is left).
+pub fn set_tags(node: &str, kind: &str, vmid: u64, tags: &[String]) -> Result<Call, String> {
+    if let Some(bad) = tags.iter().find(|t| !valid_tag(t)) {
+        return Err(format!("invalid tag '{}' (letters, digits, - _ + .)", bad));
+    }
+    let p = if tags.is_empty() { ("delete", "tags".to_string()) } else { ("tags", tags.join(";")) };
+    Ok(Call::new(format!("Tags of {}", what(kind, vmid)), Method::Put, format!("{}/config", guest_path(node, kind, vmid)), vec![p]))
+}
+
 /// Disks of a configuration that can be moved (not CD-ROMs, not unused / passthrough).
 pub fn movable_disks(kind: &str, cfg: &Value) -> Vec<(String, String)> {
     let Some(obj) = cfg.as_object() else { return Vec::new() };
@@ -792,6 +801,17 @@ pub(crate) fn num(v: &Value, k: &str) -> u64 {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn guest_tags_call() {
+        let c = set_tags("pve1", "qemu", 100, &["prod".into(), "web".into()]).unwrap();
+        assert_eq!((c.method, c.path.as_str()), (Method::Put, "/nodes/pve1/qemu/100/config"));
+        assert_eq!(c.params, vec![("tags".to_string(), "prod;web".to_string())]);
+        let c = set_tags("pve1", "lxc", 101, &[]).unwrap();
+        assert_eq!(c.params, vec![("delete".to_string(), "tags".to_string())]);
+        assert!(set_tags("pve1", "qemu", 100, &["a b".into()]).is_err());
+        assert_eq!(parse_tags("prod;Web;;x"), vec!["prod", "web", "x"]);
+    }
 
     #[test]
     fn upid() {

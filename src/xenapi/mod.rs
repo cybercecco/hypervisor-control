@@ -2118,6 +2118,7 @@ fn try_fetch_and_dispatch(
                     uuid: parse_str(v.get("uuid"), ""),
                     name_label: parse_str(v.get("name_label"), "XCP-ng Pool"),
                     name_description: parse_str(v.get("name_description"), ""),
+                    tags: parse_tags(v.get("tags")),
                     master_host_ref: parse_str(v.get("master"), ""),
                     default_sr_ref: parse_str(v.get("default_SR"), ""),
                     ha_enabled: v.get("ha_enabled").and_then(|b| b.as_bool()).unwrap_or(false),
@@ -2207,6 +2208,7 @@ fn try_fetch_and_dispatch(
                 uuid,
                 name_label,
                 name_description: name_desc,
+                tags: parse_tags(h_val.get("tags")),
                 address,
                 version,
                 is_master,
@@ -2408,6 +2410,7 @@ fn try_fetch_and_dispatch(
                 uuid,
                 name_label,
                 name_description: name_desc,
+                tags: parse_tags(v_val.get("tags")),
                 power_state,
                 vcpus,
                 memory_actual_bytes: mem_actual,
@@ -2458,6 +2461,7 @@ fn try_fetch_and_dispatch(
                 uuid,
                 name_label,
                 name_description: name_desc,
+                tags: parse_tags(s_val.get("tags")),
                 sr_type,
                 physical_size_bytes: phys_size,
                 physical_utilisation_bytes: phys_util,
@@ -2483,6 +2487,7 @@ fn try_fetch_and_dispatch(
                 uuid,
                 name_label,
                 name_description: name_desc,
+                tags: parse_tags(n_val.get("tags")),
                 bridge,
                 mtu,
             });
@@ -2790,6 +2795,13 @@ fn parse_str(val: Option<&serde_json::Value>, default: &str) -> String {
         Some(serde_json::Value::String(s)) => s.clone(),
         _ => default.to_string(),
     }
+}
+
+/// XAPI `tags` field: an array of strings.
+fn parse_tags(val: Option<&serde_json::Value>) -> Vec<String> {
+    val.and_then(|v| v.as_array())
+        .map(|a| a.iter().filter_map(|x| x.as_str()).map(String::from).filter(|t| !t.is_empty()).collect())
+        .unwrap_or_default()
 }
 
 #[derive(Debug, Clone)]

@@ -955,9 +955,35 @@ pub fn hardware_fields(i: usize) -> &'static [&'static str] {
     }
 }
 
+/// Add or remove one tag (`VM`, `host`, `SR`, `network` or `pool` `.add_tags` / `.remove_tags`).
+pub fn tag(class: &str, obj_ref: &str, obj_name: &str, tag: &str, add: bool) -> Result<Call, String> {
+    let tag = tag.trim();
+    if tag.is_empty() {
+        return Err("empty tag".into());
+    }
+    if !matches!(class, "VM" | "host" | "SR" | "network" | "pool") {
+        return Err(format!("{} has no tags", class));
+    }
+    let (verb, method) = if add { ("Add", "add_tags") } else { ("Remove", "remove_tags") };
+    Ok(Call::new(format!("{} tag '{}' {} {}", verb, tag, if add { "to" } else { "from" }, obj_name))
+        .step(&format!("{}.{}", class, method), vec![s(obj_ref), s(tag)]))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tags_add_remove() {
+        let c = tag("VM", "OpaqueRef:v", "web", " prod ", true).unwrap();
+        assert_eq!(c.methods(), ["VM.add_tags"]);
+        assert_eq!(c.steps[0].params, vec![json!("OpaqueRef:v"), json!("prod")]);
+        assert_eq!(c.label, "Add tag 'prod' to web");
+        let c = tag("SR", "OpaqueRef:s", "nfs", "old", false).unwrap();
+        assert_eq!(c.methods(), ["SR.remove_tags"]);
+        assert!(tag("VM", "OpaqueRef:v", "web", "  ", true).is_err());
+        assert!(tag("VDI", "OpaqueRef:v", "d", "x", true).is_err());
+    }
 
     fn run(c: &Call, answers: Vec<Result<Value, String>>) -> (Result<String, String>, Vec<(String, Vec<Value>)>) {
         let mut seen = Vec::new();
