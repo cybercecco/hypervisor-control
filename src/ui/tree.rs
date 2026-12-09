@@ -7,6 +7,10 @@ pub enum TreeAction {
     Select(SelectedItem),
     AddServer,
     NewVm,
+    /// New VM wizard with this template already chosen
+    NewVmFromTemplate { template_ref: String },
+    ConfirmToTemplate { vm_ref: String, name: String },
+    ConfirmDeleteTemplate { vm_ref: String, name: String },
     NewSr,
     OpenProperties(SelectedItem),
     ConfirmRemovePool { opaque_ref: String, name: String },
@@ -166,7 +170,8 @@ pub fn search_pool(state: &ClusterState, pool_name: &str, query: &str) -> PoolMa
             m.hosts.insert(h.opaque_ref.clone());
         }
     }
-    for v in state.vms.iter().filter(|v| !v.is_template) {
+    // VMs and custom templates (built-in templates are not in the tree)
+    for v in state.vms.iter().filter(|v| !v.is_default_template) {
         if matches_query(&q, &v.name_label, &v.name_description, &v.tags) {
             m.vms.insert(v.opaque_ref.clone());
             // ancestor: the host it runs on (VMs on no host hang from the pool)
@@ -643,6 +648,53 @@ fn render_pool(
 
                     ui.add_space(6.0);
 
+                    // CUSTOM TEMPLATES FOLDER (XCP-ng; built-in templates are in the New VM wizard)
+                    if !state.is_proxmox() {
+                        let tpls: Vec<&crate::model::VmRecord> = state.vms.iter()
+                            .filter(|v| v.is_template && !v.is_default_template && vm_shown(&v.opaque_ref))
+                            .collect();
+                        if !tpls.is_empty() || !searching {
+                            let tpl_folder_id = egui::Id::new(("tpl_folder", slot_id));
+                            node_state(ui, tpl_folder_id, false, searching)
+                                .show_header(ui, |ui| {
+                                    let resp = ui.label(RichText::new(format!("📋 Templates ({})", tpls.len())).strong().size(12.5).color(Color32::from_rgb(40, 50, 65)));
+                                    resp.context_menu(|ui| {
+                                        if ui.button("🖥 New VM from Template...").clicked() {
+                                            action = TreeAction::NewVm;
+                                            ui.close_menu();
+                                        }
+                                    });
+                                })
+                                .body(|ui| {
+                                    if tpls.is_empty() {
+                                        ui.label(RichText::new("No custom templates. Right-click a halted VM: Convert to Template, or use Save as Template on a snapshot.").size(11.0).color(Color32::from_rgb(120, 130, 145)));
+                                    }
+                                    let mut sorted = tpls.clone();
+                                    sorted.sort_by_key(|v| v.name_label.to_lowercase());
+                                    for tpl in sorted {
+                                        let is_sel = matches!(selected, SelectedItem::Vm(r) if r == &tpl.opaque_ref);
+                                        let resp = ui.selectable_label(is_sel, RichText::new(format!("📋 {}", tpl.name_label)).size(12.0));
+                                        if resp.clicked() {
+                                            *selected = SelectedItem::Vm(tpl.opaque_ref.clone());
+                                            action = TreeAction::Select(selected.clone());
+                                        }
+                                        let (t_ref, t_name) = (tpl.opaque_ref.clone(), tpl.name_label.clone());
+                                        resp.on_hover_text(&tpl.name_description).context_menu(|ui| {
+                                            if ui.button("🖥 New VM from this Template...").clicked() {
+                                                action = TreeAction::NewVmFromTemplate { template_ref: t_ref.clone() };
+                                                ui.close_menu();
+                                            }
+                                            ui.separator();
+                                            if ui.button(RichText::new("🗑 Delete Template...").color(Color32::from_rgb(200, 30, 30))).clicked() {
+                                                action = TreeAction::ConfirmDeleteTemplate { vm_ref: t_ref.clone(), name: t_name.clone() };
+                                                ui.close_menu();
+                                            }
+                                        });
+                                    }
+                                });
+                        }
+                    }
+
                     // While searching a folder shows only when something in it matches
                     if !searching || state.srs.iter().any(|s| sr_shown(&s.opaque_ref)) {
 
@@ -992,6 +1044,16 @@ fn render_vm_row(
                                                 };
                                                 ui.close_menu();
                                             }
+                                            if !state.is_proxmox() {
+                                                let halted = pstate == VmPowerState::Halted;
+                                                if ui.add_enabled(halted, egui::Button::new("📋 Convert to Template..."))
+                                                    .on_disabled_hover_text("Shut the VM down first")
+                                                    .clicked()
+                                                {
+                                                    *action = TreeAction::ConfirmToTemplate { vm_ref: v_ref.clone(), name: v_name.clone() };
+                                                    ui.close_menu();
+                                                }
+                                            }
                                             ui.separator();
                                             if ui.button(RichText::new("🗑 Delete VM...").color(Color32::from_rgb(200, 30, 30))).clicked() {
                                                 *action = TreeAction::ConfirmDeleteVm {
@@ -1183,10 +1245,14 @@ mod tests {
         assert!(search_pool(&st, "inXpire Cloud Pool", "cloud pool").pool);
         let none = search_pool(&st, "inXpire Cloud Pool", "zzz-nothing");
         assert!(!none.any());
-        // templates are not in the tree: never a match
+        // built-in templates are not in the tree: never a match
         st.vms[0].is_template = true;
+        st.vms[0].is_default_template = true;
         let name = st.vms[0].name_label.clone();
         assert!(!search_pool(&st, "p", &name).vms.contains(&st.vms[0].opaque_ref));
+        // custom templates are, in the Templates folder
+        st.vms[0].is_default_template = false;
+        assert!(search_pool(&st, "p", &name).vms.contains(&st.vms[0].opaque_ref));
     }
 
     #[test]

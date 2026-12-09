@@ -53,6 +53,9 @@ pub enum NetworkingAction {
         vlan: u32,
         network_name: String,
     },
+    /// Open the XCP-ng administration window on its Networks page
+    /// (create/delete networks, VLANs, bonds).
+    OpenNetworkAdmin,
 }
 
 #[derive(Debug, Clone)]
@@ -98,6 +101,9 @@ pub struct NetworkingTabState {
     pub new_vlan_name: String,
     // Status message
     pub status_message: Option<(String, bool)>, // (message, is_error)
+    /// Set while an "add interface" runs: number of `VIF.create` events when
+    /// it was sent. A newer one carries the real outcome.
+    pub pending_vif_base: Option<usize>,
 }
 
 impl Default for NetworkingTabState {
@@ -138,8 +144,17 @@ impl Default for NetworkingTabState {
             new_vlan_tag: 100,
             new_vlan_name: "DMZ VLAN 100".into(),
             status_message: None,
+            pending_vif_base: None,
         }
     }
+}
+
+/// Event source of the "add interface" outcome.
+pub const VIF_EVENT: &str = "VIF.create";
+
+/// How many `VIF.create` events the log holds.
+pub fn vif_event_count(state: &ClusterState) -> usize {
+    state.events.iter().filter(|e| e.source == VIF_EVENT).count()
 }
 
 pub fn render_networking_tab(
@@ -149,6 +164,18 @@ pub fn render_networking_tab(
     tab_state: &mut NetworkingTabState,
 ) -> NetworkingAction {
     let mut action = NetworkingAction::None;
+
+    if let Some(base) = tab_state.pending_vif_base {
+        let n = vif_event_count(state);
+        if n > base {
+            if let Some(ev) = state.events.iter().find(|e| e.source == VIF_EVENT) {
+                tab_state.status_message = Some((ev.description.clone(), ev.level == "ERROR"));
+            }
+            tab_state.pending_vif_base = None;
+        } else if n < base {
+            tab_state.pending_vif_base = None;
+        }
+    }
 
     ScrollArea::vertical().show(ui, |ui| {
         // Render optional status notification banner
@@ -374,8 +401,9 @@ fn render_vm_networking(
                         .rounding(Rounding::same(3.0));
 
                     if ui.add(btn_submit).clicked() {
+                        // Empty: XAPI generates the MAC address.
                         let final_mac = if tab_state.new_vif_mac_auto || tab_state.new_vif_mac.trim().is_empty() {
-                            generate_random_xen_mac()
+                            String::new()
                         } else {
                             tab_state.new_vif_mac.trim().to_string()
                         };
@@ -1196,7 +1224,17 @@ fn render_pool_networking(
     state: &ClusterState,
     _tab_state: &mut NetworkingTabState,
 ) -> NetworkingAction {
-    let action = NetworkingAction::None;
+    let mut action = NetworkingAction::None;
+
+    if !state.is_proxmox() {
+        let btn = egui::Button::new(RichText::new("🔌 Manage networks, VLANs, bonds...").strong().color(Color32::WHITE))
+            .fill(Color32::from_rgb(0, 110, 210))
+            .rounding(Rounding::same(3.0));
+        if ui.add(btn).on_hover_text("Create or delete pool networks, VLANs and bonds").clicked() {
+            action = NetworkingAction::OpenNetworkAdmin;
+        }
+        ui.add_space(6.0);
+    }
 
     ui.heading(RichText::new("Pool-Wide Networks & Cluster Interfaces").size(15.0).color(Color32::from_rgb(25, 35, 50)));
     ui.label(RichText::new(format!("Pool: {} | Total Networks: {} | Total Physical Interfaces: {}", state.pool.name_label, state.networks.len(), state.pifs.len())).size(11.5).color(Color32::from_rgb(95, 105, 120)));

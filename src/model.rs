@@ -48,6 +48,10 @@ pub struct VmRecord {
     pub cpu_usage_pct: f32,
     pub uptime_seconds: u64,
     pub is_template: bool,
+    /// Built-in XAPI template (no disks of its own; VM.provision creates
+    /// them). Custom templates made from a VM or a snapshot are false.
+    #[serde(default)]
+    pub is_default_template: bool,
     pub console_url: String,
     pub console_protocol: String,
     /// HA restart priority: "restart", "best-effort" or "" (do not restart)
@@ -552,6 +556,7 @@ impl ClusterState {
                 cpu_usage_pct: 34.2,
                 uptime_seconds: 1843200, // 21 days
                 is_template: false,
+                is_default_template: false,
                 console_url: "https://192.0.2.101/console?uuid=a001-0001-0001-0001".into(),
                 console_protocol: "rfb".into(),
                 ha_restart_priority: String::new(),
@@ -577,6 +582,7 @@ impl ClusterState {
                 cpu_usage_pct: 8.5,
                 uptime_seconds: 3024000,
                 is_template: false,
+                is_default_template: false,
                 console_url: "https://192.0.2.101/console?uuid=a002-0002-0002-0002".into(),
                 console_protocol: "rfb".into(),
                 ha_restart_priority: String::new(),
@@ -602,6 +608,7 @@ impl ClusterState {
                 cpu_usage_pct: 12.1,
                 uptime_seconds: 1209600,
                 is_template: false,
+                is_default_template: false,
                 console_url: "https://192.0.2.102/console?uuid=a003-0003-0003-0003".into(),
                 console_protocol: "rfb".into(),
                 ha_restart_priority: String::new(),
@@ -627,6 +634,7 @@ impl ClusterState {
                 cpu_usage_pct: 0.0,
                 uptime_seconds: 0,
                 is_template: false,
+                is_default_template: false,
                 console_url: "https://192.168.1.102/console?uuid=a004-0004-0004-0004".into(),
                 console_protocol: "rfb".into(),
                 ha_restart_priority: String::new(),
@@ -652,6 +660,7 @@ impl ClusterState {
                 cpu_usage_pct: 0.0,
                 uptime_seconds: 0,
                 is_template: false,
+                is_default_template: false,
                 console_url: "https://192.168.1.102/console?uuid=a005-0005-0005-0005".into(),
                 console_protocol: "rfb".into(),
                 ha_restart_priority: String::new(),

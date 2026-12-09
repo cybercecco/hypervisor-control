@@ -8,6 +8,10 @@ pub enum DeleteTargetKind {
     Host,
     Vm,
     Sr,
+    /// Delete a custom template and its own disks
+    Template,
+    /// Turn a halted VM into a template
+    ToTemplate,
 }
 
 #[derive(Default, Clone, Debug)]
@@ -43,6 +47,8 @@ pub fn render_confirm_delete_dialog(
         DeleteTargetKind::Host => "Confirm Remove Server",
         DeleteTargetKind::Vm => "Confirm Delete Virtual Machine",
         DeleteTargetKind::Sr => "Confirm Forget Storage Repository",
+        DeleteTargetKind::Template => "Confirm Delete Template",
+        DeleteTargetKind::ToTemplate => "Confirm Convert to Template",
         DeleteTargetKind::None => "Confirm Deletion",
     };
 
@@ -80,6 +86,16 @@ pub fn render_confirm_delete_dialog(
                             ui.add_space(4.0);
                             ui.label(RichText::new("This executes SR.async_forget, detaching the storage repository from the pool.").size(12.0).color(Color32::from_rgb(90, 100, 115)));
                         }
+                        DeleteTargetKind::Template => {
+                            ui.label(RichText::new(format!("Delete template '{}'?", dialog.target_name)).strong().size(13.0));
+                            ui.add_space(4.0);
+                            ui.label(RichText::new("The template and the disks only it uses are removed from the pool. VMs already created from it are not touched.").size(12.0).color(Color32::from_rgb(90, 100, 115)));
+                        }
+                        DeleteTargetKind::ToTemplate => {
+                            ui.label(RichText::new(format!("Convert VM '{}' to a template?", dialog.target_name)).strong().size(13.0));
+                            ui.add_space(4.0);
+                            ui.label(RichText::new("The VM stops being a VM: it can no longer be started, only used to create new VMs. This app cannot turn it back into a VM.").size(12.0).color(Color32::from_rgb(90, 100, 115)));
+                        }
                         DeleteTargetKind::None => {}
                     }
                 });
@@ -101,6 +117,8 @@ pub fn render_confirm_delete_dialog(
                             DeleteTargetKind::Host => "❌ Remove Server",
                             DeleteTargetKind::Vm => "🗑 Delete VM",
                             DeleteTargetKind::Sr => "❌ Forget Storage",
+                            DeleteTargetKind::Template => "🗑 Delete Template",
+                            DeleteTargetKind::ToTemplate => "📋 Convert to Template",
                             DeleteTargetKind::None => "Confirm",
                         }).strong().color(Color32::WHITE)
                     )

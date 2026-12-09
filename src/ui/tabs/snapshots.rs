@@ -292,7 +292,8 @@ fn render_vm_snapshots(
             }
         });
 
-        // Save as Template Button
+        // Save as Template Button (XCP-ng: VM.clone of the snapshot)
+        if !state.is_proxmox() {
         ui.add_enabled_ui(has_selection, |ui| {
             if ui.button(RichText::new("💾 Save as Template...").color(if has_selection { Color32::from_rgb(20, 30, 40) } else { Color32::from_rgb(160, 170, 180) })).clicked() {
                 if let Some(snap_ref) = &tab_state.selected_snapshot_ref {
@@ -303,6 +304,7 @@ fn render_vm_snapshots(
                 }
             }
         });
+        }
 
         // Edit Properties Button
         ui.add_enabled_ui(has_selection, |ui| {
@@ -587,7 +589,7 @@ fn render_snapshot_inspector(
                     if ui.button("🗑 Delete").clicked() {
                         tab_state.show_delete_dialog = true;
                     }
-                    if ui.button("💾 Save as Template").clicked() {
+                    if crate::pve::map::parse_vm_ref(&vm.opaque_ref).is_none() && ui.button("💾 Save as Template").clicked() {
                         tab_state.template_name = format!("Template - {}", snap.name_label);
                         tab_state.show_template_dialog = true;
                     }

@@ -48,6 +48,29 @@ pub struct ConnectConfig {
     pub otp: String,
 }
 
+
+/// What the New VM wizard asks for. Optional fields keep the template's value.
+#[derive(Debug, Clone, Default)]
+pub struct NewVmSpec {
+    pub template_ref: String,
+    /// Built-in template: VM.provision creates its disks, plus an empty DVD drive
+    pub is_default_template: bool,
+    pub name: String,
+    pub description: String,
+    /// Home server (affinity); empty: any host
+    pub affinity: String,
+    pub vcpus: Option<u32>,
+    pub memory_bytes: Option<u64>,
+    /// SR for the disks; empty: the template's / pool default SR
+    pub sr_ref: String,
+    pub sr_uuid: String,
+    /// Full copy of the disks (VM.copy) instead of a fast clone
+    pub full_copy: bool,
+    /// Network for a first interface when the template has none
+    pub network_ref: String,
+    pub start: bool,
+}
+
 #[derive(Debug, Clone)]
 pub enum XenCommand {
     Connect(ConnectConfig),
@@ -75,6 +98,21 @@ pub enum XenCommand {
         template_ref: Option<String>,
     },
     VmDestroy {
+        vm_ref: String,
+    },
+    /// New VM from a template (custom or built-in), see [`NewVmSpec`]
+    VmFromTemplate(Box<NewVmSpec>),
+    /// Turn a halted VM into a template (VM.set_is_a_template)
+    VmToTemplate {
+        vm_ref: String,
+    },
+    /// New template from a snapshot (VM.clone of a snapshot is a template)
+    TemplateFromSnapshot {
+        snapshot_ref: String,
+        name: String,
+    },
+    /// Delete a custom template and its own disks
+    TemplateDestroy {
         vm_ref: String,
     },
     VmSnapshot {
@@ -183,6 +221,18 @@ pub enum XenCommand {
         vdi_ref: String,
         name: String,
         description: String,
+    },
+
+    /// Create a new VDI and attach it to a VM in one go: the VBD needs the
+    /// real VDI reference returned by VDI.create.
+    VdiCreateAndAttach {
+        vm_ref: String,
+        sr_ref: String,
+        name: String,
+        size_bytes: u64,
+        userdevice: String,
+        bootable: bool,
+        mode: String,
     },
 
     // Virtual Block Device (VBD - Disk attached to VM) Operations
@@ -718,6 +768,48 @@ fn handle_op(cmd: XenCommand, sess: &String, url: &String, event_tx: &Sender<Xen
                     }
                 }
             }
+            XenCommand::VmFromTemplate(spec) => {
+                let message = vm_from_template(url, sess, &spec, &mut req_counter);
+                let (success, message) = match message {
+                    Ok(m) => (true, m),
+                    Err(m) => (false, m),
+                };
+                let _ = event_tx.send(XenEvent::TaskCompleted { task_name: "VM.create".into(), success, message });
+                fetch_and_dispatch_records(url, sess, &mut req_counter, event_tx);
+            }
+            XenCommand::VmToTemplate { vm_ref } => {
+                req_counter += 1;
+                let r = execute_call(url, "VM.set_is_a_template", vec![s(sess), s(&vm_ref), serde_json::Value::Bool(true)], req_counter);
+                let (success, message) = match r {
+                    Ok(_) => (true, "VM converted to template".to_string()),
+                    Err(e) => (false, format!("Not converted to template: {}", e)),
+                };
+                let _ = event_tx.send(XenEvent::TaskCompleted { task_name: "VM.set_is_a_template".into(), success, message });
+                fetch_and_dispatch_records(url, sess, &mut req_counter, event_tx);
+            }
+            XenCommand::TemplateFromSnapshot { snapshot_ref, name } => {
+                req_counter += 1;
+                let r = execute_call_smart(url, "VM.clone", vec![s(sess), s(&snapshot_ref), s(&name)], req_counter);
+                let (success, message) = match r {
+                    Ok(v) => {
+                        let tpl = v.as_str().unwrap_or("").to_string();
+                        req_counter += 1;
+                        let _ = execute_call(url, "VM.set_name_description", vec![s(sess), s(&tpl), s("Template created from a snapshot")], req_counter);
+                        (true, format!("Template '{}' created from the snapshot", name))
+                    }
+                    Err(e) => (false, format!("Template '{}' not created: {}", name, e)),
+                };
+                let _ = event_tx.send(XenEvent::TaskCompleted { task_name: "VM.clone".into(), success, message });
+                fetch_and_dispatch_records(url, sess, &mut req_counter, event_tx);
+            }
+            XenCommand::TemplateDestroy { vm_ref } => {
+                let (success, message) = match template_destroy(url, sess, &vm_ref, &mut req_counter) {
+                    Ok(m) => (true, m),
+                    Err(m) => (false, m),
+                };
+                let _ = event_tx.send(XenEvent::TaskCompleted { task_name: "VM.destroy".into(), success, message });
+                fetch_and_dispatch_records(url, sess, &mut req_counter, event_tx);
+            }
             XenCommand::VmDestroy { vm_ref } => {
                 {
                     req_counter += 1;
@@ -809,22 +901,22 @@ fn handle_op(cmd: XenCommand, sess: &String, url: &String, event_tx: &Sender<Xen
                 }
             }
             XenCommand::VmCloneSnapshot { snapshot_ref, new_name } => {
-                {
-                    req_counter += 1;
-                    match execute_call_smart(url, "VM.clone", vec![serde_json::Value::String(sess.clone()), serde_json::Value::String(snapshot_ref.clone()), serde_json::Value::String(new_name.clone())], req_counter) {
-                        Ok(_) => {
-                            let _ = event_tx.send(XenEvent::TaskCompleted {
-                                task_name: "VM.clone".into(),
-                                success: true,
-                                message: format!("New VM '{}' cloned from snapshot {}", new_name, snapshot_ref),
-                            });
-                            fetch_and_dispatch_records(url, sess, &mut req_counter, event_tx);
-                        }
-                        Err(e) => {
-                            let _ = event_tx.send(XenEvent::Error(format!("VM.clone failed: {}", e)));
-                        }
-                    }
-                }
+                // A snapshot is a template, and so is its clone: turn it into a VM.
+                req_counter += 1;
+                let r = execute_call_smart(url, "VM.clone", vec![s(sess), s(&snapshot_ref), s(&new_name)], req_counter)
+                    .and_then(|v| {
+                        let vm = v.as_str().unwrap_or("").to_string();
+                        req_counter += 1;
+                        execute_call(url, "VM.provision", vec![s(sess), s(&vm)], req_counter)?;
+                        req_counter += 1;
+                        execute_call(url, "VM.set_is_a_template", vec![s(sess), s(&vm), serde_json::Value::Bool(false)], req_counter)
+                    });
+                let (success, message) = match r {
+                    Ok(_) => (true, format!("VM '{}' created from the snapshot", new_name)),
+                    Err(e) => (false, format!("VM '{}' not created from the snapshot: {}", new_name, e)),
+                };
+                let _ = event_tx.send(XenEvent::TaskCompleted { task_name: "VM.clone".into(), success, message });
+                fetch_and_dispatch_records(url, sess, &mut req_counter, event_tx);
             }
             XenCommand::VmSetMemory { vm_ref, min_bytes, max_bytes } => {
                 {
@@ -1214,6 +1306,78 @@ fn handle_op(cmd: XenCommand, sess: &String, url: &String, event_tx: &Sender<Xen
                     });
                     fetch_and_dispatch_records(url, sess, &mut req_counter, event_tx);
                 }
+            }
+            XenCommand::VdiCreateAndAttach { vm_ref, sr_ref, name, size_bytes, userdevice, bootable, mode } => {
+                let task = "VBD.create";
+                fn s(v: &str) -> serde_json::Value { serde_json::Value::String(v.to_string()) }
+                req_counter += 1;
+                let vdi_rec = serde_json::json!({
+                    "name_label": name,
+                    "name_description": "Created by inXpire Hypervisor Control",
+                    "SR": sr_ref,
+                    "virtual_size": size_bytes.to_string(),
+                    "type": "user",
+                    "sharable": false,
+                    "read_only": false,
+                    "other_config": {}
+                });
+                let vdi_ref = match execute_call_smart(url, "VDI.create", vec![s(sess), vdi_rec], req_counter) {
+                    Ok(v) => v.as_str().unwrap_or("").to_string(),
+                    Err(e) => {
+                        let _ = event_tx.send(XenEvent::TaskCompleted { task_name: task.into(), success: false, message: format!("Disk '{}' not created: {}", name, e) });
+                        return;
+                    }
+                };
+                if !vdi_ref.starts_with("OpaqueRef:") || vdi_ref == "OpaqueRef:NULL" {
+                    let _ = event_tx.send(XenEvent::TaskCompleted { task_name: task.into(), success: false, message: format!("Disk '{}': VDI.create returned no reference", name) });
+                    fetch_and_dispatch_records(url, sess, &mut req_counter, event_tx);
+                    return;
+                }
+                req_counter += 1;
+                let vbd_rec = serde_json::json!({
+                    "VM": vm_ref,
+                    "VDI": vdi_ref,
+                    "userdevice": userdevice,
+                    "bootable": bootable,
+                    "mode": mode,
+                    "type": "Disk",
+                    "unpluggable": true,
+                    "empty": false,
+                    "other_config": {},
+                    "qos_algorithm_type": "",
+                    "qos_algorithm_params": {}
+                });
+                let vbd_ref = match execute_call_smart(url, "VBD.create", vec![s(sess), vbd_rec], req_counter) {
+                    Ok(v) => v.as_str().unwrap_or("").to_string(),
+                    Err(e) => {
+                        // Do not leave an orphan disk on the SR.
+                        req_counter += 1;
+                        let cleanup = match execute_call_smart(url, "VDI.destroy", vec![s(sess), s(&vdi_ref)], req_counter) {
+                            Ok(_) => "the new disk was removed again".to_string(),
+                            Err(e2) => format!("the new disk is left unattached on the SR ({})", e2),
+                        };
+                        let _ = event_tx.send(XenEvent::TaskCompleted { task_name: task.into(), success: false, message: format!("Disk '{}' not attached: {}; {}", name, e, cleanup) });
+                        fetch_and_dispatch_records(url, sess, &mut req_counter, event_tx);
+                        return;
+                    }
+                };
+                // A running VM sees the disk only after VBD.plug.
+                req_counter += 1;
+                let running = execute_call(url, "VM.get_power_state", vec![s(sess), s(&vm_ref)], req_counter)
+                    .ok()
+                    .and_then(|v| v.as_str().map(|p| p.eq_ignore_ascii_case("Running")))
+                    .unwrap_or(false);
+                let message = if running {
+                    req_counter += 1;
+                    match execute_call_smart(url, "VBD.plug", vec![s(sess), s(&vbd_ref)], req_counter) {
+                        Ok(_) => format!("Disk '{}' created and attached (position {})", name, userdevice),
+                        Err(e) => format!("Disk '{}' created and attached (position {}); hot-plug failed, it appears after the next VM restart: {}", name, userdevice, e),
+                    }
+                } else {
+                    format!("Disk '{}' created and attached (position {})", name, userdevice)
+                };
+                let _ = event_tx.send(XenEvent::TaskCompleted { task_name: task.into(), success: true, message });
+                fetch_and_dispatch_records(url, sess, &mut req_counter, event_tx);
             }
             XenCommand::VbdCreate { vm_ref, vdi_ref, userdevice, bootable, mode, vbd_type } => {
                 {
@@ -1606,37 +1770,58 @@ fn handle_op(cmd: XenCommand, sess: &String, url: &String, event_tx: &Sender<Xen
                 }
             }
             XenCommand::VifCreate { vm_ref, network_ref, mac, mtu } => {
-                {
-                    req_counter += 1;
-                    let mut rec = serde_json::Map::new();
-                    rec.insert("VM".into(), serde_json::Value::String(vm_ref.clone()));
-                    rec.insert("network".into(), serde_json::Value::String(network_ref.clone()));
-                    rec.insert("device".into(), serde_json::Value::String("".into())); // XenServer assigns next available device number
-                    rec.insert("MAC".into(), serde_json::Value::String(mac));
-                    rec.insert("MTU".into(), serde_json::Value::String(mtu.to_string()));
-                    rec.insert("qos_algorithm_type".into(), serde_json::Value::String("".into()));
-                    rec.insert("qos_algorithm_params".into(), serde_json::Value::Object(serde_json::Map::new()));
-                    rec.insert("other_config".into(), serde_json::Value::Object(serde_json::Map::new()));
-
-                    match execute_call_smart(url, "VIF.create", vec![serde_json::Value::String(sess.clone()), serde_json::Value::Object(rec)], req_counter) {
-                        Ok(vif_ref_val) => {
-                            let new_vif_ref = vif_ref_val.as_str().unwrap_or("").to_string();
-                            // Attempt to hot-plug the interface if VM is running
-                            req_counter += 1;
-                            let _ = execute_call_smart(url, "VIF.plug", vec![serde_json::Value::String(sess.clone()), serde_json::Value::String(new_vif_ref.clone())], req_counter);
-
-                            let _ = event_tx.send(XenEvent::TaskCompleted {
-                                task_name: "VIF.create".into(),
-                                success: true,
-                                message: format!("Created virtual interface for VM {}", vm_ref),
-                            });
-                            fetch_and_dispatch_records(url, sess, &mut req_counter, event_tx);
-                        }
-                        Err(e) => {
-                            let _ = event_tx.send(XenEvent::Error(format!("VIF.create failed: {}", e)));
-                        }
+                fn s(v: &str) -> serde_json::Value { serde_json::Value::String(v.to_string()) }
+                let task = "VIF.create";
+                // XAPI needs a free device number: ask the VM which are allowed.
+                req_counter += 1;
+                let device = match execute_call(url, "VM.get_allowed_VIF_devices", vec![s(sess), s(&vm_ref)], req_counter) {
+                    Ok(v) => {
+                        let mut devs: Vec<u32> = v.as_array().map(|a| a.iter().filter_map(|d| d.as_str().and_then(|x| x.parse().ok())).collect()).unwrap_or_default();
+                        devs.sort_unstable();
+                        devs.first().map(|d| d.to_string())
                     }
-                }
+                    Err(_) => None,
+                };
+                let Some(device) = device else {
+                    let _ = event_tx.send(XenEvent::TaskCompleted { task_name: task.into(), success: false, message: "Interface not created: the VM has no free network device slot".into() });
+                    return;
+                };
+                req_counter += 1;
+                // An empty MAC lets XAPI generate one.
+                let rec = serde_json::json!({
+                    "VM": vm_ref,
+                    "network": network_ref,
+                    "device": device,
+                    "MAC": mac,
+                    "MTU": mtu.to_string(),
+                    "qos_algorithm_type": "",
+                    "qos_algorithm_params": {},
+                    "other_config": {}
+                });
+                let vif_ref = match execute_call_smart(url, "VIF.create", vec![s(sess), rec], req_counter) {
+                    Ok(v) => v.as_str().unwrap_or("").to_string(),
+                    Err(e) => {
+                        let _ = event_tx.send(XenEvent::TaskCompleted { task_name: task.into(), success: false, message: format!("Interface not created: {}", e) });
+                        return;
+                    }
+                };
+                // A running VM sees the interface only after VIF.plug.
+                req_counter += 1;
+                let running = execute_call(url, "VM.get_power_state", vec![s(sess), s(&vm_ref)], req_counter)
+                    .ok()
+                    .and_then(|v| v.as_str().map(|p| p.eq_ignore_ascii_case("Running")))
+                    .unwrap_or(false);
+                let message = if running {
+                    req_counter += 1;
+                    match execute_call_smart(url, "VIF.plug", vec![s(sess), s(&vif_ref)], req_counter) {
+                        Ok(_) => format!("Interface {} created and connected", device),
+                        Err(e) => format!("Interface {} created; hot-plug failed, it appears after the next VM restart: {}", device, e),
+                    }
+                } else {
+                    format!("Interface {} created", device)
+                };
+                let _ = event_tx.send(XenEvent::TaskCompleted { task_name: task.into(), success: true, message });
+                fetch_and_dispatch_records(url, sess, &mut req_counter, event_tx);
             }
             XenCommand::VifPlug { vif_ref } => {
                 {
@@ -2353,6 +2538,9 @@ fn try_fetch_and_dispatch(
 
             let host_ref = parse_str(v_val.get("resident_on"), "");
             let is_template = v_val.get("is_a_template").and_then(|b| b.as_bool()).unwrap_or(false);
+            let is_default_template = is_template
+                && (v_val.get("is_default_template").and_then(|b| b.as_bool()).unwrap_or(false)
+                    || v_val.get("other_config").and_then(|o| o.get("default_template")).and_then(|d| d.as_str()) == Some("true"));
 
             let guest_metrics_ref = parse_str(v_val.get("guest_metrics"), "");
             let (real_ip, real_os) = vm_guest_metrics_map.get(&guest_metrics_ref).cloned().unwrap_or_default();
@@ -2433,6 +2621,7 @@ fn try_fetch_and_dispatch(
                     0
                 },
                 is_template,
+                is_default_template,
                 console_url,
                 console_protocol,
                 ha_restart_priority: parse_str(v_val.get("ha_restart_priority"), ""),
@@ -2787,6 +2976,168 @@ fn parse_f32(val: Option<&serde_json::Value>, default: f32) -> f32 {
         Some(serde_json::Value::Number(n)) => n.as_f64().map(|v| v as f32).unwrap_or(default),
         Some(serde_json::Value::String(s)) => s.parse::<f32>().unwrap_or(default),
         _ => default,
+    }
+}
+
+fn s(v: &str) -> serde_json::Value {
+    serde_json::Value::String(v.to_string())
+}
+
+/// Point every disk of a built-in template's `other_config:disks` at `sr_uuid`
+/// (an empty `sr=""` means the pool default SR).
+pub(crate) fn disks_on_sr(disks_xml: &str, sr_uuid: &str) -> String {
+    let mut out = String::with_capacity(disks_xml.len());
+    let mut rest = disks_xml;
+    while let Some(i) = rest.find("sr=\"") {
+        out.push_str(&rest[..i]);
+        out.push_str("sr=\"");
+        out.push_str(sr_uuid);
+        rest = &rest[i + 4..];
+        match rest.find('"') {
+            Some(j) => rest = &rest[j..],
+            None => rest = "",
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// VM.clone / VM.copy of a template, then provision, settings, first
+/// interface, DVD drive and start. Ok: summary; Err: what failed.
+fn vm_from_template(url: &str, sess: &str, spec: &NewVmSpec, rq: &mut u64) -> Result<String, String> {
+    let call = |rq: &mut u64, m: &str, p: Vec<serde_json::Value>| -> Result<serde_json::Value, String> {
+        *rq += 1;
+        let mut params = vec![s(sess)];
+        params.extend(p);
+        execute_call_smart(url, m, params, *rq)
+    };
+    let name = spec.name.trim();
+    let copy = spec.full_copy && !spec.sr_ref.is_empty() && !spec.is_default_template;
+    let vm = if copy {
+        call(rq, "VM.copy", vec![s(&spec.template_ref), s(name), s(&spec.sr_ref)])
+    } else {
+        call(rq, "VM.clone", vec![s(&spec.template_ref), s(name)])
+    }
+    .map_err(|e| format!("VM '{}' not created: {}", name, e))?
+    .as_str()
+    .unwrap_or("")
+    .to_string();
+    if !vm.starts_with("OpaqueRef:") || vm == "OpaqueRef:NULL" {
+        return Err(format!("VM '{}' not created: no reference returned", name));
+    }
+    let mut warnings: Vec<String> = Vec::new();
+    let fail = |what: &str, e: String| format!("VM '{}' created but {}: {}", name, what, e);
+
+    if spec.is_default_template && !spec.sr_uuid.is_empty() {
+        if let Ok(oc) = call(rq, "VM.get_other_config", vec![s(&vm)]) {
+            if let Some(d) = oc.get("disks").and_then(|d| d.as_str()) {
+                let _ = call(rq, "VM.remove_from_other_config", vec![s(&vm), s("disks")]);
+                call(rq, "VM.add_to_other_config", vec![s(&vm), s("disks"), s(&disks_on_sr(d, &spec.sr_uuid))])
+                    .map_err(|e| fail("its disk location was not set", e))?;
+            }
+        }
+    }
+    call(rq, "VM.provision", vec![s(&vm)]).map_err(|e| fail("its disks were not created (VM.provision)", e))?;
+    call(rq, "VM.set_is_a_template", vec![s(&vm), serde_json::Value::Bool(false)]).map_err(|e| fail("it is still a template", e))?;
+    let _ = call(rq, "VM.set_name_description", vec![s(&vm), s(&spec.description)]);
+
+    if let Some(n) = spec.vcpus.filter(|n| *n > 0) {
+        let cur = call(rq, "VM.get_VCPUs_max", vec![s(&vm)]).ok().and_then(|v| v.as_str().and_then(|x| x.parse::<u32>().ok()).or(v.as_u64().map(|x| x as u32))).unwrap_or(0);
+        let r = if n >= cur {
+            call(rq, "VM.set_VCPUs_max", vec![s(&vm), s(&n.to_string())]).and_then(|_| call(rq, "VM.set_VCPUs_at_startup", vec![s(&vm), s(&n.to_string())]))
+        } else {
+            call(rq, "VM.set_VCPUs_at_startup", vec![s(&vm), s(&n.to_string())]).and_then(|_| call(rq, "VM.set_VCPUs_max", vec![s(&vm), s(&n.to_string())]))
+        };
+        if let Err(e) = r { warnings.push(format!("vCPUs not set: {}", e)); }
+    }
+    if let Some(m) = spec.memory_bytes.filter(|m| *m > 0) {
+        let smin = call(rq, "VM.get_memory_static_min", vec![s(&vm)]).ok()
+            .and_then(|v| v.as_str().and_then(|x| x.parse::<u64>().ok()).or(v.as_u64()))
+            .unwrap_or(m).min(m);
+        let ms = m.to_string();
+        if let Err(e) = call(rq, "VM.set_memory_limits", vec![s(&vm), s(&smin.to_string()), s(&ms), s(&ms), s(&ms)]) {
+            warnings.push(format!("memory not set: {}", e));
+        }
+    }
+    if !spec.affinity.is_empty() {
+        let _ = call(rq, "VM.set_affinity", vec![s(&vm), s(&spec.affinity)]);
+    }
+    if !spec.network_ref.is_empty() {
+        let vifs = call(rq, "VM.get_VIFs", vec![s(&vm)]).ok().and_then(|v| v.as_array().map(|a| a.len())).unwrap_or(0);
+        if vifs == 0 {
+            let rec = serde_json::json!({
+                "VM": vm, "network": spec.network_ref, "device": "0", "MAC": "", "MTU": "1500",
+                "qos_algorithm_type": "", "qos_algorithm_params": {}, "other_config": {}
+            });
+            if let Err(e) = call(rq, "VIF.create", vec![rec]) { warnings.push(format!("network interface not added: {}", e)); }
+        }
+    }
+    if spec.is_default_template {
+        // Built-in templates have no DVD drive: add an empty one for the install ISO.
+        let used: Vec<String> = call(rq, "VM.get_allowed_VBD_devices", vec![s(&vm)]).ok()
+            .and_then(|v| v.as_array().map(|a| a.iter().filter_map(|d| d.as_str().map(String::from)).collect()))
+            .unwrap_or_default();
+        let dev = if used.iter().any(|d| d == "3") { "3".to_string() } else { used.first().cloned().unwrap_or_else(|| "3".into()) };
+        let rec = serde_json::json!({
+            "VM": vm, "VDI": "OpaqueRef:NULL", "userdevice": dev, "bootable": true, "mode": "RO",
+            "type": "CD", "unpluggable": true, "empty": true, "other_config": {},
+            "qos_algorithm_type": "", "qos_algorithm_params": {}
+        });
+        if let Err(e) = call(rq, "VBD.create", vec![rec]) { warnings.push(format!("DVD drive not added: {}", e)); }
+    }
+    if spec.start {
+        let r = if spec.affinity.is_empty() {
+            call(rq, "VM.start", vec![s(&vm), serde_json::Value::Bool(false), serde_json::Value::Bool(false)])
+        } else {
+            call(rq, "VM.start_on", vec![s(&vm), s(&spec.affinity), serde_json::Value::Bool(false), serde_json::Value::Bool(false)])
+        };
+        if let Err(e) = r { warnings.push(format!("not started: {}", e)); }
+    }
+    if warnings.is_empty() {
+        Ok(format!("VM '{}' created{}", name, if spec.start { " and started" } else { "" }))
+    } else {
+        Err(format!("VM '{}' created, but {}", name, warnings.join("; ")))
+    }
+}
+
+/// Destroy a custom template and the disks only it uses. Built-in templates are refused.
+fn template_destroy(url: &str, sess: &str, tpl: &str, rq: &mut u64) -> Result<String, String> {
+    let call = |rq: &mut u64, m: &str, p: Vec<serde_json::Value>| -> Result<serde_json::Value, String> {
+        *rq += 1;
+        let mut params = vec![s(sess)];
+        params.extend(p);
+        execute_call_smart(url, m, params, *rq)
+    };
+    let rec = call(rq, "VM.get_record", vec![s(tpl)]).map_err(|e| format!("Template not deleted: {}", e))?;
+    if rec.get("is_a_template").and_then(|b| b.as_bool()) != Some(true) {
+        return Err("Not deleted: it is not a template".into());
+    }
+    if rec.get("is_default_template").and_then(|b| b.as_bool()) == Some(true)
+        || rec.get("other_config").and_then(|o| o.get("default_template")).and_then(|d| d.as_str()) == Some("true")
+    {
+        return Err("Built-in templates are not deleted".into());
+    }
+    let name = rec.get("name_label").and_then(|n| n.as_str()).unwrap_or("template").to_string();
+    let mut vdis = Vec::new();
+    for vbd in rec.get("VBDs").and_then(|v| v.as_array()).cloned().unwrap_or_default() {
+        let Some(vbd) = vbd.as_str() else { continue };
+        let Ok(r) = call(rq, "VBD.get_record", vec![s(vbd)]) else { continue };
+        if r.get("type").and_then(|t| t.as_str()) != Some("Disk") { continue; }
+        if let Some(vdi) = r.get("VDI").and_then(|v| v.as_str()).filter(|v| *v != "OpaqueRef:NULL") {
+            // Keep a disk another VM also uses.
+            let users = call(rq, "VDI.get_VBDs", vec![s(vdi)]).ok().and_then(|v| v.as_array().map(|a| a.len())).unwrap_or(2);
+            if users <= 1 { vdis.push(vdi.to_string()); }
+        }
+    }
+    call(rq, "VM.destroy", vec![s(tpl)]).map_err(|e| format!("Template '{}' not deleted: {}", name, e))?;
+    let mut failed = 0;
+    for vdi in &vdis {
+        if call(rq, "VDI.destroy", vec![s(vdi)]).is_err() { failed += 1; }
+    }
+    if failed == 0 {
+        Ok(format!("Template '{}' deleted with {} disk(s)", name, vdis.len()))
+    } else {
+        Err(format!("Template '{}' deleted; {} of its disks could not be removed", name, failed))
     }
 }
 
@@ -3234,6 +3585,15 @@ pub(crate) fn execute_call(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn built_in_template_disks_go_to_the_chosen_sr() {
+        let xml = r#"<provision><disk device="0" size="10737418240" sr="" bootable="true" type="system"/><disk device="1" size="1" sr="old-uuid" bootable="false" type="system"/></provision>"#;
+        let out = super::disks_on_sr(xml, "abc-123");
+        assert_eq!(out.matches(r#"sr="abc-123""#).count(), 2);
+        assert!(!out.contains(r#"sr="""#) && !out.contains("old-uuid"));
+        assert!(out.contains(r#"size="10737418240""#) && out.ends_with("</provision>"));
+    }
+
     use super::*;
 
     #[test]

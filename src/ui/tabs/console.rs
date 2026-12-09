@@ -738,6 +738,7 @@ fn dom0_console_vm(host: &crate::model::HostRecord) -> Option<VmRecord> {
         cpu_usage_pct: 0.0,
         uptime_seconds: 0,
         is_template: false,
+        is_default_template: false,
         console_url: host.dom0_console_url.clone(),
         console_protocol: if host.dom0_console_url == "pve:shell" { "pve".into() } else { "rfb".into() },
         ha_restart_priority: String::new(),

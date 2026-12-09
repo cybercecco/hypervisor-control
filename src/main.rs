@@ -1010,7 +1010,7 @@ impl eframe::App for XcpCenterApp {
                         }
                         ui.separator();
                         if ui.add_enabled(!self.state.is_proxmox(), egui::Button::new("🖥 New VM...              Ctrl+N")).on_disabled_hover_text(crate::ui::PVE_NA).clicked() {
-                            self.new_vm_dialog.is_open = true;
+                            self.new_vm_dialog.open_with(&self.state, None);
                             ui.close_menu();
                         }
                         if ui.add_enabled(!self.state.is_proxmox(), egui::Button::new("💾 New Storage Repository...")).on_disabled_hover_text(crate::ui::PVE_NA).clicked() {
@@ -1023,7 +1023,7 @@ impl eframe::App for XcpCenterApp {
                         }
                         ui.separator();
                         if ui.add_enabled(!self.state.is_proxmox(), egui::Button::new("📥 Import VM...")).on_disabled_hover_text(crate::ui::PVE_NA).clicked() {
-                            self.new_vm_dialog.is_open = true;
+                            self.new_vm_dialog.open_with(&self.state, None);
                             ui.close_menu();
                         }
                         if ui.add_enabled(!self.state.is_proxmox(), egui::Button::new("📤 Export VM...")).on_disabled_hover_text(crate::ui::PVE_NA).clicked() {
@@ -1284,7 +1284,7 @@ impl eframe::App for XcpCenterApp {
                         }
                         ui.separator();
                         if ui.add_enabled(!self.state.is_proxmox(), egui::Button::new("🖥 New VM Wizard...      Ctrl+N")).on_disabled_hover_text(crate::ui::PVE_NA).clicked() {
-                            self.new_vm_dialog.is_open = true;
+                            self.new_vm_dialog.open_with(&self.state, None);
                             ui.close_menu();
                         }
                         ui.separator();
@@ -1540,7 +1540,7 @@ impl eframe::App for XcpCenterApp {
                     // --- TEMPLATES MENU ---
                     ui.menu_button("Templates", |ui| {
                         if ui.add_enabled(!self.state.is_proxmox(), egui::Button::new("🖥 New VM from Template...")).on_disabled_hover_text(crate::ui::PVE_NA).clicked() {
-                            self.new_vm_dialog.is_open = true;
+                            self.new_vm_dialog.open_with(&self.state, None);
                             ui.close_menu();
                         }
                         if ui.add_enabled(!self.state.is_proxmox(), egui::Button::new("⚡ Quick Create VM (Standard)")).on_disabled_hover_text(crate::ui::PVE_NA).clicked() {
@@ -1707,7 +1707,7 @@ impl eframe::App for XcpCenterApp {
                         if self.state.is_proxmox() {
                             self.pve_create.open_for(&self.state, false);
                         } else {
-                            self.new_vm_dialog.is_open = true;
+                            self.new_vm_dialog.open_with(&self.state, None);
                         }
                     }
                     if action.new_storage {
@@ -1805,7 +1805,7 @@ impl eframe::App for XcpCenterApp {
             TreeAction::PveAdmin { node } => self.pve_admin.open(&self.state, Some(&node), Some(ui::dialogs::pve_admin::Section::Updates)),
             TreeAction::CrossPoolCopy { .. } => {}
             TreeAction::AddServer => self.add_server_dialog.is_open = true,
-            TreeAction::NewVm => self.new_vm_dialog.is_open = true,
+            TreeAction::NewVm => self.new_vm_dialog.open_with(&self.state, None),
             TreeAction::NewSr => self.new_sr_dialog.is_open = true,
             TreeAction::OpenProperties(target) => {
                 self.selected = target.clone();
@@ -1824,6 +1824,25 @@ impl eframe::App for XcpCenterApp {
                     is_open: true,
                     kind: DeleteTargetKind::Host,
                     target_ref: opaque_ref,
+                    target_name: name,
+                };
+            }
+            TreeAction::NewVmFromTemplate { template_ref } => {
+                self.new_vm_dialog.open_with(&self.state, Some(&template_ref));
+            }
+            TreeAction::ConfirmToTemplate { vm_ref, name } => {
+                self.confirm_delete_dialog = ConfirmDeleteDialog {
+                    is_open: true,
+                    kind: DeleteTargetKind::ToTemplate,
+                    target_ref: vm_ref,
+                    target_name: name,
+                };
+            }
+            TreeAction::ConfirmDeleteTemplate { vm_ref, name } => {
+                self.confirm_delete_dialog = ConfirmDeleteDialog {
+                    is_open: true,
+                    kind: DeleteTargetKind::Template,
+                    target_ref: vm_ref,
                     target_name: name,
                 };
             }
@@ -2366,68 +2385,27 @@ impl eframe::App for XcpCenterApp {
                                 self.storage_state.status_message = Some(("Removed host storage connection (PBD.destroy)".into(), false));
                             }
                             ui::tabs::storage::StorageAction::AddVbdAndVdi { vm_ref, sr_ref, name, size_gb, userdevice, bootable, mode } => {
-                                let new_vdi_ref = format!("OpaqueRef:vdi_{}_{}", vm_ref.replace("OpaqueRef:", ""), userdevice);
-                                let new_vbd_ref = format!("OpaqueRef:vbd_{}_{}", vm_ref.replace("OpaqueRef:", ""), userdevice);
+                                // The disk shows up in the list from the pool records once
+                                // XAPI has created and attached it; the outcome arrives as a
+                                // TaskCompleted event.
                                 let size_bytes = (size_gb as u64) * 1024 * 1024 * 1024;
-
-                                if bootable {
-                                    for vbd in self.state.vbds.iter_mut().filter(|v| v.vm_ref == vm_ref) {
-                                        vbd.bootable = false;
-                                    }
-                                }
-
-                                self.state.vdis.push(crate::model::VdiRecord {
-                                    opaque_ref: new_vdi_ref.clone(),
-                                    uuid: uuid_like(),
-                                    name_label: name.clone(),
-                                    name_description: format!("Virtual disk for VM {}", vm_ref),
-                                    sr_ref: sr_ref.clone(),
-                                    virtual_size_bytes: size_bytes,
-                                    physical_utilisation_bytes: 0,
-                                    vdi_type: "user".into(),
-                                    read_only: mode == "RO",
-                                    sharable: false,
-                                    is_a_snapshot: false,
-                                    location: format!("vhd/{}.vhd", name),
-                                });
-
-                                let dev_letter = (b'a' + userdevice.parse::<u8>().unwrap_or(0)) as char;
-                                self.state.vbds.push(crate::model::VbdRecord {
-                                    opaque_ref: new_vbd_ref.clone(),
-                                    uuid: uuid_like(),
-                                    vm_ref: vm_ref.clone(),
-                                    vdi_ref: new_vdi_ref.clone(),
-                                    userdevice: userdevice.clone(),
-                                    device: format!("xvd{}", dev_letter),
-                                    bootable,
-                                    mode: mode.clone(),
-                                    vbd_type: "Disk".into(),
-                                    currently_attached: true,
-                                    empty: false,
-                                    qos_rate: "Unlimited".into(),
-                                });
-
                                 self.state.events.insert(0, SystemEvent {
                                     timestamp: chrono_now_string(),
                                     level: "INFO",
-                                    source: "VBD.create".into(),
-                                    description: format!("Created and attached virtual disk '{}' ({} GB, xvd{}) to VM {}", name, size_gb, dev_letter, vm_ref),
+                                    source: "Add disk".into(),
+                                    description: format!("Creating virtual disk '{}' ({} GB, position {}) for VM {}", name, size_gb, userdevice, vm_ref),
                                 });
-
-                                self.xen_client.send(XenCommand::VdiCreate {
+                                self.xen_client.send(XenCommand::VdiCreateAndAttach {
+                                    vm_ref,
                                     sr_ref,
                                     name: name.clone(),
                                     size_bytes,
-                                });
-                                self.xen_client.send(XenCommand::VbdCreate {
-                                    vm_ref,
-                                    vdi_ref: new_vdi_ref,
                                     userdevice,
                                     bootable,
                                     mode,
-                                    vbd_type: "Disk".into(),
                                 });
-                                self.storage_state.status_message = Some((format!("Created and attached virtual disk '{}' to VM", name), false));
+                                self.storage_state.status_message = Some((format!("Creating virtual disk '{}'...", name), false));
+                                self.storage_state.pending_disk_base = Some(ui::tabs::storage::disk_event_count(&self.state));
                             }
                             ui::tabs::storage::StorageAction::AttachExistingVdi { vm_ref, vdi_ref, userdevice, bootable, mode } => {
                                 let new_vbd_ref = format!("OpaqueRef:vbd_{}_{}", vm_ref.replace("OpaqueRef:", ""), userdevice);
@@ -2687,27 +2665,10 @@ impl eframe::App for XcpCenterApp {
                         }
                         match net_act {
                             ui::tabs::networking::NetworkingAction::AddVif { vm_ref, network_ref, mac, mtu } => {
-                                let dev_num = self.state.vifs.iter().filter(|v| v.vm_ref == vm_ref).count();
-                                let new_vif_ref = format!("OpaqueRef:vif_{}_{}", vm_ref.replace("OpaqueRef:", ""), dev_num);
-                                self.state.vifs.push(crate::model::VifRecord {
-                                    opaque_ref: new_vif_ref.clone(),
-                                    uuid: uuid_like(),
-                                    device: dev_num.to_string(),
-                                    mac: mac.clone(),
-                                    mtu,
-                                    currently_attached: true,
-                                    ip_address: "".into(),
-                                    qos_rate: "Unlimited".into(),
-                                    vm_ref: vm_ref.clone(),
-                                    network_ref: network_ref.clone(),
-                                });
-                                self.state.events.insert(0, SystemEvent {
-                                    timestamp: chrono_now_string(),
-                                    level: "INFO",
-                                    source: "VIF.create".into(),
-                                    description: format!("Created and attached virtual interface (MAC: {}, MTU: {}) to VM {}", mac, mtu, vm_ref),
-                                });
-                                self.networking_state.status_message = Some((format!("Virtual interface created and attached to VM (MAC: {})", mac), false));
+                                // The interface appears from the pool records once XAPI has
+                                // created it; the outcome arrives as a VIF.create event.
+                                self.networking_state.status_message = Some(("Creating virtual interface...".into(), false));
+                                self.networking_state.pending_vif_base = Some(ui::tabs::networking::vif_event_count(&self.state));
                                 self.xen_client.send(XenCommand::VifCreate { vm_ref, network_ref, mac, mtu });
                             }
                             ui::tabs::networking::NetworkingAction::EditVif { vif_ref, network_ref, mac, mtu, qos_rate } => {
@@ -2817,6 +2778,9 @@ impl eframe::App for XcpCenterApp {
                                 self.state.push_event(&chrono_now_string(), "INFO", "VLAN.create", format!("{} (NIC of {})...", call.label, self.state.hosts.iter().find(|h| h.opaque_ref == host_ref).map(|h| h.name_label.as_str()).unwrap_or("?")));
                                 self.networking_state.status_message = Some((format!("Creating VLAN {} ('{}') on every host of the pool...", vlan, network_name), false));
                                 self.xen_client.send(XenCommand::XapiCall(call));
+                            }
+                            ui::tabs::networking::NetworkingAction::OpenNetworkAdmin => {
+                                self.xapi_admin.open(&self.state, None, None, Some(ui::dialogs::xapi_admin::Section::Networks));
                             }
                             ui::tabs::networking::NetworkingAction::None => {}
                         }
@@ -3032,79 +2996,13 @@ impl eframe::App for XcpCenterApp {
                                 self.xen_client.send(XenCommand::VmDeleteSnapshot { snapshot_ref });
                             }
                             ui::tabs::snapshots::SnapshotsAction::NewVmFromSnapshot { snapshot_ref, new_vm_name } => {
-                                let new_vm_ref = format!("OpaqueRef:vm_from_snap_{}", self.state.vms.len() + 1);
-                                self.state.vms.push(crate::model::VmRecord {
-                                    opaque_ref: new_vm_ref.clone(),
-                                    uuid: uuid_like(),
-                                    name_label: new_vm_name.clone(),
-                                    name_description: format!("Cloned from snapshot {}", snapshot_ref),
-                                    tags: Vec::new(),
-                                    power_state: crate::model::VmPowerState::Halted,
-                                    vcpus: 2,
-                                    memory_actual_bytes: 4 * 1024 * 1024 * 1024,
-                                    memory_dynamic_min: 2 * 1024 * 1024 * 1024,
-                                    memory_dynamic_max: 4 * 1024 * 1024 * 1024,
-                                    memory_static_max: 8 * 1024 * 1024 * 1024,
-                                    os_name: "Cloned VM".into(),
-                                    ip_address: "".into(),
-                                    host_ref: "OpaqueRef:host_1".into(),
-                                    disk_size_bytes: 42949672960,
-                                    cpu_usage_pct: 0.0,
-                                    uptime_seconds: 0,
-                                    is_template: false,
-                                    console_url: format!("http://127.0.0.1/console?uuid={}", uuid_like()),
-                                    console_protocol: "rfb".into(),
-                                    ha_restart_priority: String::new(),
-                                    ha_order: 0,
-                                    ha_start_delay: 0,
-                                });
-
-                                self.state.events.insert(0, SystemEvent {
-                                    timestamp: chrono_now_string(),
-                                    level: "INFO",
-                                    source: "VM.clone".into(),
-                                    description: format!("Created new Virtual Machine '{}' from snapshot {}", new_vm_name, snapshot_ref),
-                                });
-
-                                self.snapshots_state.status_message = Some((format!("Created new VM '{}' from snapshot", new_vm_name), false));
+                                // The VM shows up from the pool records; the outcome is a VM.clone event.
+                                self.snapshots_state.status_message = Some((format!("Creating VM '{}' from the snapshot... (see Events for the result)", new_vm_name), false));
                                 self.xen_client.send(XenCommand::VmCloneSnapshot { snapshot_ref, new_name: new_vm_name });
                             }
                             ui::tabs::snapshots::SnapshotsAction::SaveAsTemplate { snapshot_ref, template_name } => {
-                                let new_tpl_ref = format!("OpaqueRef:tpl_from_snap_{}", self.state.vms.len() + 1);
-                                self.state.vms.push(crate::model::VmRecord {
-                                    opaque_ref: new_tpl_ref,
-                                    uuid: uuid_like(),
-                                    name_label: template_name.clone(),
-                                    name_description: format!("Template created from snapshot {}", snapshot_ref),
-                                    tags: Vec::new(),
-                                    power_state: crate::model::VmPowerState::Halted,
-                                    vcpus: 2,
-                                    memory_actual_bytes: 4 * 1024 * 1024 * 1024,
-                                    memory_dynamic_min: 2 * 1024 * 1024 * 1024,
-                                    memory_dynamic_max: 4 * 1024 * 1024 * 1024,
-                                    memory_static_max: 8 * 1024 * 1024 * 1024,
-                                    os_name: "Template".into(),
-                                    ip_address: "".into(),
-                                    host_ref: "OpaqueRef:host_1".into(),
-                                    disk_size_bytes: 42949672960,
-                                    cpu_usage_pct: 0.0,
-                                    uptime_seconds: 0,
-                                    is_template: true,
-                                    console_url: "".into(),
-                                    console_protocol: "rfb".into(),
-                                    ha_restart_priority: String::new(),
-                                    ha_order: 0,
-                                    ha_start_delay: 0,
-                                });
-
-                                self.state.events.insert(0, SystemEvent {
-                                    timestamp: chrono_now_string(),
-                                    level: "INFO",
-                                    source: "VM.copy".into(),
-                                    description: format!("Saved snapshot {} as template '{}'", snapshot_ref, template_name),
-                                });
-
-                                self.snapshots_state.status_message = Some((format!("Saved template '{}' successfully", template_name), false));
+                                self.snapshots_state.status_message = Some((format!("Creating template '{}'... (see Events for the result)", template_name), false));
+                                self.xen_client.send(XenCommand::TemplateFromSnapshot { snapshot_ref, name: template_name });
                             }
                             ui::tabs::snapshots::SnapshotsAction::EditSnapshot { snapshot_ref, new_name, new_description } => {
                                 if let Some(s) = self.state.snapshots.iter_mut().find(|s| s.opaque_ref == snapshot_ref) {
@@ -3450,23 +3348,15 @@ impl eframe::App for XcpCenterApp {
         }
 
         let new_vm_act = render_new_vm_dialog(ctx, &mut self.new_vm_dialog, &self.state);
-        if let NewVmAction::Create(new_vm) = new_vm_act {
-            let name = new_vm.name_label.clone();
-            self.xen_client.send(XenCommand::VmCreate {
-                name: new_vm.name_label.clone(),
-                description: new_vm.name_description.clone(),
-                vcpus: new_vm.vcpus,
-                memory_bytes: new_vm.memory_dynamic_max,
-                host_ref: new_vm.host_ref.clone(),
-                template_ref: None,
-            });
-            self.state.vms.push(new_vm);
+        if let NewVmAction::Create(spec) = new_vm_act {
+            // The VM appears from the pool records; the outcome is a VM.create event.
             self.state.events.insert(0, SystemEvent {
                 timestamp: chrono_now_string(),
                 level: "INFO",
-                source: "VM.create".into(),
-                description: format!("Created new virtual machine '{}'", name),
+                source: "New VM".into(),
+                description: format!("Creating VM '{}'...", spec.name),
             });
+            self.xen_client.send(XenCommand::VmFromTemplate(spec));
         }
 
         let new_sr_act = render_new_sr_dialog(ctx, &mut self.new_sr_dialog);
@@ -3611,6 +3501,15 @@ impl eframe::App for XcpCenterApp {
                             SelectedItem::Pool(self.state.pool.opaque_ref.clone())
                         };
                     }
+                }
+                DeleteTargetKind::Template => {
+                    self.xen_client.send(XenCommand::TemplateDestroy { vm_ref: target_ref.clone() });
+                    if matches!(&self.selected, SelectedItem::Vm(r) if r == &target_ref) {
+                        self.selected = SelectedItem::Pool(self.state.pool.opaque_ref.clone());
+                    }
+                }
+                DeleteTargetKind::ToTemplate => {
+                    self.xen_client.send(XenCommand::VmToTemplate { vm_ref: target_ref.clone() });
                 }
                 DeleteTargetKind::Sr => {
                     self.state.events.insert(0, SystemEvent {
@@ -4003,6 +3902,7 @@ impl XcpCenterApp {
             cpu_usage_pct: 0.0,
             uptime_seconds: 0,
             is_template: false,
+            is_default_template: false,
             console_url: String::new(),
             console_protocol: "rfb".into(),
             ha_restart_priority: String::new(),

@@ -367,6 +367,7 @@ pub fn build(inp: &Inputs) -> Records {
             cpu_usage_pct: (f(g, "cpu") * 100.0) as f32,
             uptime_seconds: if running { u(g, "uptime") } else { 0 },
             is_template: u(g, "template") == 1,
+            is_default_template: false,
             console_url: String::new(),
             console_protocol: "pve".into(),
             ha_restart_priority: String::new(),

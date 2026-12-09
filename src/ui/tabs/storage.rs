@@ -166,6 +166,9 @@ pub struct StorageTabState {
     pub resize_vdi_size_gb: u32,
 
     pub status_message: Option<(String, bool)>,
+    /// Set while a "create and attach disk" runs: number of `VBD.create`
+    /// events when it was sent. A newer one carries the real outcome.
+    pub pending_disk_base: Option<usize>,
 }
 
 impl Default for StorageTabState {
@@ -236,8 +239,35 @@ impl Default for StorageTabState {
             resize_vdi_size_gb: 60,
 
             status_message: None,
+            pending_disk_base: None,
         }
     }
+}
+
+/// Whether new virtual disks can be created on this SR. ISO libraries and
+/// removable media (`udev`: DVD drives, USB) refuse VDI.create with
+/// SR_OPERATION_NOT_SUPPORTED.
+pub fn sr_holds_disks(sr: &crate::model::SrRecord) -> bool {
+    let t = sr.sr_type.to_ascii_lowercase();
+    !(t == "iso" || t == "udev" || t.contains("iso"))
+}
+
+/// The SR to propose for a new disk: the pool default SR when it can hold
+/// disks, otherwise the first SR that can.
+pub fn default_disk_sr(state: &ClusterState) -> Option<String> {
+    let def = &state.pool.default_sr_ref;
+    state.srs.iter()
+        .find(|s| &s.opaque_ref == def && sr_holds_disks(s))
+        .or_else(|| state.srs.iter().find(|s| sr_holds_disks(s)))
+        .map(|s| s.opaque_ref.clone())
+}
+
+/// Event source of the "create and attach disk" outcome.
+pub const DISK_EVENT: &str = "VBD.create";
+
+/// How many `VBD.create` events the log holds.
+pub fn disk_event_count(state: &ClusterState) -> usize {
+    state.events.iter().filter(|e| e.source == DISK_EVENT).count()
 }
 
 pub fn render_storage_tab(
@@ -247,6 +277,19 @@ pub fn render_storage_tab(
     tab_state: &mut StorageTabState,
 ) -> StorageAction {
     let mut action = StorageAction::None;
+
+    if let Some(base) = tab_state.pending_disk_base {
+        let n = disk_event_count(state);
+        if n > base {
+            if let Some(ev) = state.events.iter().find(|e| e.source == DISK_EVENT) {
+                tab_state.status_message = Some((ev.description.clone(), ev.level == "ERROR"));
+            }
+            tab_state.pending_disk_base = None;
+        } else if n < base {
+            // The event log was trimmed: stop waiting rather than guess.
+            tab_state.pending_disk_base = None;
+        }
+    }
 
     ScrollArea::vertical().show(ui, |ui| {
         // Status notification banner
@@ -392,8 +435,9 @@ fn render_vm_storage(
                     tab_state.show_attach_existing_vdi_dialog = false;
                     tab_state.show_edit_disk_dialog = false;
                     tab_state.show_insert_iso_dialog = false;
-                    if tab_state.new_disk_sr_ref.is_empty() && !state.srs.is_empty() {
-                        tab_state.new_disk_sr_ref = state.srs[0].opaque_ref.clone();
+                    let still_valid = state.srs.iter().any(|s| s.opaque_ref == tab_state.new_disk_sr_ref && sr_holds_disks(s));
+                    if !still_valid {
+                        tab_state.new_disk_sr_ref = default_disk_sr(state).unwrap_or_default();
                     }
                     tab_state.new_disk_name = format!("{}-Disk-{}", vm.name_label, vm_vbds.len());
                     tab_state.new_disk_userdevice = next_userdevice(&vm_vbds);
@@ -511,7 +555,7 @@ fn render_vm_storage(
                                     .unwrap_or_else(|| "Select Storage Repository...".into())
                             )
                             .show_ui(ui, |ui| {
-                                for sr in &state.srs {
+                                for sr in state.srs.iter().filter(|s| sr_holds_disks(s)) {
                                     let label = format!("{} (Type: {}, Free: {:.1} GB)", sr.name_label, sr.sr_type, (sr.physical_size_bytes.saturating_sub(sr.physical_utilisation_bytes)) as f64 / 1e9);
                                     ui.selectable_value(&mut tab_state.new_disk_sr_ref, sr.opaque_ref.clone(), label);
                                 }
@@ -552,7 +596,8 @@ fn render_vm_storage(
                         .fill(Color32::from_rgb(0, 110, 210))
                         .rounding(Rounding::same(3.0));
 
-                    if ui.add(btn_create).clicked() {
+                    let sr_ok = state.srs.iter().any(|s| s.opaque_ref == tab_state.new_disk_sr_ref && sr_holds_disks(s));
+                    if ui.add_enabled(sr_ok, btn_create).on_disabled_hover_text("Choose a storage repository that can hold virtual disks").clicked() {
                         action = StorageAction::AddVbdAndVdi {
                             vm_ref: vm.opaque_ref.clone(),
                             sr_ref: tab_state.new_disk_sr_ref.clone(),
@@ -1831,4 +1876,34 @@ fn render_sr_vdis_panel(
                     }
                 });
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sr(t: &str) -> crate::model::SrRecord {
+        crate::model::SrRecord {
+            opaque_ref: format!("OpaqueRef:{}", t),
+            uuid: String::new(),
+            name_label: t.into(),
+            name_description: String::new(),
+            tags: vec![],
+            sr_type: t.into(),
+            physical_size_bytes: 0,
+            physical_utilisation_bytes: 0,
+            shared: false,
+            location: String::new(),
+        }
+    }
+
+    #[test]
+    fn only_disk_srs_take_new_disks() {
+        for t in ["lvm", "ext", "nfs", "lvmoiscsi", "lvmohba", "xfs", "zfs", "smb"] {
+            assert!(sr_holds_disks(&sr(t)), "{t}");
+        }
+        for t in ["iso", "udev", "ISO"] {
+            assert!(!sr_holds_disks(&sr(t)), "{t}");
+        }
+    }
 }
