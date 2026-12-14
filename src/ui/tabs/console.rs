@@ -53,6 +53,14 @@ pub struct VmConsoleSession {
 
     pub cursor_visible: bool,
     pub last_blink_time: f64,
+
+    /// Console URL the live session was opened with: XAPI gives a new one
+    /// when the VM reboots, so a change means "reconnect now".
+    pub opened_url: String,
+    /// Automatic reconnection after the console dropped while the VM runs
+    /// (guest reboots, Windows updates): when to retry, and how many tries.
+    pub reconnect_at: Option<f64>,
+    pub reconnect_tries: u32,
 }
 
 impl VmConsoleSession {
@@ -71,6 +79,9 @@ impl VmConsoleSession {
             last_texture_version: 0,
             cursor_visible: true,
             last_blink_time: 0.0,
+            opened_url: String::new(),
+            reconnect_at: None,
+            reconnect_tries: 0,
         }
     }
 
@@ -136,6 +147,39 @@ pub fn render_console_tab(
                     session.last_blink_time = now;
                 }
 
+                // Automatic reconnection: a console that dropped while the VM is still
+                // running (guest reboot, Windows updates) is opened again, with a growing
+                // pause between tries; a new console URL from XAPI reconnects at once.
+                if let Some(vnc) = session.vnc_session.clone() {
+                    let st = vnc.status.lock().map(|s| s.clone()).ok();
+                    match st {
+                        Some(VncStatus::Connected { .. }) => {
+                            session.reconnect_tries = 0;
+                            session.reconnect_at = None;
+                            if vm.console_protocol != "pve" && !vm.console_url.is_empty() && !session.opened_url.is_empty() && vm.console_url != session.opened_url {
+                                vnc.disconnect();
+                                session.vnc_session = None;
+                            }
+                        }
+                        Some(VncStatus::Disconnected { error }) if is_running && state.connected => {
+                            let cert = error.as_deref().and_then(crate::net::parse_untrusted).is_some();
+                            if !cert {
+                                let at = *session.reconnect_at.get_or_insert_with(|| {
+                                    now + [2.0, 3.0, 5.0, 8.0, 10.0][(session.reconnect_tries as usize).min(4)]
+                                });
+                                if now >= at {
+                                    session.reconnect_tries += 1;
+                                    session.reconnect_at = None;
+                                    session.vnc_session = None;
+                                } else {
+                                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+
                 // If running and connected to live XenServer, establish real VNC session if not already active
                 if is_running && state.connected && session.vnc_session.is_none() && vm.console_protocol == "pve" {
                     // Proxmox: ticket from the live API session, RFB over websocket
@@ -163,6 +207,7 @@ pub fn render_console_tab(
                         state.session_id.clone(),
                     );
                     session.vnc_session = Some(Arc::new(vnc));
+                    session.opened_url = vm.console_url.clone();
                 }
 
                 // =========================================================================
@@ -523,9 +568,20 @@ pub fn render_console_tab(
                             return action;
                         }
 
+                        if let Some(at) = session.reconnect_at {
+                            painter.text(
+                                Pos2::new(center.x, center.y + 40.0),
+                                egui::Align2::CENTER_CENTER,
+                                format!("Reconnecting automatically in {:.0} s (attempt {})", (at - now).max(0.0).ceil(), session.reconnect_tries + 1),
+                                FontId::proportional(12.5),
+                                Color32::from_rgb(170, 180, 195),
+                            );
+                        }
                         let reconn_btn = Rect::from_center_size(Pos2::new(center.x, center.y + 70.0), Vec2::new(180.0, 32.0));
                         if ui.put(reconn_btn, egui::Button::new(RichText::new("↻ Reconnect Console").size(13.0).color(Color32::WHITE)).fill(Color32::from_rgb(0, 120, 215))).clicked() {
                             session.vnc_session = None;
+                            session.reconnect_at = None;
+                            session.reconnect_tries = 0;
                         }
                         return action;
                     }

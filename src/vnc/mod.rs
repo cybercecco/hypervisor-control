@@ -475,8 +475,14 @@ fn run_vnc_client(
     // --- MAIN RFB EVENT LOOP ---
     let mut current_width = fb_width;
     let mut current_height = fb_height;
+    // Why the session ended (shown on the console); None: closed by us
+    let mut end_reason: Option<String> = None;
+    // Last data from the server / last full refresh asked: a quiet link gets a
+    // full update request every few seconds, which also finds a dead socket.
+    let mut last_rx = std::time::Instant::now();
+    let mut last_refresh = std::time::Instant::now();
 
-    while running.load(Ordering::Relaxed) {
+    'session: while running.load(Ordering::Relaxed) {
         // 1. Process outgoing GUI commands
         while let Ok(cmd) = rx.try_recv() {
             match cmd {
@@ -555,20 +561,23 @@ fn run_vnc_client(
         let mut msg_type_buf = [0u8; 1];
         match stream.read(&mut msg_type_buf) {
             Ok(1) => {
+                last_rx = std::time::Instant::now();
                 let msg_type = msg_type_buf[0];
                 match msg_type {
                     0 => {
                         // FramebufferUpdate
                         let mut update_hdr = [0u8; 3]; // 1 pad, 2 rect_count
-                        if read_exact_with_timeout(&mut stream, &mut update_hdr, &running).is_err() {
-                            break;
+                        if let Err(e) = read_exact_with_timeout(&mut stream, &mut update_hdr, &running) {
+                            end_reason = Some(e);
+                            break 'session;
                         }
                         let rect_count = u16::from_be_bytes([update_hdr[1], update_hdr[2]]);
 
                         for _ in 0..rect_count {
                             let mut rect_hdr = [0u8; 12];
-                            if read_exact_with_timeout(&mut stream, &mut rect_hdr, &running).is_err() {
-                                break;
+                            if let Err(e) = read_exact_with_timeout(&mut stream, &mut rect_hdr, &running) {
+                                end_reason = Some(e);
+                                break 'session;
                             }
                             let rx = u16::from_be_bytes([rect_hdr[0], rect_hdr[1]]);
                             let ry = u16::from_be_bytes([rect_hdr[2], rect_hdr[3]]);
@@ -586,8 +595,9 @@ fn run_vnc_client(
                                 let bytes_per_pixel = (bpp / 8) as usize;
                                 let raw_len = (rw as usize) * (rh as usize) * bytes_per_pixel;
                                 let mut raw_data = vec![0u8; raw_len];
-                                if read_exact_with_timeout(&mut stream, &mut raw_data, &running).is_err() {
-                                    break;
+                                if let Err(e) = read_exact_with_timeout(&mut stream, &mut raw_data, &running) {
+                                    end_reason = Some(e);
+                                    break 'session;
                                 }
 
                                 if let Ok(mut frame) = fb.lock() {
@@ -658,8 +668,9 @@ fn run_vnc_client(
                             } else if encoding == 1 {
                                 // CopyRect
                                 let mut copy_buf = [0u8; 4];
-                                if read_exact_with_timeout(&mut stream, &mut copy_buf, &running).is_err() {
-                                    break;
+                                if let Err(e) = read_exact_with_timeout(&mut stream, &mut copy_buf, &running) {
+                                    end_reason = Some(e);
+                                    break 'session;
                                 }
                                 let src_x = u16::from_be_bytes([copy_buf[0], copy_buf[1]]);
                                 let src_y = u16::from_be_bytes([copy_buf[2], copy_buf[3]]);
@@ -700,12 +711,19 @@ fn run_vnc_client(
                     1 => {
                         // SetColourMapEntries (not used with true colour, but must be consumed)
                         let mut hdr = [0u8; 5]; // 1 pad, 2 first colour, 2 count
-                        if read_exact_with_timeout(&mut stream, &mut hdr, &running).is_err() {
-                            break;
+                        if let Err(e) = read_exact_with_timeout(&mut stream, &mut hdr, &running) {
+                            end_reason = Some(e);
+                            break 'session;
                         }
                         let count = u16::from_be_bytes([hdr[3], hdr[4]]) as usize;
                         let mut colours = vec![0u8; count * 6];
-                        read_exact_with_timeout(&mut stream, &mut colours, &running).ok();
+                        if let Err(e) = read_exact_with_timeout(&mut stream, &mut colours, &running) {
+
+                            end_reason = Some(e);
+
+                            break 'session;
+
+                        }
                     }
                     2 => {
                         // Bell - ignore
@@ -713,32 +731,56 @@ fn run_vnc_client(
                     3 => {
                         // ServerCutText
                         let mut cut_hdr = [0u8; 7]; // 3 pad, 4 len
-                        read_exact_with_timeout(&mut stream, &mut cut_hdr, &running).ok();
+                        if let Err(e) = read_exact_with_timeout(&mut stream, &mut cut_hdr, &running) {
+
+                            end_reason = Some(e);
+
+                            break 'session;
+
+                        }
                         let text_len = u32::from_be_bytes([cut_hdr[3], cut_hdr[4], cut_hdr[5], cut_hdr[6]]) as usize;
                         let mut text_buf = vec![0u8; text_len];
-                        read_exact_with_timeout(&mut stream, &mut text_buf, &running).ok();
+                        if let Err(e) = read_exact_with_timeout(&mut stream, &mut text_buf, &running) {
+
+                            end_reason = Some(e);
+
+                            break 'session;
+
+                        }
                     }
-                    _ => {
-                        // Unknown message type, sleep briefly
-                        thread::sleep(Duration::from_millis(5));
+                    other => {
+                        // The length of an unknown message is unknown: the stream is lost.
+                        end_reason = Some(format!("Unexpected RFB message type {}", other));
+                        break 'session;
                     }
                 }
             }
             Ok(_) => {
-                thread::sleep(Duration::from_millis(5));
+                // read() returning 0 bytes: the server closed the connection
+                // (the VM rebooted or stopped). Looping here froze the console.
+                end_reason = Some("The console connection was closed by the server (VM restarting?)".to_string());
+                break 'session;
             }
             Err(ref e) if e.kind() == std::io::ErrorKind::TimedOut || e.kind() == std::io::ErrorKind::WouldBlock => {
+                if last_rx.elapsed() > Duration::from_secs(5) && last_refresh.elapsed() > Duration::from_secs(5) {
+                    last_refresh = std::time::Instant::now();
+                    if let Err(e) = send_framebuffer_update_request(&mut stream, 0, 0, 0, current_width as u16, current_height as u16) {
+                        end_reason = Some(format!("Console connection lost: {}", e));
+                        break 'session;
+                    }
+                }
                 thread::sleep(Duration::from_millis(5));
             }
-            Err(_e) => {
-                break;
+            Err(e) => {
+                end_reason = Some(format!("Console connection lost: {}", e));
+                break 'session;
             }
         }
     }
 
     if let Ok(mut st) = status.lock() {
         *st = VncStatus::Disconnected {
-            error: Some("VNC session closed".to_string()),
+            error: Some(end_reason.unwrap_or_else(|| "VNC session closed".to_string())),
         };
     }
 }
@@ -794,9 +836,11 @@ fn read_exact_with_timeout(
                 retries = 0;
             }
             Err(ref e) if e.kind() == std::io::ErrorKind::TimedOut || e.kind() == std::io::ErrorKind::WouldBlock => {
+                // A guest busy rebooting or changing resolution can pause the
+                // stream mid-message for a while: allow ~30 s without data.
                 retries += 1;
-                if retries > 100 {
-                    return Err("Read timed out".to_string());
+                if retries > 500 {
+                    return Err("The console stopped sending data".to_string());
                 }
                 thread::sleep(Duration::from_millis(10));
             }
