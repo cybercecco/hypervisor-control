@@ -192,6 +192,24 @@ pub struct HaResource {
     pub group: String,
     /// current state reported by the HA manager
     pub status: String,
+    pub max_restart: u64,
+    pub max_relocate: u64,
+    /// PVE 9 only (true when not set)
+    pub failback: bool,
+    pub comment: String,
+}
+
+impl HaResource {
+    pub fn spec(&self) -> crate::pve::cluster::HaResourceSpec {
+        crate::pve::cluster::HaResourceSpec {
+            state: self.state.clone(),
+            group: self.group.clone(),
+            max_restart: self.max_restart,
+            max_relocate: self.max_relocate,
+            failback: self.failback,
+            comment: self.comment.clone(),
+        }
+    }
 }
 
 /// Last backup task of a guest (`/cluster/tasks`, type vzdump).
@@ -212,6 +230,13 @@ pub struct Extra {
     pub jobs: Vec<BackupJob>,
     pub ha: Vec<HaResource>,
     pub ha_groups: Vec<String>,
+    /// Full HA group definitions (PVE 8)
+    pub ha_group_defs: Vec<crate::pve::cluster::HaGroup>,
+    /// HA rules (PVE 9); `ha_rules_api` tells whether the cluster has them
+    pub ha_rules: Vec<crate::pve::cluster::HaRule>,
+    pub ha_rules_api: bool,
+    /// Quorum, CRM master and per-node LRM state
+    pub ha_status: Vec<crate::pve::cluster::HaStatusLine>,
     pub last_backup: Vec<BackupRun>,
     /// Next free VMID (`/cluster/nextid`)
     pub next_vmid: u64,

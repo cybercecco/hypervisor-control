@@ -704,6 +704,15 @@ impl XcpCenterApp {
 
     /// Remote Desktop logins known for VMs: the console's own, plus those of
     /// Remote connections linked to a VM (the same login works in both places).
+    /// High Availability window of the active pool: XCP-ng pool HA or Proxmox HA manager.
+    fn open_ha(&mut self) {
+        if self.state.is_proxmox() {
+            self.pve_ha.open();
+        } else if let HaAction::ComputeMax { config, seq } = self.ha_dialog.open_for(&self.state) {
+            self.xen_client.send(XenCommand::HaComputeMax { config, seq });
+        }
+    }
+
     fn refresh_rdp_logins(&mut self) {
         // Proxmox links without the cluster name may point at a VM of another
         // cluster with the same vmid: drop them (the user links the VM again).
@@ -1417,14 +1426,8 @@ impl eframe::App for XcpCenterApp {
                             ui.close_menu();
                         }
                         ui.separator();
-                        if ui.add_enabled(!self.state.is_proxmox(), egui::Button::new("🛡 High Availability...")).on_disabled_hover_text(crate::ui::PVE_NA).clicked() {
-                            if let HaAction::ComputeMax { config, seq } = self.ha_dialog.open_for(&self.state) {
-                                self.xen_client.send(XenCommand::HaComputeMax { config, seq });
-                            }
-                            ui.close_menu();
-                        }
-                        if self.state.is_proxmox() && ui.button("🛡 Proxmox HA...").clicked() {
-                            self.pve_ha.open();
+                        if ui.button("🛡 High Availability...").clicked() {
+                            self.open_ha();
                             ui.close_menu();
                         }
                         if self.state.is_proxmox() && ui.button("🧰 Proxmox Administration...").clicked() {
@@ -2181,11 +2184,7 @@ impl eframe::App for XcpCenterApp {
 
         // Handle Tree Actions (including right-click context menu clicks)
         match tree_action {
-            TreeAction::OpenHa => {
-                if let HaAction::ComputeMax { config, seq } = self.ha_dialog.open_for(&self.state) {
-                    self.xen_client.send(XenCommand::HaComputeMax { config, seq });
-                }
-            }
+            TreeAction::OpenHa => self.open_ha(),
             TreeAction::DisconnectPool => self.disconnect_active(),
             TreeAction::PveGuestTools { vm_ref, clone } => {
                 use ui::dialogs::pve_guest::Section as GS;
@@ -2454,8 +2453,11 @@ impl eframe::App for XcpCenterApp {
                                 | GeneralAction::AddToRemote { .. }
                                 | GeneralAction::AddAllToRemote
                                 | GeneralAction::OpenInRemote { .. }
+                                | GeneralAction::OpenHa
                         );
-                        if let GeneralAction::AddToRemote { vm_ref } = &gen_act {
+                        if matches!(gen_act, GeneralAction::OpenHa) {
+                            self.open_ha();
+                        } else if let GeneralAction::AddToRemote { vm_ref } = &gen_act {
                             self.add_vm_to_remote(vm_ref);
                         } else if matches!(gen_act, GeneralAction::AddAllToRemote) {
                             self.add_all_vms_to_remote();
@@ -3546,10 +3548,9 @@ impl eframe::App for XcpCenterApp {
             }
             self.xen_client.send(c);
         }
-        for ch in ui::dialogs::pve_ha::render_pve_ha(ctx, &mut self.pve_ha, &self.state) {
-            let st = ch.state.clone().unwrap_or_else(|| "not managed".into());
-            self.state.push_event(&chrono_now_string(), "INFO", "proxmox.ha", format!("HA of {} -> {}", ch.vm_ref, st));
-            self.xen_client.send(XenCommand::PveHaSet { vm_ref: ch.vm_ref, state: ch.state, group: ch.group });
+        for call in ui::dialogs::pve_ha::render_pve_ha(ctx, &mut self.pve_ha, &self.state) {
+            self.state.push_event(&chrono_now_string(), "INFO", "proxmox.ha", format!("{}...", call.label));
+            self.xen_client.send(XenCommand::PveCall(call));
         }
 
         match render_trust_dialog(ctx, &mut self.trust_dialog) {

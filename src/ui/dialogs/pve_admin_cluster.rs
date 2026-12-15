@@ -101,7 +101,7 @@ fn take<T>(r: Result<T, String>, d: &mut Option<String>) -> Option<T> {
 pub fn ha(ui: &mut egui::Ui, d: &mut PveAdminDialog, state: &ClusterState, cache: &PveDataCache, out: &mut Vec<XenCommand>) {
     let gk = pc::q_ha_groups().key;
     let rk = pc::q_ha_rules().key;
-    hint(ui, "HA resources (which guests are managed) are in the HA tab of each guest. Groups (PVE 8) or rules (PVE 9) say where they may run.");
+    hint(ui, "Which guests HA manages, and placement rules: Pool > High Availability.... Groups (PVE 8) or rules (PVE 9) say where they may run.");
     let groups = cache.ok(&gk).map(pc::parse_ha_groups);
     let rules = cache.ok(&rk).map(pc::parse_ha_rules).unwrap_or_default();
     if groups.is_none() && cache.ok(&rk).is_none() && pending(ui, cache, &gk) {
@@ -170,18 +170,19 @@ pub fn ha(ui: &mut egui::Ui, d: &mut PveAdminDialog, state: &ClusterState, cache
         ui.separator();
         ui.label(RichText::new("HA rules (PVE 9)").strong());
         egui::Grid::new("pve_har").num_columns(5).striped(true).spacing([12.0, 3.0]).show(ui, |ui| {
-            for (id, kind, res, nodes, off) in &rules {
-                ui.label(if *off { RichText::new(id).color(crate::ui::theme::map(Color32::GRAY)) } else { RichText::new(id) });
-                ui.label(kind);
-                ui.label(res);
-                ui.label(nodes);
+            for r in &rules {
+                let id = &r.id;
+                ui.label(if r.disabled { RichText::new(id).color(crate::ui::theme::map(Color32::GRAY)) } else { RichText::new(id) });
+                ui.label(&r.kind);
+                ui.label(&r.resources);
+                ui.label(if r.kind == "resource-affinity" { &r.affinity } else { &r.nodes });
                 if ui.small_button("🗑").clicked() {
                     d.confirm = Some((format!("Delete HA rule {}?", id), pc::ha_rule_delete(id)));
                 }
                 ui.end_row();
             }
         });
-        hint(ui, "New rules: Proxmox web UI (Datacenter > HA > Affinity Rules).");
+        hint(ui, "New and edited rules: Pool > High Availability..., Placement rules.");
     }
     ui.separator();
     hint(ui, "Node maintenance mode: from the node shell, ha-manager crm-command node-maintenance enable <node> (not available in the API).");

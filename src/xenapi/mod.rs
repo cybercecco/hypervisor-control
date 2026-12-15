@@ -392,7 +392,6 @@ pub enum XenCommand {
     PveCreate(crate::pve::CreateSpec),
     PveBackupRun { vm_ref: String, storage: String },
     PveRestore { volid: String, node: String, storage: String, kind: String },
-    PveHaSet { vm_ref: String, state: Option<String>, group: String },
     PveBackupJobSave(crate::pve::extra::JobSpec),
     PveBackupJobDelete { id: String },
     /// Browse a backup on a Proxmox Backup Server storage (answered by `PveFiles`)
@@ -2130,7 +2129,6 @@ fn handle_op(cmd: XenCommand, sess: &String, url: &String, event_tx: &Sender<Xen
         | XenCommand::PveCreate(_)
         | XenCommand::PveBackupRun { .. }
         | XenCommand::PveRestore { .. }
-        | XenCommand::PveHaSet { .. }
         | XenCommand::PveBackupJobSave(_)
         | XenCommand::PveBackupJobDelete { .. }
         | XenCommand::PveFileList { .. }

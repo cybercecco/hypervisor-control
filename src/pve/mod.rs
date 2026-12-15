@@ -411,28 +411,39 @@ fn fetch_extra(api: &Api, resources: &[Value]) -> Extra {
             prune: prop_str(&j, "prune-backups"),
         });
     }
-    let status: HashMap<String, String> = api
-        .get("/cluster/ha/status/current")
-        .ok()
-        .and_then(|v| v.as_array().cloned())
+    let ha_current = api.get("/cluster/ha/status/current").unwrap_or(Value::Null);
+    let status: HashMap<String, String> = ha_current
+        .as_array()
+        .cloned()
         .unwrap_or_default()
         .iter()
         .filter(|e| sv(e, "type") == "service")
         .map(|e| (sv(e, "sid"), sv(e, "state")))
         .collect();
+    x.ha_status = cluster::parse_ha_status(&ha_current);
     for r in api.get("/cluster/ha/resources").ok().and_then(|v| v.as_array().cloned()).unwrap_or_default() {
         let sid = sv(&r, "sid");
-        x.ha.push(extra::HaResource { status: status.get(&sid).cloned().unwrap_or_default(), state: sv(&r, "state"), group: sv(&r, "group"), sid });
+        let n = |k: &str| r.get(k).map(|_| admin::num(&r, k)).unwrap_or(1);
+        x.ha.push(extra::HaResource {
+            status: status.get(&sid).cloned().unwrap_or_default(),
+            state: sv(&r, "state"),
+            group: sv(&r, "group"),
+            max_restart: n("max_restart"),
+            max_relocate: n("max_relocate"),
+            failback: r.get("failback").map(|_| admin::flag(&r, "failback")).unwrap_or(true),
+            comment: sv(&r, "comment"),
+            sid,
+        });
     }
-    x.ha_groups = api
-        .get("/cluster/ha/groups")
-        .ok()
-        .and_then(|v| v.as_array().cloned())
-        .unwrap_or_default()
-        .iter()
-        .map(|g| sv(g, "group"))
-        .filter(|g| !g.is_empty())
-        .collect();
+    x.ha_group_defs = api.get("/cluster/ha/groups").map(|v| cluster::parse_ha_groups(&v)).unwrap_or_default();
+    x.ha_groups = x.ha_group_defs.iter().map(|g| g.id.clone()).collect();
+    match api.get("/cluster/ha/rules") {
+        Ok(v) => {
+            x.ha_rules_api = true;
+            x.ha_rules = cluster::parse_ha_rules(&v);
+        }
+        Err(_) => x.ha_rules_api = false,
+    }
     x.next_vmid = api.get("/cluster/nextid").ok().map(|v| v.as_str().and_then(|s| s.parse().ok()).or(v.as_u64()).unwrap_or(0)).unwrap_or(0);
     x
 }
@@ -812,31 +823,6 @@ fn handle_op(ctx: &Ctx, cmd: XenCommand) {
             ctx.done(format!("Restore of {}", volid), r);
         }
 
-        // ---- HA
-        XenCommand::PveHaSet { vm_ref, state, group } => {
-            let r = (|| {
-                let (kind, vmid) = map::parse_vm_ref(&vm_ref).ok_or("not a Proxmox guest")?;
-                let sid = format!("{}:{}", if kind == "lxc" { "ct" } else { "vm" }, vmid);
-                let path = format!("/cluster/ha/resources/{}", enc(&sid));
-                match state.as_deref() {
-                    None => api.delete(&path).map(|_| format!("{} removed from HA", sid)),
-                    Some(st) => {
-                        let mut p: Vec<(&str, &str)> = vec![("state", st)];
-                        if !group.is_empty() {
-                            p.push(("group", group.as_str()));
-                        }
-                        if api.get(&path).is_ok() {
-                            api.put(&path, &p).map(|_| format!("{} -> {}", sid, st))
-                        } else {
-                            p.push(("sid", sid.as_str()));
-                            api.post("/cluster/ha/resources", &p).map(|_| format!("{} added to HA ({})", sid, st))
-                        }
-                    }
-                }
-            })();
-            ctx.done("HA".into(), r);
-        }
-
         // ---- Backup jobs (schedule + retention)
         XenCommand::PveBackupJobSave(spec) => {
             let r = (|| {
@@ -1137,8 +1123,21 @@ pub fn demo_extra() -> Extra {
             compress: "zstd".into(),
             prune: "keep-daily=7,keep-weekly=4,keep-monthly=3".into(),
         }],
-        ha: vec![HaResource { sid: "vm:100".into(), state: "started".into(), group: String::new(), status: "started".into() }],
+        ha: vec![HaResource {
+            sid: "vm:100".into(),
+            state: "started".into(),
+            group: String::new(),
+            status: "started".into(),
+            max_restart: 1,
+            max_relocate: 1,
+            failback: true,
+            comment: String::new(),
+        }],
         ha_groups: vec!["prefer-pve1".into()],
+        ha_group_defs: Vec::new(),
+        ha_rules: Vec::new(),
+        ha_rules_api: false,
+        ha_status: Vec::new(),
         last_backup: vec![
             BackupRun { vmid: 101, starttime: 1764032403, running: false, status: "OK".into() },
             BackupRun { vmid: 200, starttime: 1764033600, running: false, status: "job errors".into() },

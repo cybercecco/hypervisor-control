@@ -463,7 +463,7 @@ fn render_pool(
                             action = TreeAction::AddServer;
                             ui.close_menu();
                         }
-                        if ui.add_enabled(!state.is_proxmox(), egui::Button::new("🛡 High Availability...")).on_disabled_hover_text(crate::ui::PVE_NA).clicked() {
+                        if ui.button("🛡 High Availability...").clicked() {
                             action = TreeAction::OpenHa;
                             ui.close_menu();
                         }

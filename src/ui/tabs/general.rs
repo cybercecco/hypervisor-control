@@ -12,6 +12,8 @@ pub enum GeneralAction {
     /// Pool / cluster: every VM of it into the Remote tab
     AddAllToRemote,
     OpenInRemote { remote_id: String },
+    /// High Availability window of the pool / cluster
+    OpenHa,
 }
 
 pub fn render_general_tab(ui: &mut Ui, state: &ClusterState, selected: &SelectedItem, remotes: &[crate::config::RemoteConnection]) -> GeneralAction {
@@ -69,7 +71,15 @@ pub fn render_general_tab(ui: &mut Ui, state: &ClusterState, selected: &Selected
                             let default_sr = state.srs.iter().find(|s| s.opaque_ref == state.pool.default_sr_ref).map(|s| s.name_label.as_str()).unwrap_or("Not set");
                             prop_row(ui, "Default Storage Repository:", default_sr);
                         }
-                        let ha = if state.pool.ha_enabled {
+                        let ha = if state.is_proxmox() {
+                            let q = state.pve.ha_status.iter().find(|l| l.kind == "quorum").map(|l| l.status.clone());
+                            let n = state.pve.ha.len();
+                            match (n, q) {
+                                (0, _) => "No guest managed by the HA manager".to_string(),
+                                (n, Some(q)) => format!("{} guest(s) managed — quorum {}", n, q),
+                                (n, None) => format!("{} guest(s) managed", n),
+                            }
+                        } else if state.pool.ha_enabled {
                             let protected = state.vms.iter().filter(|v| v.ha_restart_priority == "restart").count();
                             format!(
                                 "Enabled — tolerates {} host failure(s), {} VM(s) protected{}",
@@ -77,12 +87,12 @@ pub fn render_general_tab(ui: &mut Ui, state: &ClusterState, selected: &Selected
                                 protected,
                                 if state.pool.ha_overcommitted { " — OVERCOMMITTED" } else { "" }
                             )
-                        } else if state.is_proxmox() {
-                            "Proxmox HA is not shown in this version".to_string()
                         } else {
-                            "Disabled (Pool menu > High Availability...)".to_string()
+                            "Disabled".to_string()
                         };
-                        prop_row(ui, "High Availability (HA):", &ha);
+                        if ha_row(ui, "High Availability (HA):", &ha) {
+                            action = GeneralAction::OpenHa;
+                        }
                         let total_ram_gb: f64 = state.hosts.iter().map(|h| h.memory_total_bytes).sum::<u64>() as f64 / (1024.0 * 1024.0 * 1024.0);
                         let free_ram_gb: f64 = state.hosts.iter().map(|h| h.memory_free_bytes).sum::<u64>() as f64 / (1024.0 * 1024.0 * 1024.0);
                         prop_row(ui, "Aggregate Physical Memory:", &format!("{:.1} GB Total ({:.1} GB Free)", total_ram_gb, free_ram_gb));
@@ -200,13 +210,25 @@ pub fn render_general_tab(ui: &mut Ui, state: &ClusterState, selected: &Selected
                             let disk_gb = vm.disk_size_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
                             prop_row(ui, "Virtual Disk Size:", &format!("{:.1} GB", disk_gb));
                             prop_row(ui, "Guest Uptime:", &format!("{}h {}m", vm.uptime_seconds / 3600, (vm.uptime_seconds % 3600) / 60));
+                            if !state.is_proxmox() && !vm.is_template {
+                                let ha = if !state.pool.ha_enabled {
+                                    format!("{} (pool HA disabled)", crate::ui::dialogs::ha::priority_label(&vm.ha_restart_priority))
+                                } else {
+                                    format!("{} — start order {}, delay {} s", crate::ui::dialogs::ha::priority_label(&vm.ha_restart_priority), vm.ha_order, vm.ha_start_delay)
+                                };
+                                if ha_row(ui, "High Availability (HA):", &ha) {
+                                    action = GeneralAction::OpenHa;
+                                }
+                            }
                             if let Some((kind, vmid)) = crate::pve::map::parse_vm_ref(&vm.opaque_ref) {
                                 let ha = state
                                     .pve
                                     .ha_for(kind, vmid)
                                     .map(|h| format!("{}{}", h.state, if h.group.is_empty() { String::new() } else { format!(" (group {})", h.group) }))
                                     .unwrap_or_else(|| "not managed".into());
-                                prop_row(ui, "Proxmox HA:", &ha);
+                                if ha_row(ui, "High Availability (HA):", &ha) {
+                                    action = GeneralAction::OpenHa;
+                                }
                                 let last = state
                                     .pve
                                     .last_backup_of(vmid)
@@ -358,6 +380,19 @@ fn prop_row(ui: &mut Ui, label: &str, val: &str) {
     ui.label(RichText::new(label).strong().size(12.0).color(crate::ui::theme::rgb(50, 60, 75)));
     ui.label(RichText::new(val).size(12.0).color(crate::ui::theme::rgb(20, 25, 35)));
     ui.end_row();
+}
+
+/// Property row with a "Configure HA..." button; true when it is clicked.
+fn ha_row(ui: &mut Ui, label: &str, val: &str) -> bool {
+    ui.label(RichText::new(label).strong().size(12.0).color(crate::ui::theme::rgb(50, 60, 75)));
+    let clicked = ui
+        .horizontal(|ui| {
+            ui.label(RichText::new(val).size(12.0).color(crate::ui::theme::rgb(20, 25, 35)));
+            ui.add(egui::Button::new(RichText::new("🛡 Configure HA...").size(11.0))).clicked()
+        })
+        .inner;
+    ui.end_row();
+    clicked
 }
 
 /// "Tags:" grid row: one chip per tag (✕ removes it) and a field to add one.

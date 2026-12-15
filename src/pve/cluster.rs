@@ -282,13 +282,201 @@ pub fn ha_group_delete(id: &str) -> Call {
     Call::new(format!("Delete HA group {}", id), Method::Delete, format!("/cluster/ha/groups/{}", enc(id)), vec![]).then(q_ha_groups())
 }
 
-/// PVE 9 HA rules: (id, type, resources, nodes, disabled).
-pub fn parse_ha_rules(v: &Value) -> Vec<(String, String, String, String, bool)> {
-    arr(v).iter().map(|e| (st(e, "rule"), st(e, "type"), st(e, "resources"), st(e, "nodes"), flag(e, "disable"))).filter(|r| !r.0.is_empty()).collect()
+/// PVE 9 HA rule (`/cluster/ha/rules`): where resources may run (node affinity)
+/// or whether they run together / apart (resource affinity).
+#[derive(Debug, Clone, PartialEq)]
+pub struct HaRule {
+    pub id: String,
+    /// "node-affinity" or "resource-affinity"
+    pub kind: String,
+    /// "vm:100,ct:101"
+    pub resources: String,
+    /// node affinity: "pve1:2,pve2:1"
+    pub nodes: String,
+    /// node affinity: run only on these nodes (otherwise only preferred)
+    pub strict: bool,
+    /// resource affinity: "positive" (together) or "negative" (apart)
+    pub affinity: String,
+    pub comment: String,
+    pub disabled: bool,
+}
+
+impl Default for HaRule {
+    fn default() -> Self {
+        HaRule {
+            id: String::new(),
+            kind: "node-affinity".into(),
+            resources: String::new(),
+            nodes: String::new(),
+            strict: false,
+            affinity: "positive".into(),
+            comment: String::new(),
+            disabled: false,
+        }
+    }
+}
+
+pub fn parse_ha_rules(v: &Value) -> Vec<HaRule> {
+    let mut r: Vec<HaRule> = arr(v)
+        .iter()
+        .map(|e| HaRule {
+            id: st(e, "rule"),
+            kind: st(e, "type"),
+            resources: st(e, "resources"),
+            nodes: st(e, "nodes"),
+            strict: flag(e, "strict"),
+            affinity: st(e, "affinity"),
+            comment: st(e, "comment"),
+            disabled: flag(e, "disable"),
+        })
+        .filter(|r| !r.id.is_empty())
+        .collect();
+    r.sort_by(|a, b| a.id.cmp(&b.id));
+    r
+}
+
+/// HA resource id: `vm:<vmid>` or `ct:<vmid>`.
+pub fn valid_ha_sid(s: &str) -> bool {
+    s.split_once(':').map(|(k, id)| matches!(k, "vm" | "ct") && !id.is_empty() && id.chars().all(|c| c.is_ascii_digit())).unwrap_or(false)
+}
+
+fn clean_list(s: &str) -> String {
+    s.split(',').map(str::trim).filter(|x| !x.is_empty()).collect::<Vec<_>>().join(",")
+}
+
+pub fn ha_rule_save(r: &HaRule, new: bool) -> Result<Call, String> {
+    if !ident(&r.id) {
+        return Err("rule id: a letter, then letters, digits, - _ .".into());
+    }
+    let resources = clean_list(&r.resources);
+    if resources.is_empty() || !resources.split(',').all(valid_ha_sid) {
+        return Err("resources as vm:100,ct:101".into());
+    }
+    let mut p: Vec<(&str, String)> = vec![("type", r.kind.clone()), ("resources", resources.clone()), ("disable", if r.disabled { "1" } else { "0" }.into())];
+    match r.kind.as_str() {
+        "node-affinity" => {
+            if !valid_ha_nodes(&r.nodes) {
+                return Err("nodes as node[:priority],... e.g. pve1:2,pve2:1".into());
+            }
+            p.push(("nodes", clean_list(&r.nodes)));
+            p.push(("strict", if r.strict { "1" } else { "0" }.into()));
+        }
+        "resource-affinity" => {
+            if resources.split(',').count() < 2 {
+                return Err("a resource affinity rule needs at least two guests".into());
+            }
+            if !matches!(r.affinity.as_str(), "positive" | "negative") {
+                return Err("affinity: positive (together) or negative (apart)".into());
+            }
+            p.push(("affinity", r.affinity.clone()));
+        }
+        _ => return Err("rule type: node-affinity or resource-affinity".into()),
+    }
+    if !r.comment.trim().is_empty() {
+        p.push(("comment", r.comment.trim().to_string()));
+    }
+    Ok(if new {
+        p.push(("rule", r.id.clone()));
+        Call::new(format!("New HA rule {}", r.id), Method::Post, "/cluster/ha/rules", p)
+    } else {
+        Call::new(format!("HA rule {}", r.id), Method::Put, format!("/cluster/ha/rules/{}", enc(&r.id)), p)
+    }
+    .then(q_ha_rules()))
 }
 
 pub fn ha_rule_delete(id: &str) -> Call {
     Call::new(format!("Delete HA rule {}", id), Method::Delete, format!("/cluster/ha/rules/{}", enc(id)), vec![]).then(q_ha_rules())
+}
+
+/// What the HA manager should do with one guest.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HaResourceSpec {
+    /// started, stopped, ignored, disabled
+    pub state: String,
+    /// HA group (PVE 8; empty = any node)
+    pub group: String,
+    /// restarts on the same node before relocating (0..10)
+    pub max_restart: u64,
+    /// relocations to other nodes before giving up (0..10)
+    pub max_relocate: u64,
+    /// PVE 9: move back to the preferred node when it returns
+    pub failback: bool,
+    pub comment: String,
+}
+
+impl Default for HaResourceSpec {
+    fn default() -> Self {
+        HaResourceSpec { state: "started".into(), group: String::new(), max_restart: 1, max_relocate: 1, failback: true, comment: String::new() }
+    }
+}
+
+pub const HA_STATES: [&str; 4] = ["started", "stopped", "ignored", "disabled"];
+
+/// Add (`existing` false) or update a guest in HA. `pve9` selects the PVE 9
+/// schema (failback, no groups); `before` is the current setting, so cleared
+/// group / comment are deleted instead of left behind.
+pub fn ha_resource_save(sid: &str, spec: &HaResourceSpec, before: Option<&HaResourceSpec>, pve9: bool) -> Result<Call, String> {
+    if !valid_ha_sid(sid) {
+        return Err(format!("not an HA resource id: {}", sid));
+    }
+    if !HA_STATES.contains(&spec.state.as_str()) {
+        return Err(format!("unknown HA state {}", spec.state));
+    }
+    if spec.max_restart > 10 || spec.max_relocate > 10 {
+        return Err("max restart / relocate: 0..10".into());
+    }
+    let mut p: Vec<(&str, String)> = vec![("state", spec.state.clone()), ("max_restart", spec.max_restart.to_string()), ("max_relocate", spec.max_relocate.to_string())];
+    let mut delete = Vec::new();
+    if !spec.group.is_empty() {
+        if !ident(&spec.group) {
+            return Err(format!("bad HA group name {}", spec.group));
+        }
+        p.push(("group", spec.group.clone()));
+    } else if before.map(|b| !b.group.is_empty()).unwrap_or(false) {
+        delete.push("group");
+    }
+    if !spec.comment.trim().is_empty() {
+        p.push(("comment", spec.comment.trim().to_string()));
+    } else if before.map(|b| !b.comment.is_empty()).unwrap_or(false) {
+        delete.push("comment");
+    }
+    if pve9 {
+        p.push(("failback", if spec.failback { "1" } else { "0" }.into()));
+    }
+    Ok(match before {
+        None => {
+            p.push(("sid", sid.to_string()));
+            Call::new(format!("HA: add {} ({})", sid, spec.state), Method::Post, "/cluster/ha/resources", p)
+        }
+        Some(_) => {
+            if !delete.is_empty() {
+                p.push(("delete", delete.join(",")));
+            }
+            Call::new(format!("HA: {} -> {}", sid, spec.state), Method::Put, format!("/cluster/ha/resources/{}", enc(sid)), p)
+        }
+    })
+}
+
+pub fn ha_resource_remove(sid: &str) -> Call {
+    Call::new(format!("HA: remove {}", sid), Method::Delete, format!("/cluster/ha/resources/{}", enc(sid)), vec![])
+}
+
+/// One line of `/cluster/ha/status/current` other than services:
+/// quorum, the CRM master and the LRM of each node.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct HaStatusLine {
+    /// "quorum", "master" or "lrm"
+    pub kind: String,
+    pub node: String,
+    pub status: String,
+}
+
+pub fn parse_ha_status(v: &Value) -> Vec<HaStatusLine> {
+    arr(v)
+        .iter()
+        .filter(|e| matches!(st(e, "type").as_str(), "quorum" | "master" | "lrm"))
+        .map(|e| HaStatusLine { kind: st(e, "type"), node: st(e, "node"), status: st(e, "status") })
+        .collect()
 }
 
 // ---------------------------------------------------------------- SDN
@@ -714,7 +902,41 @@ mod tests {
         assert_eq!((c.method, c.param("nodes"), c.param("group")), (Method::Post, Some("pve1:2,pve2:1"), Some("prefer1")));
         assert_eq!(ha_group_save(&g, false).unwrap().path, "/cluster/ha/groups/prefer1");
         assert_eq!(parse_ha_groups(&json!([{"group": "g", "nodes": "a", "restricted": 1}]))[0].restricted, true);
-        assert_eq!(parse_ha_rules(&json!([{"rule": "r1", "type": "node-affinity", "resources": "vm:100"}]))[0].1, "node-affinity");
+        assert_eq!(parse_ha_rules(&json!([{"rule": "r1", "type": "node-affinity", "resources": "vm:100"}]))[0].kind, "node-affinity");
+    }
+
+    #[test]
+    fn ha_rules_and_resources() {
+        assert!(valid_ha_sid("vm:100") && valid_ha_sid("ct:5") && !valid_ha_sid("vm:") && !valid_ha_sid("qemu:100"));
+        let r = HaRule { id: "web-on-pve1".into(), resources: "vm:100, ct:101".into(), nodes: "pve1:2,pve2".into(), strict: true, ..Default::default() };
+        let c = ha_rule_save(&r, true).unwrap();
+        assert_eq!((c.method, c.param("resources"), c.param("strict"), c.param("rule")), (Method::Post, Some("vm:100,ct:101"), Some("1"), Some("web-on-pve1")));
+        assert_eq!(c.param("affinity"), None);
+        let up = ha_rule_save(&r, false).unwrap();
+        assert_eq!((up.path.as_str(), up.param("type")), ("/cluster/ha/rules/web-on-pve1", Some("node-affinity")));
+        let apart = HaRule { id: "dc-apart".into(), kind: "resource-affinity".into(), resources: "vm:100".into(), affinity: "negative".into(), ..Default::default() };
+        assert!(ha_rule_save(&apart, true).is_err(), "needs two guests");
+        let apart = HaRule { resources: "vm:100,vm:101".into(), ..apart };
+        let c = ha_rule_save(&apart, true).unwrap();
+        assert_eq!((c.param("affinity"), c.param("nodes")), (Some("negative"), None));
+
+        let spec = HaResourceSpec { max_restart: 2, ..Default::default() };
+        let add = ha_resource_save("vm:100", &spec, None, false).unwrap();
+        assert_eq!((add.method, add.param("sid"), add.param("max_restart"), add.param("failback")), (Method::Post, Some("vm:100"), Some("2"), None));
+        let before = HaResourceSpec { group: "g1".into(), comment: "x".into(), ..Default::default() };
+        let up = ha_resource_save("vm:100", &spec, Some(&before), true).unwrap();
+        assert_eq!((up.method, up.param("delete"), up.param("failback")), (Method::Put, Some("group,comment"), Some("1")));
+        assert!(ha_resource_save("vm:100", &HaResourceSpec { state: "on".into(), ..Default::default() }, None, false).is_err());
+        assert_eq!(ha_resource_remove("ct:200").path, "/cluster/ha/resources/ct%3A200");
+
+        let s = parse_ha_status(&json!([
+            {"type": "quorum", "status": "OK"},
+            {"type": "master", "node": "pve1", "status": "active"},
+            {"type": "lrm", "node": "pve2", "status": "idle"},
+            {"type": "service", "sid": "vm:100", "state": "started"}
+        ]));
+        assert_eq!(s.len(), 3);
+        assert_eq!((s[2].node.as_str(), s[2].status.as_str()), ("pve2", "idle"));
     }
 
     #[test]
