@@ -1,0 +1,1458 @@
+//! "Remote" tab: machines reached directly (not through a hypervisor) by
+//! integrated RDP, VNC or SSH. The tree is customer / folders / connection;
+//! open sessions are tabs in the central area.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::{Arc, Mutex};
+
+use egui::{Color32, FontId, Key, Pos2, Rect, RichText, Stroke, Ui, Vec2};
+use egui_winit::winit::keyboard::KeyCode;
+
+use crate::config::{RemoteConnection, RemoteProtocol};
+use crate::rdp::{RdpSession, RdpTarget};
+use crate::ssh::{SshSession, SshTarget};
+use crate::ui::tabs::console::{self as con, Live};
+use crate::vnc::{VncSession, VncStatus, VncTarget};
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum RemoteAction {
+    None,
+    /// Add or replace (by id) a connection
+    Save(RemoteConnection),
+    Delete(String),
+    /// New folders / connections moved (drag and drop, rename, new folder)
+    Reorganize { remotes: Vec<RemoteConnection>, folders: Vec<String>, creds: Vec<RemoteConnection>, what: String },
+    /// Logins of a folder (all protocols) replaced by these
+    SaveFolderCreds { path: String, creds: Vec<RemoteConnection> },
+    /// A host offered a certificate / key not pinned yet
+    TrustCert { key: String, fingerprint: String },
+}
+
+/// What an open session shows.
+pub enum SessionKind {
+    Screen(Live),
+    Ssh(Arc<SshSession>),
+    /// Could not even start (bad settings)
+    Failed(String),
+}
+
+pub struct RemoteSession {
+    pub conn_id: String,
+    pub title: String,
+    pub kind: SessionKind,
+    texture: Option<egui::TextureHandle>,
+    last_version: u64,
+    pub(crate) focused: bool,
+    pressed: HashSet<u32>,
+    rdp_pending: Option<((u16, u16), f64)>,
+    wheel_acc: f32,
+}
+
+impl RemoteSession {
+    fn status(&self) -> VncStatus {
+        match &self.kind {
+            SessionKind::Screen(l) => l.status(),
+            SessionKind::Ssh(s) => s.status(),
+            SessionKind::Failed(e) => VncStatus::Disconnected { error: Some(e.clone()) },
+        }
+    }
+    fn close(&self) {
+        match &self.kind {
+            SessionKind::Screen(Live::Rdp(r)) => r.disconnect(),
+            SessionKind::Screen(Live::Vnc(v)) => v.disconnect(),
+            SessionKind::Ssh(s) => s.disconnect(),
+            SessionKind::Failed(_) => {}
+        }
+    }
+}
+
+/// The connection editor window.
+pub struct Editor {
+    pub conn: RemoteConnection,
+    pub is_new: bool,
+    tags_text: String,
+    port_text: String,
+    show_secret: bool,
+    error: Option<String>,
+}
+
+impl Editor {
+    fn new(conn: RemoteConnection, is_new: bool) -> Self {
+        Self {
+            tags_text: conn.tags.join(", "),
+            port_text: if conn.port == 0 { String::new() } else { conn.port.to_string() },
+            conn,
+            is_new,
+            show_secret: false,
+            error: None,
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct RemoteState {
+    pub selected: Option<String>,
+    pub filter: String,
+    /// Open sessions, in tab order
+    pub sessions: Vec<RemoteSession>,
+    /// Session shown (connection id); None = details of the selected connection
+    pub active: Option<String>,
+    pub editor: Option<Editor>,
+    pub confirm_delete: Option<String>,
+    pub folder_dialog: Option<FolderDialog>,
+    pub delete_folder: Option<Vec<String>>,
+    /// The window shows only the active session
+    pub fullscreen: bool,
+    /// Folder logins (copy of the configuration, set by the app)
+    pub creds: Vec<RemoteConnection>,
+    pub cred_dialog: Option<CredDialog>,
+    /// Reachability of the connections shown in the tree (connection id)
+    reach: Arc<Mutex<HashMap<String, Reach>>>,
+}
+
+/// Last TCP check of a connection's port.
+struct Reach {
+    /// host:port checked (a new check when it changes)
+    target: String,
+    at: std::time::Instant,
+    /// None while the check runs
+    up: Option<bool>,
+}
+
+/// Seconds before a machine is checked again (up / down)
+const REACH_UP_SECS: u64 = 60;
+const REACH_DOWN_SECS: u64 = 20;
+
+/// "Credentials" window of a folder: one login per protocol.
+pub struct CredDialog {
+    path: Vec<String>,
+    /// RDP, VNC, SSH (in RemoteProtocol::ALL order)
+    logins: Vec<RemoteConnection>,
+    show_secret: bool,
+}
+
+fn new_id() -> String {
+    let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    format!("rm_{:x}", n)
+}
+
+fn icon(p: RemoteProtocol) -> &'static str {
+    match p {
+        RemoteProtocol::Rdp => "🖥",
+        RemoteProtocol::Vnc => "🖵",
+        RemoteProtocol::Ssh => "⌨",
+    }
+}
+
+fn matches(c: &RemoteConnection, q: &str) -> bool {
+    let q = q.to_lowercase();
+    [&c.name, &c.host, &c.description, &c.customer, &c.folder, &c.username]
+        .iter()
+        .any(|s| s.to_lowercase().contains(&q))
+        || c.tags.iter().any(|t| t.to_lowercase().contains(&q))
+        || c.protocol.label().to_lowercase() == q
+}
+
+#[derive(Default)]
+struct Node<'a> {
+    children: BTreeMap<String, Node<'a>>,
+    items: Vec<&'a RemoteConnection>,
+}
+
+impl<'a> Node<'a> {
+    fn count(&self) -> usize {
+        self.items.len() + self.children.values().map(|c| c.count()).sum::<usize>()
+    }
+}
+
+impl RemoteState {
+    /// Lightest possible reachability check: one TCP connection to the
+    /// protocol port (3 s), in the background, repeated at most every
+    /// minute. Some(true) = answers, Some(false) = not reachable, None = not
+    /// known yet.
+    fn reachable(&self, ctx: &egui::Context, c: &RemoteConnection) -> Option<bool> {
+        let target = format!("{}:{}", c.host.trim(), c.port());
+        let Ok(mut map) = self.reach.lock() else { return None };
+        if let Some(r) = map.get(&c.id).filter(|r| r.target == target) {
+            let max_age = if r.up == Some(true) { REACH_UP_SECS } else { REACH_DOWN_SECS };
+            if r.up.is_none() || r.at.elapsed().as_secs() < max_age {
+                return r.up;
+            }
+        }
+        let last = map.get(&c.id).filter(|r| r.target == target).and_then(|r| r.up);
+        let host = c.host.trim().to_string();
+        if !crate::net::is_safe_host(&host) {
+            map.insert(c.id.clone(), Reach { target, at: std::time::Instant::now(), up: Some(false) });
+            return Some(false);
+        }
+        map.insert(c.id.clone(), Reach { target: target.clone(), at: std::time::Instant::now(), up: None });
+        let (reach, id, port, ctx) = (self.reach.clone(), c.id.clone(), c.port(), ctx.clone());
+        std::thread::spawn(move || {
+            let ok = crate::net::tcp_connect(&host, port, std::time::Duration::from_secs(3)).is_ok();
+            if let Ok(mut m) = reach.lock() {
+                m.insert(id, Reach { target, at: std::time::Instant::now(), up: Some(ok) });
+            }
+            ctx.request_repaint();
+        });
+        last
+    }
+
+    /// Open (or show) the session of a connection.
+    pub fn connect(&mut self, c: &RemoteConnection) {
+        self.selected = Some(c.id.clone());
+        if self.sessions.iter().any(|s| s.conn_id == c.id) {
+            self.active = Some(c.id.clone());
+            return;
+        }
+        let kind = start(&c.with_inherited(&self.creds).0);
+        self.sessions.push(RemoteSession {
+            conn_id: c.id.clone(),
+            title: c.title().to_string(),
+            kind,
+            texture: None,
+            last_version: 0,
+            focused: true,
+            pressed: HashSet::new(),
+            rdp_pending: None,
+            wheel_acc: 0.0,
+        });
+        self.active = Some(c.id.clone());
+    }
+
+    pub fn close(&mut self, id: &str) {
+        if let Some(i) = self.sessions.iter().position(|s| s.conn_id == id) {
+            self.sessions[i].close();
+            self.sessions.remove(i);
+        }
+        if self.active.as_deref() == Some(id) {
+            self.active = self.sessions.last().map(|s| s.conn_id.clone());
+        }
+        if self.active.is_none() {
+            self.fullscreen = false;
+        }
+    }
+
+    /// Sessions stopped on the certificate / host key `key`: open them again.
+    pub fn retry_untrusted(&mut self, key: &str, remotes: &[RemoteConnection]) {
+        let stuck: Vec<String> = self
+            .sessions
+            .iter()
+            .filter(|s| matches!(s.status(), VncStatus::Disconnected { error: Some(e) } if crate::net::parse_untrusted(&e).is_some_and(|(k, _)| k == key)))
+            .map(|s| s.conn_id.clone())
+            .collect();
+        for id in stuck {
+            if let Some(c) = remotes.iter().find(|c| c.id == id) {
+                self.reopen(c);
+            }
+        }
+    }
+
+    fn reopen(&mut self, c: &RemoteConnection) {
+        if let Some(s) = self.sessions.iter_mut().find(|s| s.conn_id == c.id) {
+            s.close();
+            s.kind = start(&c.with_inherited(&self.creds).0);
+            s.title = c.title().to_string();
+            s.texture = None;
+            s.last_version = 0;
+            s.rdp_pending = None;
+        }
+    }
+}
+
+fn start(c: &RemoteConnection) -> SessionKind {
+    let host = c.host.trim().to_string();
+    if !crate::net::is_safe_host(&host) {
+        return SessionKind::Failed(format!("Invalid host name or address: '{}'", host));
+    }
+    match c.protocol {
+        RemoteProtocol::Rdp => match RdpSession::new(RdpTarget {
+            host,
+            port: c.port(),
+            username: c.username.clone(),
+            password: c.password.clone(),
+            domain: c.domain.clone(),
+            width: 1280,
+            height: 800,
+        }) {
+            Ok(s) => SessionKind::Screen(Live::Rdp(Arc::new(s))),
+            Err(e) => SessionKind::Failed(e),
+        },
+        RemoteProtocol::Vnc => SessionKind::Screen(Live::Vnc(Arc::new(VncSession::new_target(
+            c.id.clone(),
+            VncTarget::Direct { host, port: c.port(), password: c.password.clone() },
+        )))),
+        RemoteProtocol::Ssh => match SshSession::new(SshTarget {
+            host,
+            port: c.port(),
+            username: c.username.clone(),
+            password: c.password.clone(),
+            private_key: c.private_key.clone(),
+            key_passphrase: c.key_passphrase.clone(),
+            cols: 120,
+            rows: 36,
+        }) {
+            Ok(s) => SessionKind::Ssh(Arc::new(s)),
+            Err(e) => SessionKind::Failed(e),
+        },
+    }
+}
+
+// =============================================================================
+// Left panel: the tree
+// =============================================================================
+
+/// Tree node of the customer that holds connections without one
+pub const NO_CUSTOMER: &str = "(no customer)";
+
+/// What is being dragged in the Remote tree.
+#[derive(Clone, Debug, PartialEq)]
+enum DragItem {
+    Conn(String),
+    Folder(Vec<String>),
+}
+
+/// New sub-folder / rename window.
+pub struct FolderDialog {
+    /// Folder that gets the new one (empty = a new customer)
+    parent: Vec<String>,
+    /// Some: rename this folder instead
+    rename: Option<Vec<String>>,
+    name: String,
+    error: Option<String>,
+}
+
+fn split_folder(f: &str) -> Vec<String> {
+    f.split('/').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect()
+}
+
+/// Put a connection in the folder `path` (customer first).
+fn place(c: &mut RemoteConnection, path: &[String]) {
+    c.customer = match path.first() {
+        Some(p) if p != NO_CUSTOMER => p.clone(),
+        _ => String::new(),
+    };
+    c.folder = path.iter().skip(1).cloned().collect::<Vec<_>>().join("/");
+}
+
+/// Move the folder `from` (and all it holds) to the path `to`.
+pub(crate) fn relocate(remotes: &[RemoteConnection], folders: &[String], creds: &[RemoteConnection], from: &[String], to: &[String]) -> (Vec<RemoteConnection>, Vec<String>, Vec<RemoteConnection>) {
+    let mut cs = creds.to_vec();
+    for c in cs.iter_mut() {
+        let p = split_folder(&c.folder);
+        if p.starts_with(from) {
+            let mut np = to.to_vec();
+            np.extend(p[from.len()..].iter().cloned());
+            c.folder = np.join("/");
+            c.id = RemoteConnection::cred_id(&c.folder, c.protocol);
+        }
+    }
+    let mut rs = remotes.to_vec();
+    for c in rs.iter_mut() {
+        let p = c.path();
+        if p.starts_with(from) {
+            let mut np = to.to_vec();
+            np.extend(p[from.len()..].iter().cloned());
+            place(c, &np);
+        }
+    }
+    let mut fs: Vec<String> = Vec::new();
+    for f in folders {
+        let p = split_folder(f);
+        let np = if p.starts_with(from) {
+            let mut np = to.to_vec();
+            np.extend(p[from.len()..].iter().cloned());
+            np
+        } else {
+            p
+        };
+        let s = np.join("/");
+        if !s.is_empty() && !fs.contains(&s) {
+            fs.push(s);
+        }
+    }
+    let s = to.join("/");
+    if !s.is_empty() && !fs.contains(&s) {
+        fs.push(s);
+    }
+    (rs, fs, cs)
+}
+
+pub fn render_tree(ui: &mut Ui, remotes: &[RemoteConnection], folders: &[String], st: &mut RemoteState) -> RemoteAction {
+    let mut action = RemoteAction::None;
+    ui.horizontal(|ui| {
+        // Buttons first, then the field takes what is left: a row wider than the
+        // panel makes the resizable panel grow at every frame.
+        if ui.button("➕").on_hover_text("New connection").clicked() {
+            let mut c = RemoteConnection { id: new_id(), ..Default::default() };
+            // Start in the customer of the selected connection
+            if let Some(sel) = st.selected.as_ref().and_then(|id| remotes.iter().find(|r| &r.id == id)) {
+                c.customer = sel.customer.clone();
+                c.folder = sel.folder.clone();
+            }
+            st.editor = Some(Editor::new(c, true));
+        }
+        if ui.button("📁").on_hover_text("New customer folder").clicked() {
+            st.folder_dialog = Some(FolderDialog { parent: Vec::new(), rename: None, name: String::new(), error: None });
+        }
+        let w = (ui.available_width() - 2.0).max(40.0);
+        let r = ui.add_sized([w, 20.0], egui::TextEdit::singleline(&mut st.filter).hint_text("🔍 Search name, host, customer, tag…").desired_width(w));
+        if r.has_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
+            st.filter.clear();
+        }
+    });
+    ui.add_space(4.0);
+    ui.label(RichText::new(format!("{} connections · drag to move", remotes.len())).small().color(Color32::GRAY));
+    ui.separator();
+
+    let q = st.filter.trim().to_string();
+    let searching = !q.is_empty();
+    let mut root = Node::default();
+    if !searching {
+        for f in folders {
+            let mut n = &mut root;
+            for part in split_folder(f) {
+                n = n.children.entry(part).or_default();
+            }
+        }
+    }
+    for c in remotes.iter().filter(|c| !searching || matches(c, &q)) {
+        let mut n = &mut root;
+        for part in c.path() {
+            n = n.children.entry(part).or_default();
+        }
+        n.items.push(c);
+    }
+    if remotes.is_empty() && folders.is_empty() {
+        ui.add_space(20.0);
+        ui.vertical_centered(|ui| {
+            ui.label(RichText::new("No remote connections yet").color(Color32::GRAY));
+            ui.add_space(6.0);
+            if ui.button("➕ New connection...").clicked() {
+                st.editor = Some(Editor::new(RemoteConnection { id: new_id(), ..Default::default() }, true));
+            }
+        });
+    } else {
+        let mut drop: Option<(DragItem, Vec<String>)> = None;
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            draw_node(ui, &root, &mut Vec::new(), st, searching, &mut drop);
+        });
+        // While dragging: what is moving, next to the pointer
+        if let Some(p) = egui::DragAndDrop::payload::<DragItem>(ui.ctx()) {
+            let what = match &*p {
+                DragItem::Conn(id) => remotes.iter().find(|r| &r.id == id).map(|r| format!("🖥 {}", r.title())).unwrap_or_default(),
+                DragItem::Folder(f) => format!("📁 {}", f.last().cloned().unwrap_or_default()),
+            };
+            if let Some(pos) = ui.ctx().pointer_hover_pos() {
+                egui::Area::new(egui::Id::new("remote_drag_label"))
+                    .fixed_pos(pos + Vec2::new(14.0, 10.0))
+                    .order(egui::Order::Tooltip)
+                    .interactable(false)
+                    .show(ui.ctx(), |ui| {
+                        egui::Frame::popup(ui.style()).show(ui, |ui| ui.label(what));
+                    });
+            }
+        }
+        if let Some((item, target)) = drop {
+            action = move_item(remotes, folders, &st.creds, item, &target);
+        }
+    }
+    folder_window(ui.ctx(), remotes, folders, st, &mut action);
+    cred_window(ui.ctx(), st, &mut action);
+    action
+}
+
+/// Folder "Credentials" window.
+fn cred_window(ctx: &egui::Context, st: &mut RemoteState, action: &mut RemoteAction) {
+    let Some(d) = st.cred_dialog.as_mut() else { return };
+    let mut open = true;
+    let (mut save, mut cancel) = (false, false);
+    egui::Window::new(format!("🔑 Credentials of {}", d.path.join(" / ")))
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .show(ctx, |ui| {
+            ui.label(RichText::new("Used by every connection under this folder (sub-folders included) that has no login of its own. A sub-folder with its own credentials overrides these.").color(Color32::GRAY));
+            ui.add_space(6.0);
+            let show = d.show_secret;
+            for l in d.logins.iter_mut() {
+                ui.group(|ui| {
+                    ui.label(RichText::new(format!("{} {}", icon(l.protocol), l.protocol.label())).strong());
+                    egui::Grid::new(("cred_grid", l.protocol.label())).num_columns(2).spacing([10.0, 4.0]).show(ui, |ui| {
+                        if l.protocol != RemoteProtocol::Vnc {
+                            ui.label("User name:");
+                            ui.add(egui::TextEdit::singleline(&mut l.username).desired_width(260.0));
+                            ui.end_row();
+                        }
+                        ui.label("Password:");
+                        ui.add(egui::TextEdit::singleline(&mut l.password).password(!show).desired_width(260.0));
+                        ui.end_row();
+                        if l.protocol == RemoteProtocol::Rdp {
+                            ui.label("Domain:");
+                            ui.add(egui::TextEdit::singleline(&mut l.domain).hint_text("optional").desired_width(260.0));
+                            ui.end_row();
+                        }
+                        if l.protocol == RemoteProtocol::Ssh {
+                            ui.label("Private key:");
+                            ui.horizontal(|ui| {
+                                ui.label(if l.private_key.is_empty() { "none" } else { "key saved" });
+                                if ui.button("📂 Load key file...").clicked() {
+                                    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(std::path::PathBuf::from);
+                                    let mut dlg = rfd::FileDialog::new().set_title("Choose the SSH private key");
+                                    if let Some(dir) = home.map(|h| h.join(".ssh")).filter(|d| d.is_dir()) {
+                                        dlg = dlg.set_directory(dir);
+                                    }
+                                    if let Some(k) = dlg.pick_file().and_then(|p| std::fs::read_to_string(p).ok()).filter(|k| k.contains("PRIVATE KEY") || k.trim_start().starts_with("PuTTY-User-Key-File-")) {
+                                        l.private_key = k;
+                                    }
+                                }
+                                if !l.private_key.is_empty() && ui.button("Remove").clicked() {
+                                    l.private_key.clear();
+                                    l.key_passphrase.clear();
+                                }
+                            });
+                            ui.end_row();
+                            if !l.private_key.is_empty() {
+                                ui.label("Key passphrase:");
+                                ui.add(egui::TextEdit::singleline(&mut l.key_passphrase).password(!show).desired_width(260.0));
+                                ui.end_row();
+                            }
+                        }
+                    });
+                    if !l.has_no_login() || !l.domain.is_empty() {
+                        if ui.small_button("Clear").clicked() {
+                            let (id, folder, protocol) = (l.id.clone(), l.folder.clone(), l.protocol);
+                            *l = RemoteConnection { id, folder, protocol, ..Default::default() };
+                        }
+                    }
+                });
+            }
+            ui.checkbox(&mut d.show_secret, "Show passwords");
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                if ui.button(RichText::new("💾 Save").strong()).clicked() {
+                    save = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    cancel = true;
+                }
+            });
+        });
+    if save {
+        let creds = d.logins.iter().filter(|l| !l.has_no_login()).cloned().collect();
+        *action = RemoteAction::SaveFolderCreds { path: d.path.join("/"), creds };
+        st.cred_dialog = None;
+    } else if cancel || !open {
+        st.cred_dialog = None;
+    }
+}
+
+/// Drop `item` on the folder `target`.
+fn move_item(remotes: &[RemoteConnection], folders: &[String], creds: &[RemoteConnection], item: DragItem, target: &[String]) -> RemoteAction {
+    match item {
+        DragItem::Conn(id) => {
+            let mut rs = remotes.to_vec();
+            let Some(c) = rs.iter_mut().find(|c| c.id == id) else { return RemoteAction::None };
+            if c.path() == target {
+                return RemoteAction::None;
+            }
+            place(c, target);
+            let what = format!("'{}' moved to {}", c.title(), target.join(" / "));
+            RemoteAction::Reorganize { remotes: rs, folders: folders.to_vec(), creds: creds.to_vec(), what }
+        }
+        DragItem::Folder(src) => {
+            if target.starts_with(&src) {
+                return RemoteAction::None; // into itself or its own sub-folder
+            }
+            let Some(name) = src.last().cloned() else { return RemoteAction::None };
+            let mut to = target.to_vec();
+            to.push(name);
+            if to == src {
+                return RemoteAction::None;
+            }
+            let (rs, fs, cs) = relocate(remotes, folders, creds, &src, &to);
+            RemoteAction::Reorganize { remotes: rs, folders: fs, creds: cs, what: format!("Folder '{}' moved to {}", src.join(" / "), to.join(" / ")) }
+        }
+    }
+}
+
+fn draw_node(ui: &mut Ui, node: &Node, path: &mut Vec<String>, st: &mut RemoteState, searching: bool, drop: &mut Option<(DragItem, Vec<String>)>) {
+    for (name, child) in &node.children {
+        path.push(name.clone());
+        let id = egui::Id::new(("remote_folder", path.join("/")));
+        let icon = if path.len() == 1 { "🏢" } else { "📁" };
+        let joined = path.join("/");
+        let key = if st.creds.iter().any(|c| c.folder == joined) { "  🔑" } else { "" };
+        let mut header = egui::CollapsingHeader::new(RichText::new(format!("{} {}  ({}){}", icon, name, child.count(), key)).color(Color32::from_rgb(30, 40, 55)))
+            .id_salt(id)
+            .default_open(path.len() == 1);
+        if searching {
+            header = header.open(Some(true));
+        }
+        let resp = header.show(ui, |ui| draw_node(ui, child, path, st, searching, drop));
+        let hr = resp.header_response;
+        let here = path.clone();
+
+        // The header row: a click opens / closes the folder, a drag moves it
+        // (not the "no customer" one), right click shows the menu.
+        let row = ui.interact(hr.rect, id.with("row"), egui::Sense::click_and_drag());
+        if row.clicked() && !searching {
+            let mut cs = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), hr.id, path.len() == 1);
+            cs.toggle(ui);
+            cs.store(ui.ctx());
+        }
+        if row.drag_started() && (here[0] != NO_CUSTOMER || here.len() > 1) {
+            egui::DragAndDrop::set_payload(ui.ctx(), DragItem::Folder(here.clone()));
+        }
+        // ... and takes drops
+        if let Some(p) = row.dnd_hover_payload::<DragItem>() {
+            let ok = !matches!(&*p, DragItem::Folder(src) if here.starts_with(src));
+            let col = if ok { Color32::from_rgb(0, 120, 215) } else { Color32::from_rgb(200, 60, 60) };
+            ui.painter().rect_stroke(hr.rect.expand(1.0), 3.0, Stroke::new(1.5_f32, col));
+        }
+        if let Some(p) = row.dnd_release_payload::<DragItem>() {
+            *drop = Some(((*p).clone(), here.clone()));
+        }
+        let total = child.count();
+        row.context_menu(|ui| {
+            if ui.button("➕ New connection here...").clicked() {
+                let mut c = RemoteConnection { id: new_id(), ..Default::default() };
+                place(&mut c, &here);
+                st.editor = Some(Editor::new(c, true));
+                ui.close_menu();
+            }
+            if ui.button("🔑 Credentials...").on_hover_text("Login used by the connections under this folder that have none of their own").clicked() {
+                let p = here.join("/");
+                let logins = RemoteProtocol::ALL
+                    .iter()
+                    .map(|&proto| {
+                        st.creds.iter().find(|c| c.folder == p && c.protocol == proto).cloned().unwrap_or(RemoteConnection {
+                            id: RemoteConnection::cred_id(&p, proto),
+                            folder: p.clone(),
+                            protocol: proto,
+                            ..Default::default()
+                        })
+                    })
+                    .collect();
+                st.cred_dialog = Some(CredDialog { path: here.clone(), logins, show_secret: false });
+                ui.close_menu();
+            }
+            if ui.button("📁 New sub-folder...").clicked() {
+                st.folder_dialog = Some(FolderDialog { parent: here.clone(), rename: None, name: String::new(), error: None });
+                ui.close_menu();
+            }
+            if here[0] != NO_CUSTOMER || here.len() > 1 {
+                if ui.button("✏ Rename...").clicked() {
+                    st.folder_dialog = Some(FolderDialog { parent: here[..here.len() - 1].to_vec(), rename: Some(here.clone()), name: here.last().cloned().unwrap_or_default(), error: None });
+                    ui.close_menu();
+                }
+            }
+            let del = ui.add_enabled(total == 0, egui::Button::new("🗑 Delete folder")).on_disabled_hover_text("Only an empty folder can be deleted: move its connections first");
+            if del.clicked() {
+                st.delete_folder = Some(here.clone());
+                ui.close_menu();
+            }
+        });
+        path.pop();
+    }
+    for c in &node.items {
+        let selected = st.selected.as_deref() == Some(c.id.as_str());
+        let open = st.sessions.iter().any(|s| s.conn_id == c.id);
+        ui.horizontal(|ui| {
+            ui.set_max_width(ui.available_width());
+            // Protocol icon: green when the port answers, grey otherwise
+            let up = st.reachable(ui.ctx(), c);
+            let (col, tip) = match up {
+                Some(true) => (Color32::from_rgb(20, 160, 60), format!("{}:{} answers", c.host, c.port())),
+                Some(false) => (Color32::from_rgb(160, 165, 172), format!("{}:{} does not answer", c.host, c.port())),
+                None => (Color32::from_rgb(200, 204, 210), "Checking...".to_string()),
+            };
+            ui.label(RichText::new(icon(c.protocol)).color(col)).on_hover_text(tip);
+            let mut text = RichText::new(c.title());
+            if open {
+                text = text.strong().color(Color32::from_rgb(0, 102, 204));
+            }
+            let r = ui.selectable_label(selected, text).interact(egui::Sense::click_and_drag());
+            if r.drag_started() {
+                egui::DragAndDrop::set_payload(ui.ctx(), DragItem::Conn(c.id.clone()));
+            }
+            ui.label(RichText::new(c.protocol.label()).small().color(Color32::GRAY));
+            if !c.vm_uuid.is_empty() {
+                ui.label(RichText::new("🔗").small()).on_hover_text("Linked to a hypervisor VM: same Remote Desktop login as its console");
+            }
+            for t in c.tags.iter().take(3) {
+                ui.label(RichText::new(format!("#{}", t)).small().color(Color32::from_rgb(120, 90, 160)));
+            }
+            let r = r.on_hover_text(format!(
+                "{}:{} ({})\n{}{}",
+                c.host,
+                c.port(),
+                c.protocol.label(),
+                if c.username.is_empty() { String::new() } else { format!("User: {}\n", c.username) },
+                c.description
+            ));
+            if r.clicked() {
+                st.selected = Some(c.id.clone());
+                st.active = st.sessions.iter().any(|s| s.conn_id == c.id).then(|| c.id.clone());
+            }
+            if r.double_clicked() {
+                st.connect(c);
+            }
+            r.context_menu(|ui| {
+                if ui.button("▶ Connect").clicked() {
+                    st.connect(c);
+                    ui.close_menu();
+                }
+                if ui.button("✏ Edit...").clicked() {
+                    st.editor = Some(Editor::new((*c).clone(), false));
+                    ui.close_menu();
+                }
+                if ui.button("📋 Duplicate...").clicked() {
+                    let mut d = (*c).clone();
+                    d.id = new_id();
+                    d.name = format!("{} (copy)", c.title());
+                    d.vm_uuid.clear();
+                    st.editor = Some(Editor::new(d, true));
+                    ui.close_menu();
+                }
+                ui.separator();
+                if ui.button("🗑 Delete...").clicked() {
+                    st.confirm_delete = Some(c.id.clone());
+                    ui.close_menu();
+                }
+            });
+        });
+    }
+}
+
+/// New sub-folder / rename / delete-folder windows.
+fn folder_window(ctx: &egui::Context, remotes: &[RemoteConnection], folders: &[String], st: &mut RemoteState, action: &mut RemoteAction) {
+    if let Some(path) = st.delete_folder.clone() {
+        let mut done = false;
+        egui::Window::new("🗑 Delete folder").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+            ui.label(format!("Delete the empty folder '{}'?", path.join(" / ")));
+            ui.horizontal(|ui| {
+                if ui.button(RichText::new("Delete").color(Color32::from_rgb(200, 40, 40))).clicked() {
+                    let fs: Vec<String> = folders.iter().filter(|f| !split_folder(f).starts_with(&path)).cloned().collect();
+                    let cs: Vec<RemoteConnection> = st.creds.iter().filter(|c| !split_folder(&c.folder).starts_with(&path)).cloned().collect();
+                    *action = RemoteAction::Reorganize { remotes: remotes.to_vec(), folders: fs, creds: cs, what: format!("Folder '{}' deleted", path.join(" / ")) };
+                    done = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    done = true;
+                }
+            });
+        });
+        if done {
+            st.delete_folder = None;
+        }
+    }
+    let Some(d) = st.folder_dialog.as_mut() else { return };
+    let mut open = true;
+    let (mut ok, mut cancel) = (false, false);
+    let title = match (&d.rename, d.parent.is_empty()) {
+        (Some(_), _) => "✏ Rename folder",
+        (None, true) => "📁 New customer folder",
+        (None, false) => "📁 New sub-folder",
+    };
+    egui::Window::new(title).open(&mut open).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+        if !d.parent.is_empty() {
+            ui.label(RichText::new(format!("In: {}", d.parent.join(" / "))).color(Color32::GRAY));
+        }
+        let r = ui.add(egui::TextEdit::singleline(&mut d.name).hint_text("folder name").desired_width(260.0));
+        r.request_focus();
+        if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+            ok = true;
+        }
+        if let Some(e) = &d.error {
+            ui.colored_label(Color32::from_rgb(200, 40, 40), e);
+        }
+        ui.horizontal(|ui| {
+            if ui.button(if d.rename.is_some() { "Rename" } else { "Create" }).clicked() {
+                ok = true;
+            }
+            if ui.button("Cancel").clicked() {
+                cancel = true;
+            }
+        });
+    });
+    if ok {
+        let name = d.name.trim().to_string();
+        if name.is_empty() || name.contains('/') || name == NO_CUSTOMER {
+            d.error = Some("Enter a name without '/'.".into());
+            return;
+        }
+        let mut to = d.parent.clone();
+        to.push(name);
+        match d.rename.clone() {
+            Some(from) if from != to => {
+                let (rs, fs, cs) = relocate(remotes, folders, &st.creds, &from, &to);
+                *action = RemoteAction::Reorganize { remotes: rs, folders: fs, creds: cs, what: format!("Folder '{}' renamed to '{}'", from.join(" / "), to.join(" / ")) };
+            }
+            Some(_) => {}
+            None => {
+                let s = to.join("/");
+                if !folders.contains(&s) {
+                    let mut fs = folders.to_vec();
+                    fs.push(s);
+                    *action = RemoteAction::Reorganize { remotes: remotes.to_vec(), folders: fs, creds: st.creds.clone(), what: format!("Folder '{}' created", to.join(" / ")) };
+                }
+            }
+        }
+        st.folder_dialog = None;
+    } else if cancel || !open {
+        st.folder_dialog = None;
+    }
+}
+
+// =============================================================================
+// Central area: details, session tabs, the session itself
+// =============================================================================
+
+pub fn render_view(ui: &mut Ui, remotes: &[RemoteConnection], st: &mut RemoteState) -> RemoteAction {
+    let mut action = RemoteAction::None;
+    let now = ui.input(|i| i.time);
+
+    // Session tabs
+    if !st.fullscreen && !st.sessions.is_empty() {
+        let mut close: Option<String> = None;
+        ui.horizontal_wrapped(|ui| {
+            for s in &st.sessions {
+                let active = st.active.as_deref() == Some(s.conn_id.as_str());
+                let dot = match s.status() {
+                    VncStatus::Connected { .. } => "🟢",
+                    VncStatus::Connecting { .. } => "🟡",
+                    VncStatus::Disconnected { .. } => "🔴",
+                };
+                if ui.selectable_label(active, format!("{} {}", dot, s.title)).clicked() {
+                    st.active = Some(s.conn_id.clone());
+                    st.selected = Some(s.conn_id.clone());
+                }
+                if ui.small_button("✕").on_hover_text("Close this session").clicked() {
+                    close = Some(s.conn_id.clone());
+                }
+                ui.add_space(6.0);
+            }
+        });
+        if let Some(id) = close {
+            st.close(&id);
+        }
+        ui.separator();
+    }
+
+    let active = st.active.clone().filter(|id| st.sessions.iter().any(|s| &s.conn_id == id));
+    match active {
+        Some(id) => {
+            let conn = remotes.iter().find(|c| c.id == id).cloned();
+            session_view(ui, st, &id, conn.as_ref(), now, &mut action);
+        }
+        None => {
+            st.fullscreen = false;
+            details_view(ui, remotes, st);
+        }
+    }
+
+    editor_window(ui.ctx(), remotes, st, &mut action);
+    delete_window(ui.ctx(), remotes, st, &mut action);
+    action
+}
+
+fn details_view(ui: &mut Ui, remotes: &[RemoteConnection], st: &mut RemoteState) {
+    let Some(c) = st.selected.as_ref().and_then(|id| remotes.iter().find(|r| &r.id == id)).cloned() else {
+        ui.add_space(80.0);
+        ui.vertical_centered(|ui| {
+            ui.label(RichText::new("Remote connections").size(18.0).color(Color32::from_rgb(30, 40, 55)));
+            ui.add_space(6.0);
+            ui.label(RichText::new("Select a machine in the tree (double click connects), or add one with ➕.").color(Color32::GRAY));
+        });
+        return;
+    };
+    ui.add_space(6.0);
+    ui.label(RichText::new(format!("{} {}", icon(c.protocol), c.title())).size(20.0).strong().color(Color32::from_rgb(30, 40, 55)));
+    ui.add_space(8.0);
+    egui::Grid::new("remote_details").num_columns(2).spacing([16.0, 6.0]).show(ui, |ui| {
+        let row = |ui: &mut Ui, k: &str, v: &str| {
+            ui.label(RichText::new(k).color(Color32::GRAY));
+            ui.label(v);
+            ui.end_row();
+        };
+        row(ui, "Address:", &format!("{}:{}", c.host, c.port()));
+        row(ui, "Protocol:", c.protocol.label());
+        let (eff, from) = c.with_inherited(&st.creds);
+        if !eff.username.is_empty() {
+            let user = if eff.domain.is_empty() || c.protocol != RemoteProtocol::Rdp { eff.username.clone() } else { format!("{}\\{}", eff.domain, eff.username) };
+            row(ui, "User:", &user);
+        }
+        if let Some(f) = &from {
+            row(ui, "Login:", &format!("🔑 inherited from folder {}", f));
+        }
+        let c = &eff;
+        let auth = match (c.protocol, c.password.is_empty(), c.private_key.is_empty()) {
+            (RemoteProtocol::Ssh, _, false) => "private key",
+            (_, false, _) => "password saved",
+            _ => "asked by the server / none",
+        };
+        row(ui, "Authentication:", auth);
+        row(ui, "Customer:", if c.customer.is_empty() { "-" } else { &c.customer });
+        if !c.folder.is_empty() {
+            row(ui, "Folder:", &c.folder);
+        }
+        if !c.tags.is_empty() {
+            row(ui, "Tags:", &c.tags.join(", "));
+        }
+        if !c.description.is_empty() {
+            row(ui, "Description:", &c.description);
+        }
+    });
+    ui.add_space(12.0);
+    ui.horizontal(|ui| {
+        if ui.button(RichText::new("▶ Connect").strong()).clicked() {
+            st.connect(&c);
+        }
+        if ui.button("✏ Edit...").clicked() {
+            st.editor = Some(Editor::new(c.clone(), false));
+        }
+        if ui.button("🗑 Delete...").clicked() {
+            st.confirm_delete = Some(c.id.clone());
+        }
+    });
+}
+
+fn session_view(ui: &mut Ui, st: &mut RemoteState, id: &str, conn: Option<&RemoteConnection>, now: f64, action: &mut RemoteAction) {
+    let fullscreen = st.fullscreen;
+    let Some(idx) = st.sessions.iter().position(|s| s.conn_id == id) else { return };
+
+    // Ctrl+Enter: fullscreen on/off (not passed to the remote machine)
+    let fs_key = ui.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, Key::Enter));
+    if fs_key {
+        st.fullscreen = !st.fullscreen;
+    }
+
+    let mut reconnect = false;
+    let mut disconnect = false;
+    if !fullscreen {
+        let s = &st.sessions[idx];
+        let status = s.status();
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(&s.title).strong().size(14.0));
+            if let Some(c) = conn {
+                ui.label(RichText::new(format!("{}:{} · {}", c.host, c.port(), c.protocol.label())).color(Color32::GRAY));
+            }
+            match &status {
+                VncStatus::Connected { width, height, .. } => {
+                    if matches!(s.kind, SessionKind::Ssh(_)) {
+                        ui.label(RichText::new("⏺ Connected").color(Color32::from_rgb(30, 150, 60)).strong());
+                    } else {
+                        ui.label(RichText::new(format!("⏺ Live ({}x{})", width, height)).color(Color32::from_rgb(30, 150, 60)).strong());
+                    }
+                }
+                VncStatus::Connecting { .. } => {
+                    ui.label(RichText::new("⏺ Connecting...").color(Color32::from_rgb(200, 140, 20)).strong());
+                }
+                VncStatus::Disconnected { .. } => {
+                    ui.label(RichText::new("🔴 Not connected").color(Color32::from_rgb(210, 40, 40)));
+                }
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("✕ Disconnect").clicked() {
+                    disconnect = true;
+                }
+                if ui.button("↻ Reconnect").clicked() {
+                    reconnect = true;
+                }
+                if ui.button("Fullscreen (Ctrl+Enter)").clicked() {
+                    st.fullscreen = true;
+                }
+                if let SessionKind::Screen(live) = &s.kind {
+                    let label = if live.is_rdp() { "Ctrl+Alt+End" } else { "Ctrl+Alt+Del" };
+                    if ui.button(label).on_hover_text("Send the secure attention sequence").clicked() {
+                        send_cad(live);
+                    }
+                }
+            });
+        });
+        ui.add_space(4.0);
+    }
+    if disconnect {
+        st.close(id);
+        return;
+    }
+    if reconnect {
+        if let Some(c) = conn {
+            st.reopen(c);
+        }
+    }
+
+    let avail = ui.available_size();
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(avail.x.max(200.0), avail.y.max(150.0)), egui::Sense::click_and_drag());
+    let s = &mut st.sessions[idx];
+    if resp.clicked() || resp.drag_started() {
+        s.focused = true;
+    } else if s.focused && !resp.hovered() && ui.input(|i| i.pointer.any_pressed()) {
+        s.focused = false;
+    }
+    match &s.kind {
+        SessionKind::Ssh(_) => crate::ui::terminal::draw_ssh(ui, rect, &resp, s, fs_key, now, action),
+        _ => draw_screen(ui, rect, &resp, s, fs_key, now, action),
+    }
+
+    if st.fullscreen {
+        // Bar at the top edge to leave fullscreen
+        let at_top = ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| p.y <= rect.min.y + 6.0);
+        let show_id = egui::Id::new("remote_fs_bar_until");
+        let mut until: f64 = ui.ctx().data(|d| d.get_temp(show_id)).unwrap_or(0.0);
+        if at_top || fs_key {
+            until = now + 3.0;
+            ui.ctx().data_mut(|d| d.insert_temp(show_id, until));
+        }
+        if now < until {
+            egui::Area::new(egui::Id::new("remote_fs_bar"))
+                .anchor(egui::Align2::CENTER_TOP, Vec2::new(0.0, 4.0))
+                .order(egui::Order::Foreground)
+                .show(ui.ctx(), |ui| {
+                    let fr = egui::Frame::popup(ui.style()).inner_margin(egui::Margin::symmetric(10.0, 6.0)).show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(&st.sessions[idx].title).strong());
+                            ui.separator();
+                            if ui.button("Exit fullscreen (Ctrl+Enter)").clicked() {
+                                st.fullscreen = false;
+                            }
+                            if let SessionKind::Screen(live) = &st.sessions[idx].kind {
+                                if ui.button(if live.is_rdp() { "Ctrl+Alt+End" } else { "Ctrl+Alt+Del" }).clicked() {
+                                    send_cad(live);
+                                }
+                            }
+                        });
+                    });
+                    if fr.response.hovered() {
+                        ui.ctx().data_mut(|d| d.insert_temp(show_id, now + 1.0));
+                    }
+                });
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(300));
+        }
+    }
+}
+
+fn send_cad(live: &Live) {
+    // RDP cannot carry Ctrl+Alt+Del: Ctrl+Alt+End is its equivalent
+    let last = if live.is_rdp() { 0xCF } else { 0xD3 };
+    if live.supports_scancodes() {
+        for (down, xt) in [(true, 0x1D), (true, 0x38), (true, last), (false, last), (false, 0x38), (false, 0x1D)] {
+            live.send_scancode(down, xt);
+        }
+    } else {
+        for (down, k) in [(true, 0xFFE3), (true, 0xFFE9), (true, 0xFFFF), (false, 0xFFFF), (false, 0xFFE9), (false, 0xFFE3)] {
+            live.send_key(down, k);
+        }
+    }
+}
+
+/// Picture of an RDP / VNC session, with mouse and keyboard.
+fn draw_screen(ui: &mut Ui, rect: Rect, resp: &egui::Response, s: &mut RemoteSession, fs_key: bool, now: f64, action: &mut RemoteAction) {
+    let painter = ui.painter().clone();
+    let live = match &s.kind {
+        SessionKind::Screen(l) => l.clone(),
+        SessionKind::Failed(e) => {
+            painter.rect_filled(rect, 4.0, Color32::from_rgb(20, 14, 16));
+            painter.text(rect.center(), egui::Align2::CENTER_CENTER, format!("Cannot open the session\n\n{}", e), FontId::proportional(14.0), Color32::from_rgb(240, 100, 100));
+            return;
+        }
+        SessionKind::Ssh(_) => return,
+    };
+    match live.status() {
+        VncStatus::Connected { width: fb_w, height: fb_h, .. } => {
+            painter.rect_filled(rect, 0.0, Color32::BLACK);
+            let image_rect = con::fit_rect(rect, fb_w, fb_h, true);
+
+            // RDP follows the size of the area
+            if let Live::Rdp(r) = &live {
+                let want = crate::rdp::rdp_size(rect.width(), rect.height());
+                if (fb_w, fb_h) != (want.0 as u32, want.1 as u32) {
+                    match s.rdp_pending {
+                        Some((w, since)) if w == want => {
+                            if now - since > 0.7 {
+                                r.resize(want.0, want.1);
+                            }
+                        }
+                        _ => s.rdp_pending = Some((want, now)),
+                    }
+                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+                } else {
+                    s.rdp_pending = None;
+                }
+            }
+
+            if let Ok(mut frame) = live.framebuffer().lock() {
+                if frame.dirty || s.texture.is_none() || frame.version != s.last_version {
+                    let img = egui::ColorImage::from_rgba_unmultiplied([frame.width as usize, frame.height as usize], &frame.pixels);
+                    match &mut s.texture {
+                        Some(t) => t.set(img, egui::TextureOptions::LINEAR),
+                        None => s.texture = Some(ui.ctx().load_texture(format!("remote_{}", s.conn_id), img, egui::TextureOptions::LINEAR)),
+                    }
+                    s.last_version = frame.version;
+                    frame.dirty = false;
+                }
+            }
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(30));
+
+            if resp.hovered() || resp.dragged() {
+                if let Some(pos) = resp.interact_pointer_pos().or_else(|| ui.input(|i| i.pointer.hover_pos())) {
+                    let x = ((pos.x - image_rect.min.x) / image_rect.width() * fb_w as f32).clamp(0.0, fb_w as f32 - 1.0) as u16;
+                    let y = ((pos.y - image_rect.min.y) / image_rect.height() * fb_h as f32).clamp(0.0, fb_h as f32 - 1.0) as u16;
+                    let mut mask = 0u8;
+                    ui.input(|i| {
+                        if i.pointer.primary_down() {
+                            mask |= 1;
+                        }
+                        if i.pointer.middle_down() {
+                            mask |= 2;
+                        }
+                        if i.pointer.secondary_down() {
+                            mask |= 4;
+                        }
+                    });
+                    live.send_pointer(mask, x, y);
+                    let dy = ui.input(|i| i.raw_scroll_delta.y);
+                    if dy != 0.0 {
+                        s.wheel_acc += dy;
+                        let notches = (s.wheel_acc / 50.0).trunc() as i32;
+                        if notches != 0 {
+                            s.wheel_acc -= notches as f32 * 50.0;
+                            live.send_wheel(notches, mask, x, y);
+                        }
+                    }
+                }
+            }
+
+            let capture = s.focused && ui.input(|i| i.focused);
+            if !capture {
+                for xt in s.pressed.drain() {
+                    live.send_scancode(false, xt);
+                }
+            } else if live.supports_scancodes() {
+                for (code, down) in con::frame_keys() {
+                    if fs_key && matches!(code, KeyCode::Enter | KeyCode::NumpadEnter) {
+                        continue;
+                    }
+                    if let Some(xt) = con::keycode_to_xt(code) {
+                        if down {
+                            s.pressed.insert(xt);
+                        } else if !s.pressed.remove(&xt) {
+                            continue;
+                        }
+                        live.send_scancode(down, xt);
+                    }
+                }
+            } else {
+                ui.input(|i| {
+                    for ev in &i.events {
+                        match ev {
+                            egui::Event::Key { key, pressed, .. } => {
+                                let k = con::map_egui_key_to_x11(*key);
+                                if k != 0 {
+                                    live.send_key(*pressed, k);
+                                }
+                            }
+                            egui::Event::Text(t) => {
+                                for ch in t.chars() {
+                                    let k = con::char_to_keysym(ch);
+                                    live.send_key(true, k);
+                                    live.send_key(false, k);
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                });
+            }
+
+            if let Some(t) = &s.texture {
+                painter.image(t.id(), image_rect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+            }
+            if !s.focused {
+                focus_banner(&painter, rect);
+            }
+        }
+        VncStatus::Connecting { message } => {
+            painter.rect_filled(rect, 4.0, Color32::from_rgb(12, 16, 23));
+            painter.text(rect.center(), egui::Align2::CENTER_CENTER, message, FontId::proportional(14.0), Color32::from_rgb(0, 180, 255));
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
+        }
+        VncStatus::Disconnected { error } => {
+            disconnected(ui, rect, error.as_deref(), action);
+        }
+    }
+}
+
+pub(crate) fn focus_banner(painter: &egui::Painter, rect: Rect) {
+    let b = Rect::from_center_size(Pos2::new(rect.center().x, rect.min.y + 24.0), Vec2::new(320.0, 26.0));
+    painter.rect_filled(b, 4.0, Color32::from_rgba_premultiplied(0, 0, 0, 180));
+    painter.rect_stroke(b, 4.0, Stroke::new(1.0_f32, Color32::from_rgb(0, 120, 215)));
+    painter.text(b.center(), egui::Align2::CENTER_CENTER, "🖱 Click inside to capture keyboard & mouse", FontId::proportional(11.5), Color32::from_rgb(220, 235, 255));
+}
+
+/// "Not connected" screen; a certificate / host key not pinned yet gets a button.
+pub(crate) fn disconnected(ui: &mut Ui, rect: Rect, error: Option<&str>, action: &mut RemoteAction) {
+    let painter = ui.painter();
+    painter.rect_filled(rect, 4.0, Color32::from_rgb(20, 14, 16));
+    let untrusted = error.and_then(crate::net::parse_untrusted);
+    let reason = match &untrusted {
+        Some((key, _)) => format!("The identity of {} is not trusted yet.\nVerify its fingerprint to connect.", key),
+        None => error.unwrap_or("Session closed").to_string(),
+    };
+    painter.text(rect.center(), egui::Align2::CENTER_CENTER, format!("Not connected\n\n{}\n\nUse ↻ Reconnect to try again.", reason), FontId::proportional(14.0), Color32::from_rgb(240, 100, 100));
+    if let Some((key, fingerprint)) = untrusted {
+        let b = Rect::from_center_size(Pos2::new(rect.center().x, rect.center().y + 80.0), Vec2::new(220.0, 32.0));
+        if ui.put(b, egui::Button::new(RichText::new("🔐 Verify fingerprint...").size(13.0).color(Color32::WHITE)).fill(Color32::from_rgb(0, 120, 215))).clicked() {
+            *action = RemoteAction::TrustCert { key, fingerprint };
+        }
+    }
+}
+
+// =============================================================================
+// Editor and delete confirmation
+// =============================================================================
+
+fn editor_window(ctx: &egui::Context, remotes: &[RemoteConnection], st: &mut RemoteState, action: &mut RemoteAction) {
+    let Some(ed) = st.editor.as_mut() else { return };
+    let mut open = true;
+    let mut save = false;
+    let mut cancel = false;
+    let customers: Vec<String> = {
+        let mut v: Vec<String> = remotes.iter().map(|r| r.customer.clone()).filter(|c| !c.is_empty()).collect();
+        v.sort();
+        v.dedup();
+        v
+    };
+    egui::Window::new(if ed.is_new { "➕ New remote connection" } else { "✏ Edit remote connection" })
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(true)
+        .default_width(520.0)
+        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .show(ctx, |ui| {
+            let c = &mut ed.conn;
+            egui::Grid::new("remote_editor").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
+                ui.label("Name:");
+                ui.add(egui::TextEdit::singleline(&mut c.name).hint_text("shown in the tree (default: host)").desired_width(320.0));
+                ui.end_row();
+                ui.label("Host / IP:");
+                ui.add(egui::TextEdit::singleline(&mut c.host).desired_width(320.0));
+                ui.end_row();
+                ui.label("Protocol:");
+                ui.horizontal(|ui| {
+                    for p in RemoteProtocol::ALL {
+                        ui.radio_value(&mut c.protocol, p, p.label());
+                    }
+                    ui.label("Port:");
+                    ui.add(egui::TextEdit::singleline(&mut ed.port_text).hint_text(c.protocol.default_port().to_string()).desired_width(60.0));
+                });
+                ui.end_row();
+                if c.has_no_login() {
+                    if let (_, Some(from)) = c.with_inherited(&st.creds) {
+                        ui.label("");
+                        ui.label(RichText::new(format!("🔑 Login inherited from folder {} (fill in to override)", from)).color(Color32::from_rgb(0, 110, 60)));
+                        ui.end_row();
+                    }
+                }
+                ui.label("User name:");
+                ui.add(egui::TextEdit::singleline(&mut c.username).hint_text(if c.protocol == RemoteProtocol::Vnc { "not used by VNC" } else { "" }).desired_width(320.0));
+                ui.end_row();
+                ui.label("Password:");
+                ui.horizontal(|ui| {
+                    ui.add(egui::TextEdit::singleline(&mut c.password).password(!ed.show_secret).desired_width(260.0));
+                    ui.checkbox(&mut ed.show_secret, "show");
+                });
+                ui.end_row();
+                if c.protocol == RemoteProtocol::Rdp {
+                    ui.label("Domain:");
+                    ui.add(egui::TextEdit::singleline(&mut c.domain).hint_text("optional").desired_width(320.0));
+                    ui.end_row();
+                }
+                if c.protocol == RemoteProtocol::Ssh {
+                    ui.label("Private key:");
+                    ui.vertical(|ui| {
+                        if ed.show_secret || c.private_key.is_empty() {
+                            ui.add(egui::TextEdit::multiline(&mut c.private_key).hint_text("-----BEGIN OPENSSH PRIVATE KEY-----\n... (paste, or leave empty for password login)").desired_rows(4).desired_width(320.0).font(egui::TextStyle::Monospace));
+                        } else {
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("🔑 key saved").color(Color32::from_rgb(30, 130, 60)));
+                                if ui.small_button("Remove").clicked() {
+                                    c.private_key.clear();
+                                }
+                            });
+                        }
+                        if ui.button("📂 Load key file...").on_hover_text("Choose the private key file on this PC").clicked() {
+                            let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(std::path::PathBuf::from);
+                            let mut dlg = rfd::FileDialog::new().set_title("Choose the SSH private key");
+                            if let Some(dir) = home.map(|h| h.join(".ssh")).filter(|d| d.is_dir()) {
+                                dlg = dlg.set_directory(dir);
+                            }
+                            if let Some(p) = dlg.pick_file() {
+                                match std::fs::read_to_string(&p) {
+                                    Ok(k) if k.contains("PRIVATE KEY") || k.trim_start().starts_with("PuTTY-User-Key-File-") => {
+                                        c.private_key = k;
+                                        ed.error = None;
+                                    }
+                                    Ok(_) => ed.error = Some(format!("{} is not a private key file (the .pub file is the public key)", p.display())),
+                                    Err(e) => ed.error = Some(format!("Cannot read {}: {}", p.display(), e)),
+                                }
+                            }
+                        }
+                    });
+                    ui.end_row();
+                    ui.label("Key passphrase:");
+                    ui.add(egui::TextEdit::singleline(&mut c.key_passphrase).password(!ed.show_secret).hint_text("if the key is protected").desired_width(320.0));
+                    ui.end_row();
+                }
+                ui.label("Customer:");
+                ui.horizontal(|ui| {
+                    ui.add(egui::TextEdit::singleline(&mut c.customer).desired_width(220.0));
+                    egui::ComboBox::from_id_salt("remote_customer_pick").selected_text("pick").width(90.0).show_ui(ui, |ui| {
+                        for cu in &customers {
+                            if ui.selectable_label(&c.customer == cu, cu).clicked() {
+                                c.customer = cu.clone();
+                            }
+                        }
+                    });
+                });
+                ui.end_row();
+                ui.label("Folder:");
+                ui.add(egui::TextEdit::singleline(&mut c.folder).hint_text("sub-folders under the customer, e.g. Site A/Servers").desired_width(320.0));
+                ui.end_row();
+                ui.label("Tags:");
+                ui.add(egui::TextEdit::singleline(&mut ed.tags_text).hint_text("comma separated").desired_width(320.0));
+                ui.end_row();
+                ui.label("Description:");
+                ui.add(egui::TextEdit::multiline(&mut c.description).desired_rows(2).desired_width(320.0));
+                ui.end_row();
+            });
+            ui.label(RichText::new("Passwords and keys are stored encrypted, and shared only through the encrypted shared configuration.").small().color(Color32::GRAY));
+            if let Some(e) = &ed.error {
+                ui.colored_label(Color32::from_rgb(200, 40, 40), e);
+            }
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if ui.button(RichText::new("💾 Save").strong()).clicked() {
+                    save = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    cancel = true;
+                }
+            });
+        });
+    if save {
+        let ed = st.editor.as_mut().unwrap();
+        let port = ed.port_text.trim();
+        let parsed_port = if port.is_empty() { Some(0) } else { port.parse::<u16>().ok() };
+        let host = ed.conn.host.trim().to_string();
+        if host.is_empty() || !crate::net::is_safe_host(&host) {
+            ed.error = Some("Enter a valid host name or IP address.".into());
+        } else if parsed_port.is_none() {
+            ed.error = Some("The port must be a number from 1 to 65535 (empty = default).".into());
+        } else {
+            let mut c = ed.conn.clone();
+            c.host = host;
+            c.port = parsed_port.unwrap_or(0);
+            c.name = c.name.trim().to_string();
+            c.customer = c.customer.trim().to_string();
+            c.folder = c.folder.split('/').map(str::trim).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("/");
+            c.tags = ed.tags_text.split(',').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect();
+            st.selected = Some(c.id.clone());
+            *action = RemoteAction::Save(c);
+            st.editor = None;
+        }
+    } else if cancel || !open {
+        st.editor = None;
+    }
+}
+
+fn delete_window(ctx: &egui::Context, remotes: &[RemoteConnection], st: &mut RemoteState, action: &mut RemoteAction) {
+    let Some(id) = st.confirm_delete.clone() else { return };
+    let Some(c) = remotes.iter().find(|r| r.id == id) else {
+        st.confirm_delete = None;
+        return;
+    };
+    let mut done = false;
+    egui::Window::new("🗑 Delete remote connection")
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .show(ctx, |ui| {
+            ui.label(format!("Delete '{}' ({}:{}, {})?", c.title(), c.host, c.port(), c.protocol.label()));
+            ui.label(RichText::new("Its saved credentials are deleted too, also from the shared configuration.").small().color(Color32::GRAY));
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if ui.button(RichText::new("Delete").color(Color32::from_rgb(200, 40, 40))).clicked() {
+                    *action = RemoteAction::Delete(id.clone());
+                    done = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    done = true;
+                }
+            });
+        });
+    if done {
+        st.confirm_delete = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn search_covers_tags_customer_and_protocol() {
+        let c = RemoteConnection { name: "db01".into(), host: "10.0.0.5".into(), customer: "ACME".into(), tags: vec!["sql".into()], protocol: RemoteProtocol::Ssh, ..Default::default() };
+        assert!(matches(&c, "acme"));
+        assert!(matches(&c, "SQL"));
+        assert!(matches(&c, "ssh"));
+        assert!(matches(&c, "10.0.0"));
+        assert!(!matches(&c, "rdp"));
+    }
+
+    #[test]
+    fn folders_move_with_their_connections() {
+        let a = RemoteConnection { id: "a".into(), customer: "ACME".into(), folder: "Site A/DB".into(), ..Default::default() };
+        let b = RemoteConnection { id: "b".into(), customer: "Other".into(), ..Default::default() };
+        let folders = vec!["ACME/Site A/Empty".to_string()];
+        let from: Vec<String> = vec!["ACME".into(), "Site A".into()];
+        let to: Vec<String> = vec!["Other".into(), "Moved".into()];
+        let creds = vec![RemoteConnection { id: RemoteConnection::cred_id("ACME/Site A", RemoteProtocol::Ssh), folder: "ACME/Site A".into(), protocol: RemoteProtocol::Ssh, username: "root".into(), ..Default::default() }];
+        let (rs, fs, cs) = relocate(&[a, b], &folders, &creds, &from, &to);
+        assert_eq!(cs[0].folder, "Other/Moved");
+        assert_eq!(cs[0].id, RemoteConnection::cred_id("Other/Moved", RemoteProtocol::Ssh));
+        assert_eq!(rs[0].customer, "Other");
+        assert_eq!(rs[0].folder, "Moved/DB");
+        assert_eq!(rs[1].folder, "");
+        assert!(fs.contains(&"Other/Moved/Empty".to_string()) && fs.contains(&"Other/Moved".to_string()));
+        // a connection dropped on a folder
+        let m = move_item(&rs, &fs, &[], DragItem::Conn("b".into()), &["ACME".to_string(), "X".to_string()]);
+        let RemoteAction::Reorganize { remotes, .. } = m else { panic!() };
+        assert_eq!((remotes[1].customer.as_str(), remotes[1].folder.as_str()), ("ACME", "X"));
+        // a folder never goes into itself
+        assert_eq!(move_item(&rs, &fs, &[], DragItem::Folder(to.clone()), &to), RemoteAction::None);
+        // the "no customer" node empties the customer
+        let mut c = RemoteConnection::default();
+        place(&mut c, &[NO_CUSTOMER.to_string(), "Lab".to_string()]);
+        assert_eq!((c.customer.as_str(), c.folder.as_str()), ("", "Lab"));
+    }
+
+    #[test]
+    fn tree_groups_by_customer_and_folder() {
+        let a = RemoteConnection { id: "a".into(), customer: "ACME".into(), folder: "Site A/DB".into(), ..Default::default() };
+        let b = RemoteConnection { id: "b".into(), customer: "ACME".into(), ..Default::default() };
+        let mut root = Node::default();
+        for c in [&a, &b] {
+            let mut n = &mut root;
+            for p in c.path() {
+                n = n.children.entry(p).or_default();
+            }
+            n.items.push(c);
+        }
+        let acme = &root.children["ACME"];
+        assert_eq!(acme.count(), 2);
+        assert_eq!(acme.items.len(), 1);
+        assert_eq!(acme.children["Site A"].children["DB"].items[0].id, "a");
+    }
+}

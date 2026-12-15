@@ -91,6 +91,7 @@ impl XcpCenterApp {
         match self.sync_rt.sync(&mut self.app_config) {
             Ok(rep) => {
                 if rep.local_changed {
+                    self.refresh_rdp_logins();
                     self.state.push_event(&now, "INFO", "config.sync", "Saved profiles updated from the shared configuration".into());
                 }
                 if !self.sync_rt.conflicts.is_empty() {

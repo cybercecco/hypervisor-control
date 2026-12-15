@@ -1505,6 +1505,13 @@ impl ClusterState {
         self.pool.backend == "proxmox"
     }
 
+    /// Key that names a VM across every connected pool / cluster (Remote link,
+    /// remembered Remote Desktop login). XCP-ng UUIDs are unique already;
+    /// Proxmox ids are only "pve-qemu-<vmid>", so they get the cluster in front.
+    pub fn vm_key(&self, vm: &VmRecord) -> String {
+        vm_link_key(&self.pool.uuid, &vm.uuid)
+    }
+
     pub fn apply_event(&mut self, event: &crate::xenapi::XenEvent, now: &str) {
         use crate::xenapi::XenEvent;
         match event {
@@ -1804,3 +1811,29 @@ mod tests {
     }
 }
 
+
+/// See [`ClusterState::vm_key`].
+pub fn vm_link_key(pool_uuid: &str, vm_uuid: &str) -> String {
+    if vm_uuid.starts_with("pve-") {
+        format!("{}/{}", pool_uuid, vm_uuid)
+    } else {
+        vm_uuid.to_string()
+    }
+}
+
+/// A Proxmox VM key without its cluster (written by 0.9.29/0.9.30 builds):
+/// it may name a VM of any cluster, so it is not used.
+pub fn is_ambiguous_vm_key(k: &str) -> bool {
+    k.starts_with("pve-") && !k.contains('/')
+}
+
+#[cfg(test)]
+mod vm_key_tests {
+    #[test]
+    fn proxmox_vm_keys_include_the_cluster() {
+        assert_eq!(super::vm_link_key("pve-cluster-a", "pve-qemu-100"), "pve-cluster-a/pve-qemu-100");
+        assert_ne!(super::vm_link_key("pve-cluster-a", "pve-qemu-100"), super::vm_link_key("pve-cluster-b", "pve-qemu-100"));
+        assert_eq!(super::vm_link_key("p", "1b2c-uuid"), "1b2c-uuid");
+        assert!(super::is_ambiguous_vm_key("pve-qemu-100") && !super::is_ambiguous_vm_key("pve-cluster-a/pve-qemu-100"));
+    }
+}

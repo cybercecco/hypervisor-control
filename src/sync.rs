@@ -15,7 +15,7 @@
 //! side changed a profile, and deletions travel too. When both sides changed the same
 //! profile, this PC's version wins and the conflict is reported.
 
-use crate::config::{AppConfig, ServerConnectionConfig, SyncConfig, XoServerConfig};
+use crate::config::{AppConfig, RemoteConnection, ServerConnectionConfig, SyncConfig, XoServerConfig};
 use aes_gcm::aead::{Aead, AeadCore, KeyInit, OsRng, Payload};
 use aes_gcm::{Aes256Gcm, Key, Nonce};
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
@@ -65,6 +65,13 @@ impl VaultFile {
 pub struct SharedProfiles {
     pub servers: Vec<ServerConnectionConfig>,
     pub xo_servers: Vec<XoServerConfig>,
+    /// "Remote" tab connections (secrets inside the encrypted file)
+    #[serde(default)]
+    pub remotes: Vec<RemoteConnection>,
+    #[serde(default)]
+    pub remote_folders: Vec<String>,
+    #[serde(default)]
+    pub remote_creds: Vec<RemoteConnection>,
     /// Unix time of the write
     #[serde(default)]
     pub written_at: u64,
@@ -395,6 +402,9 @@ fn merge_list<T: Serialize + Clone>(
 pub struct Merged {
     pub servers: Vec<ServerConnectionConfig>,
     pub xo_servers: Vec<XoServerConfig>,
+    pub remotes: Vec<RemoteConnection>,
+    pub remote_folders: Vec<String>,
+    pub remote_creds: Vec<RemoteConnection>,
     pub base: BTreeMap<String, String>,
     pub conflicts: Vec<String>,
 }
@@ -430,7 +440,40 @@ pub fn merge(cfg: &AppConfig, remote: &SharedProfiles, key: &VaultKey, base: &BT
         &mut new_base,
         &mut conflicts,
     );
-    Merged { servers, xo_servers, base: new_base, conflicts }
+    let remotes = merge_list(
+        "remote",
+        &cfg.remotes,
+        &remote.remotes,
+        |r| r.id.clone(),
+        |r| format!("Remote {}", r.title()),
+        key,
+        base,
+        &mut new_base,
+        &mut conflicts,
+    );
+    let remote_folders = merge_list(
+        "rfolder",
+        &cfg.remote_folders,
+        &remote.remote_folders,
+        |f| f.clone(),
+        |f| format!("Remote folder {}", f),
+        key,
+        base,
+        &mut new_base,
+        &mut conflicts,
+    );
+    let remote_creds = merge_list(
+        "rcred",
+        &cfg.remote_creds,
+        &remote.remote_creds,
+        |r| r.id.clone(),
+        |r| format!("{} login of folder {}", r.protocol.label(), r.folder),
+        key,
+        base,
+        &mut new_base,
+        &mut conflicts,
+    );
+    Merged { servers, xo_servers, remotes, remote_folders, remote_creds, base: new_base, conflicts }
 }
 
 fn host_name() -> String {
@@ -514,10 +557,13 @@ impl SyncRuntime {
             let norm = |p: &SharedProfiles| SharedProfiles {
                 servers: p.servers.iter().map(shared_server).collect(),
                 xo_servers: p.xo_servers.clone(),
+                remotes: p.remotes.clone(),
+                remote_folders: p.remote_folders.clone(),
+                remote_creds: p.remote_creds.clone(),
                 written_at: 0,
                 written_by: String::new(),
             };
-            let shared_now = SharedProfiles { servers: m.servers.iter().map(shared_server).collect(), xo_servers: m.xo_servers.clone(), written_at: 0, written_by: String::new() };
+            let shared_now = SharedProfiles { servers: m.servers.iter().map(shared_server).collect(), xo_servers: m.xo_servers.clone(), remotes: m.remotes.clone(), remote_folders: m.remote_folders.clone(), remote_creds: m.remote_creds.clone(), written_at: 0, written_by: String::new() };
             if version.is_none() || shared_now != norm(&remote) {
                 let mut out = shared_now;
                 out.written_at = now_secs();
@@ -526,10 +572,13 @@ impl SyncRuntime {
                 report.shared_written = true;
             }
 
-            if m.servers != cfg.servers || m.xo_servers != cfg.xo_servers {
+            if m.servers != cfg.servers || m.xo_servers != cfg.xo_servers || m.remotes != cfg.remotes || m.remote_folders != cfg.remote_folders || m.remote_creds != cfg.remote_creds {
                 report.local_changed = true;
                 cfg.servers = m.servers;
                 cfg.xo_servers = m.xo_servers;
+                cfg.remotes = m.remotes;
+                cfg.remote_folders = m.remote_folders;
+                cfg.remote_creds = m.remote_creds;
                 if let Some(a) = cfg.active_server_id.clone() {
                     if !cfg.servers.iter().any(|s| s.id == a) {
                         cfg.active_server_id = cfg.servers.first().map(|s| s.id.clone());

@@ -62,6 +62,169 @@ pub struct AppConfig {
     /// Desktop"). Kept on this PC only, password encrypted like the others.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rdp_logins: Vec<RdpLogin>,
+    /// "Remote" tab: machines reached directly by RDP, VNC or SSH. Shared like
+    /// the pools; secrets encrypted on disk.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remotes: Vec<RemoteConnection>,
+    /// Remote tree folders created by hand ("Customer/Site/Rack"), kept even
+    /// when empty. Shared with the connections.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remote_folders: Vec<String>,
+    /// Logins set on a Remote folder, inherited by the connections under it
+    /// that have none of their own. One entry per folder and protocol:
+    /// `folder` = full tree path ("Customer/Site"), `protocol`, the login
+    /// fields; `id` = "cred:<path>|<protocol>". Encrypted and shared like the
+    /// connections.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remote_creds: Vec<RemoteConnection>,
+}
+
+/// Protocol of a Remote connection.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RemoteProtocol {
+    #[default]
+    Rdp,
+    Vnc,
+    Ssh,
+}
+
+impl RemoteProtocol {
+    pub const ALL: [RemoteProtocol; 3] = [RemoteProtocol::Rdp, RemoteProtocol::Vnc, RemoteProtocol::Ssh];
+    pub fn label(self) -> &'static str {
+        match self {
+            RemoteProtocol::Rdp => "RDP",
+            RemoteProtocol::Vnc => "VNC",
+            RemoteProtocol::Ssh => "SSH",
+        }
+    }
+    pub fn default_port(self) -> u16 {
+        match self {
+            RemoteProtocol::Rdp => 3389,
+            RemoteProtocol::Vnc => 5900,
+            RemoteProtocol::Ssh => 22,
+        }
+    }
+}
+
+/// A machine of the "Remote" tab. The tree is customer / folder path / name.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteConnection {
+    pub id: String,
+    pub name: String,
+    pub host: String,
+    /// 0 = protocol default
+    #[serde(default)]
+    pub port: u16,
+    #[serde(default)]
+    pub protocol: RemoteProtocol,
+    #[serde(default)]
+    pub username: String,
+    #[serde(default)]
+    pub password: String,
+    /// RDP domain
+    #[serde(default)]
+    pub domain: String,
+    /// SSH private key (OpenSSH / PEM text)
+    #[serde(default)]
+    pub private_key: String,
+    #[serde(default)]
+    pub key_passphrase: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub customer: String,
+    /// Sub-folders under the customer, "Site/Servers"
+    #[serde(default)]
+    pub folder: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    /// Hypervisor VM this machine is (General tab "Add to Remote"); its Remote
+    /// Desktop login is shared with the VM console.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub vm_uuid: String,
+}
+
+impl RemoteConnection {
+    /// No login of its own for its protocol (VNC: no password): it inherits
+    /// the one of the nearest folder that has one.
+    pub fn has_no_login(&self) -> bool {
+        match self.protocol {
+            RemoteProtocol::Vnc => self.password.is_empty(),
+            _ => self.username.is_empty() && self.password.is_empty() && self.private_key.is_empty(),
+        }
+    }
+
+    /// Id of the folder login entry of `path` for `protocol`.
+    pub fn cred_id(path: &str, protocol: RemoteProtocol) -> String {
+        format!("cred:{}|{}", path, protocol.label())
+    }
+
+    /// The connection with the login it will use: its own, or the one of the
+    /// nearest folder above it (and that folder's path).
+    pub fn with_inherited(&self, creds: &[RemoteConnection]) -> (RemoteConnection, Option<String>) {
+        let mut c = self.clone();
+        if !self.has_no_login() {
+            return (c, None);
+        }
+        let path = self.path();
+        for n in (1..=path.len()).rev() {
+            let p = path[..n].join("/");
+            if let Some(f) = creds.iter().find(|f| f.folder == p && f.protocol == self.protocol) {
+                c.username = f.username.clone();
+                c.password = f.password.clone();
+                c.domain = f.domain.clone();
+                c.private_key = f.private_key.clone();
+                c.key_passphrase = f.key_passphrase.clone();
+                return (c, Some(path[..n].join(" / ")));
+            }
+        }
+        (c, None)
+    }
+
+    pub fn port(&self) -> u16 {
+        if self.port == 0 { self.protocol.default_port() } else { self.port }
+    }
+    pub fn title(&self) -> &str {
+        if self.name.trim().is_empty() { &self.host } else { &self.name }
+    }
+    /// "Customer / folder / name", as shown in the VM General tab.
+    pub fn path_label(&self) -> String {
+        let mut p = self.path();
+        p.push(self.title().to_string());
+        p.join(" / ")
+    }
+
+    /// Tree path: customer, then the folder parts (empty parts dropped).
+    pub fn path(&self) -> Vec<String> {
+        let mut p: Vec<String> = Vec::new();
+        let c = self.customer.trim();
+        p.push(if c.is_empty() { "(no customer)".to_string() } else { c.to_string() });
+        p.extend(self.folder.split('/').map(str::trim).filter(|s| !s.is_empty()).map(String::from));
+        p
+    }
+    fn secrets_mut(&mut self) -> [(&'static str, &mut String); 3] {
+        [("password", &mut self.password), ("private key", &mut self.private_key), ("key passphrase", &mut self.key_passphrase)]
+    }
+    fn vault_id(&self) -> String {
+        format!("remote:{}", self.id)
+    }
+}
+
+impl std::fmt::Debug for RemoteConnection {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Secrets never printed
+        f.debug_struct("RemoteConnection")
+            .field("id", &self.id)
+            .field("name", &self.name)
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("protocol", &self.protocol)
+            .field("username", &self.username)
+            .field("customer", &self.customer)
+            .field("folder", &self.folder)
+            .finish()
+    }
 }
 
 /// A Remote Desktop login for one VM (by uuid).
@@ -157,6 +320,9 @@ impl Default for AppConfig {
             check_updates: true,
             sync: None,
             rdp_logins: Vec::new(),
+            remotes: Vec::new(),
+            remote_folders: Vec::new(),
+            remote_creds: Vec::new(),
         }
     }
 }
@@ -264,6 +430,25 @@ impl AppConfig {
                         legacy_plaintext = true;
                     }
                 }
+                for r in config.remotes.iter_mut().chain(config.remote_creds.iter_mut()) {
+                    let id = r.vault_id();
+                    for (what, field) in r.secrets_mut() {
+                        if field.is_empty() {
+                            continue;
+                        }
+                        if vault::is_encrypted(field) {
+                            match vault::decrypt(&id, field) {
+                                Ok(v) => *field = v,
+                                Err(e) => {
+                                    eprintln!("WARNING: cannot decrypt the {} of remote connection {}: {}", what, id, e);
+                                    field.clear();
+                                }
+                            }
+                        } else {
+                            legacy_plaintext = true;
+                        }
+                    }
+                }
                 if legacy_plaintext {
                     let _ = config.save();
                 }
@@ -317,6 +502,22 @@ impl AppConfig {
                     Ok(enc) => *field = enc,
                     Err(e) => {
                         eprintln!("WARNING: {} for '{}' not saved (encryption unavailable: {})", what, xo.id, e);
+                        field.clear();
+                    }
+                }
+            }
+        }
+
+        for r in on_disk.remotes.iter_mut().chain(on_disk.remote_creds.iter_mut()) {
+            let id = r.vault_id();
+            for (what, field) in r.secrets_mut() {
+                if field.is_empty() {
+                    continue;
+                }
+                match vault::encrypt(&id, field) {
+                    Ok(enc) => *field = enc,
+                    Err(e) => {
+                        eprintln!("WARNING: {} of remote connection {} not saved (encryption unavailable: {})", what, id, e);
                         field.clear();
                     }
                 }
@@ -441,6 +642,50 @@ mod tests {
     }
 
     #[test]
+    fn folder_logins_are_inherited_by_the_nearest_folder() {
+        let cred = |path: &str, p: RemoteProtocol, user: &str| RemoteConnection { id: RemoteConnection::cred_id(path, p), folder: path.into(), protocol: p, username: user.into(), password: "x".into(), ..Default::default() };
+        let creds = vec![cred("ACME", RemoteProtocol::Ssh, "root"), cred("ACME/Site A", RemoteProtocol::Ssh, "admin"), cred("ACME", RemoteProtocol::Rdp, "ACME\\adm")];
+        let c = RemoteConnection { customer: "ACME".into(), folder: "Site A/DB".into(), protocol: RemoteProtocol::Ssh, ..Default::default() };
+        let (e, from) = c.with_inherited(&creds);
+        assert_eq!((e.username.as_str(), from.as_deref()), ("admin", Some("ACME / Site A")));
+        let (e, _) = RemoteConnection { protocol: RemoteProtocol::Rdp, ..c.clone() }.with_inherited(&creds);
+        assert_eq!(e.username, "ACME\\adm");
+        // own login wins; other customers inherit nothing
+        let own = RemoteConnection { username: "me".into(), ..c.clone() };
+        assert_eq!(own.with_inherited(&creds).0.username, "me");
+        assert!(RemoteConnection { customer: "Other".into(), ..c }.with_inherited(&creds).1.is_none());
+    }
+
+    #[test]
+    fn remote_secrets_are_encrypted() {
+        let _guard = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("inxpire_remote_test_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        std::env::set_var("INXPIRE_XCP_CONFIG", dir.join("connections.json"));
+        let mut cfg = AppConfig::default();
+        cfg.remotes.push(RemoteConnection {
+            id: "r1".into(),
+            host: "srv01".into(),
+            protocol: RemoteProtocol::Ssh,
+            password: "Pw-remote".into(),
+            private_key: "-----BEGIN OPENSSH PRIVATE KEY-----KEYDATA".into(),
+            customer: "ACME".into(),
+            folder: "Site A / DB".into(),
+            ..Default::default()
+        });
+        cfg.save().unwrap();
+        let on_disk = std::fs::read_to_string(AppConfig::config_file_path()).unwrap();
+        assert!(!on_disk.contains("Pw-remote") && !on_disk.contains("KEYDATA"));
+        let back = AppConfig::load();
+        assert_eq!(back.remotes[0].password, "Pw-remote");
+        assert_eq!(back.remotes[0].path(), vec!["ACME", "Site A", "DB"]);
+        assert_eq!(back.remotes[0].port(), 22);
+        assert!(!format!("{:?}", back.remotes[0]).contains("Pw-remote"));
+        std::env::remove_var("INXPIRE_XCP_CONFIG");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn rdp_login_password_is_encrypted() {
         let _guard = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!("inxpire_rdp_test_{}", std::process::id()));
@@ -509,6 +754,9 @@ mod tests {
             check_updates: true,
             sync: None,
             rdp_logins: Vec::new(),
+            remotes: Vec::new(),
+            remote_folders: Vec::new(),
+            remote_creds: Vec::new(),
         };
 
         let srv1 = ServerConnectionConfig {

@@ -299,7 +299,6 @@ pub fn render_tree_multi(
     let searching = !filter_text.trim().is_empty();
 
     ui.horizontal(|ui| {
-        ui.label(RichText::new("🗄 Infrastructure").strong().size(14.0).color(Color32::from_rgb(30, 40, 55)));
         if pools.len() > 1 {
             ui.label(RichText::new(format!("({} pools)", pools.len())).small().color(Color32::GRAY));
         }

@@ -16,6 +16,7 @@ mod cloud;
 mod sync_ui;
 pub mod vnc;
 mod rdp;
+mod ssh;
 
 use std::path::PathBuf;
 use config::{AppConfig, ServerConnectionConfig};
@@ -52,6 +53,15 @@ fn pve_banner(ui: &mut egui::Ui, text: &str) {
 
 /// Trust-dialog slot for a console host certificate (not a pool connection).
 const CONSOLE_TRUST_SLOT: u64 = u64::MAX - 1;
+/// Trust prompts raised by the Remote tab (RDP certificate, SSH host key)
+const REMOTE_TRUST_SLOT: u64 = u64::MAX - 2;
+
+/// What the left panel shows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LeftMode {
+    Hypervisor,
+    Remote,
+}
 
 /// A connected (or connecting) pool other than the active one.
 /// The active pool lives in `XcpCenterApp::state` / `xen_client`, so every tab
@@ -234,6 +244,9 @@ struct XcpCenterApp {
     screenshot_path: Option<PathBuf>,
     frame_count: u32,
     console_manager: ui::tabs::console::ConsoleManager,
+    /// Left panel: hypervisor tree or the Remote connections
+    left_mode: LeftMode,
+    remote: ui::remote::RemoteState,
     /// The window is fullscreen for a console (to restore it when that ends)
     console_fullscreen: bool,
     app_config: AppConfig,
@@ -328,6 +341,8 @@ impl XcpCenterApp {
             screenshot_path,
             frame_count: 0,
             console_manager: ui::tabs::console::ConsoleManager::default(),
+            left_mode: LeftMode::Hypervisor,
+            remote: Default::default(),
             console_fullscreen: false,
             app_config,
             add_server_dialog,
@@ -352,7 +367,7 @@ impl XcpCenterApp {
             sync_dialog: Default::default(),
         };
 
-        app.console_manager.rdp_logins = app.app_config.rdp_logins.iter().map(|l| (l.vm_uuid.clone(), l.clone())).collect();
+        app.refresh_rdp_logins();
 
         // New installation: nothing saved yet, ask for the first pool right away.
         if app.app_config.servers.is_empty() && !cfg!(test) {
@@ -633,6 +648,175 @@ impl XcpCenterApp {
     }
 
     /// Banner with the self-update state (only when there is something to say).
+    /// General tab "Add to Remote": the VM becomes a Remote connection under the
+    /// pool name (RDP for Windows, SSH otherwise), with the RDP login if known.
+    fn add_vm_to_remote(&mut self, vm_ref: &str) {
+        let now = chrono_now_string();
+        let Some(vm) = self.state.vms.iter().find(|v| v.opaque_ref == vm_ref).cloned() else { return };
+        if let Some(r) = self.app_config.remotes.iter().find(|r| r.vm_uuid == self.state.vm_key(&vm)) {
+            self.state.push_event(&now, "INFO", "remote", format!("'{}' is already in Remote: {}", vm.name_label, r.path_label()));
+            return;
+        }
+        let Some(c) = self.remote_for_vm(&vm) else {
+            self.state.push_event(&now, "ERROR", "remote", format!("'{}' has no IP address from the guest tools: add it to Remote by hand", vm.name_label));
+            return;
+        };
+        let (label, proto) = (c.path_label(), c.protocol);
+        self.remote.selected = Some(c.id.clone());
+        self.app_config.remotes.push(c);
+        match self.save_config() {
+            Ok(_) => self.state.push_event(&now, "SUCCESS", "remote", format!("'{}' added to Remote: {} ({})", vm.name_label, label, proto.label())),
+            Err(e) => self.state.push_event(&now, "ERROR", "remote", format!("Remote connection not saved: {}", e)),
+        }
+        self.refresh_rdp_logins();
+    }
+
+    /// Pool / cluster General tab: every VM not yet in Remote, saved once.
+    fn add_all_vms_to_remote(&mut self) {
+        let now = chrono_now_string();
+        let vms: Vec<model::VmRecord> = self.state.vms.iter().filter(|v| !v.is_template).cloned().collect();
+        let (mut added, mut no_ip) = (0usize, Vec::new());
+        for vm in &vms {
+            if self.app_config.remotes.iter().any(|r| r.vm_uuid == self.state.vm_key(vm)) {
+                continue;
+            }
+            match self.remote_for_vm(vm) {
+                Some(mut c) => {
+                    // unique ids inside one loop
+                    c.id = format!("{}_{}", c.id, added);
+                    self.app_config.remotes.push(c);
+                    added += 1;
+                }
+                None => no_ip.push(vm.name_label.clone()),
+            }
+        }
+        if added > 0 {
+            match self.save_config() {
+                Ok(_) => self.state.push_event(&now, "SUCCESS", "remote", format!("{} VM(s) of '{}' added to Remote", added, self.state.pool.name_label)),
+                Err(e) => self.state.push_event(&now, "ERROR", "remote", format!("Remote connections not saved: {}", e)),
+            }
+            self.refresh_rdp_logins();
+        }
+        if !no_ip.is_empty() {
+            self.state.push_event(&now, "WARN", "remote", format!("Skipped (no IP from the guest tools): {}", no_ip.join(", ")));
+        } else if added == 0 {
+            self.state.push_event(&now, "INFO", "remote", "Every VM of this pool is already in Remote".into());
+        }
+    }
+
+    /// The Remote connection a VM becomes (None: no usable IP).
+    fn remote_for_vm(&self, vm: &model::VmRecord) -> Option<config::RemoteConnection> {
+        let ip = vm
+            .ip_addresses
+            .iter()
+            .cloned()
+            .chain(vm.ip_address.split([',', ' ', ';']).map(|s| s.trim().to_string()))
+            .find(|s| !s.is_empty() && s != "---" && net::is_safe_host(s));
+        let host = ip?;
+        let windows = vm.os_name.to_lowercase().contains("windows") || vm.name_label.to_lowercase().contains("win");
+        let protocol = if windows { config::RemoteProtocol::Rdp } else { config::RemoteProtocol::Ssh };
+        let mut c = config::RemoteConnection {
+            id: format!("rm_{:x}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)),
+            name: vm.name_label.clone(),
+            host,
+            protocol,
+            description: vm.name_description.clone(),
+            customer: self.state.pool.name_label.clone(),
+            tags: vm.tags.clone(),
+            vm_uuid: self.state.vm_key(vm),
+            ..Default::default()
+        };
+        if let Some(l) = self.console_manager.rdp_logins.get(&self.state.vm_key(vm)).filter(|_| windows) {
+            c.username = l.username.clone();
+            c.domain = l.domain.clone();
+            c.password = l.password.clone();
+        }
+        Some(c)
+    }
+
+    /// Remote Desktop logins known for VMs: the console's own, plus those of
+    /// Remote connections linked to a VM (the same login works in both places).
+    fn refresh_rdp_logins(&mut self) {
+        // Proxmox links without the cluster name may point at a VM of another
+        // cluster with the same vmid: drop them (the user links the VM again).
+        self.app_config.rdp_logins.retain(|l| !model::is_ambiguous_vm_key(&l.vm_uuid));
+        for r in self.app_config.remotes.iter_mut().filter(|r| model::is_ambiguous_vm_key(&r.vm_uuid)) {
+            r.vm_uuid.clear();
+        }
+        let mut m: std::collections::HashMap<String, config::RdpLogin> = std::collections::HashMap::new();
+        for r in self.app_config.remotes.iter().filter(|r| !r.vm_uuid.is_empty() && r.protocol == config::RemoteProtocol::Rdp && !r.username.is_empty()) {
+            m.insert(r.vm_uuid.clone(), config::RdpLogin { vm_uuid: r.vm_uuid.clone(), username: r.username.clone(), domain: r.domain.clone(), password: r.password.clone() });
+        }
+        for l in &self.app_config.rdp_logins {
+            m.insert(l.vm_uuid.clone(), l.clone());
+        }
+        self.console_manager.rdp_logins = m;
+    }
+
+    /// Act on what the Remote tab asked for: save / delete connections, trust a host.
+    fn handle_remote_action(&mut self, act: ui::remote::RemoteAction) {
+        use ui::remote::RemoteAction as A;
+        let now = chrono_now_string();
+        match act {
+            A::None => {}
+            A::Save(c) => {
+                let title = c.title().to_string();
+                if !c.vm_uuid.is_empty() && c.protocol == config::RemoteProtocol::Rdp {
+                    // Same login for the VM console
+                    self.app_config.rdp_logins.retain(|l| l.vm_uuid != c.vm_uuid);
+                    if !c.username.is_empty() {
+                        self.app_config.rdp_logins.push(config::RdpLogin { vm_uuid: c.vm_uuid.clone(), username: c.username.clone(), domain: c.domain.clone(), password: c.password.clone() });
+                    }
+                }
+                match self.app_config.remotes.iter_mut().find(|r| r.id == c.id) {
+                    Some(r) => *r = c,
+                    None => self.app_config.remotes.push(c),
+                }
+                match self.save_config() {
+                    Ok(_) => self.state.push_event(&now, "INFO", "remote", format!("Remote connection '{}' saved", title)),
+                    Err(e) => self.state.push_event(&now, "ERROR", "remote", format!("Remote connection not saved: {}", e)),
+                }
+                self.refresh_rdp_logins();
+            }
+            A::Delete(id) => {
+                self.remote.close(&id);
+                if self.remote.selected.as_deref() == Some(id.as_str()) {
+                    self.remote.selected = None;
+                }
+                let title = self.app_config.remotes.iter().find(|r| r.id == id).map(|r| r.title().to_string()).unwrap_or_default();
+                self.app_config.remotes.retain(|r| r.id != id);
+                self.refresh_rdp_logins();
+                match self.save_config() {
+                    Ok(_) => self.state.push_event(&now, "INFO", "remote", format!("Remote connection '{}' deleted", title)),
+                    Err(e) => self.state.push_event(&now, "ERROR", "remote", format!("Cannot update the configuration: {}", e)),
+                }
+            }
+            A::Reorganize { remotes, folders, creds, what } => {
+                self.app_config.remotes = remotes;
+                self.app_config.remote_folders = folders;
+                self.app_config.remote_creds = creds;
+                match self.save_config() {
+                    Ok(_) => self.state.push_event(&now, "INFO", "remote", what),
+                    Err(e) => self.state.push_event(&now, "ERROR", "remote", format!("Remote tree not saved: {}", e)),
+                }
+            }
+            A::SaveFolderCreds { path, creds } => {
+                self.app_config.remote_creds.retain(|c| c.folder != path);
+                let n = creds.len();
+                self.app_config.remote_creds.extend(creds);
+                let what = if n == 0 { format!("Credentials of folder '{}' removed", path) } else { format!("Credentials of folder '{}' saved ({} protocol(s))", path, n) };
+                match self.save_config() {
+                    Ok(_) => self.state.push_event(&now, "INFO", "remote", what),
+                    Err(e) => self.state.push_event(&now, "ERROR", "remote", format!("Folder credentials not saved: {}", e)),
+                }
+            }
+            A::TrustCert { key, fingerprint } => {
+                self.remote.fullscreen = false;
+                self.trust_dialog.open(REMOTE_TRUST_SLOT, key, fingerprint);
+            }
+        }
+    }
+
     /// Act on what the console tab asked for (normal layout and fullscreen).
     fn handle_console_action(&mut self, ctx: &egui::Context, con_act: ui::tabs::console::ConsoleAction) {
         match con_act {
@@ -725,8 +909,15 @@ impl XcpCenterApp {
                 self.console_manager.rdp_logins.insert(login.vm_uuid.clone(), login.clone());
                 let who = if login.domain.is_empty() { login.username.clone() } else { format!("{}\\{}", login.domain, login.username) };
                 self.app_config.rdp_logins.retain(|l| l.vm_uuid != login.vm_uuid);
+                // The Remote connection of the same VM gets the same login
+                for r in self.app_config.remotes.iter_mut().filter(|r| r.vm_uuid == login.vm_uuid && r.protocol == config::RemoteProtocol::Rdp) {
+                    r.username = login.username.clone();
+                    r.domain = login.domain.clone();
+                    r.password = login.password.clone();
+                }
                 self.app_config.rdp_logins.push(login);
-                match self.app_config.save() {
+                self.refresh_rdp_logins();
+                match self.save_config() {
                     Ok(_) => self.state.push_event(&chrono_now_string(), "INFO", "RDP", format!("Remote Desktop login '{}' remembered on this PC (encrypted)", who)),
                     Err(e) => self.state.push_event(&chrono_now_string(), "ERROR", "RDP", format!("Remote Desktop login not saved: {}", e)),
                 }
@@ -734,6 +925,7 @@ impl XcpCenterApp {
             ui::tabs::console::ConsoleAction::ForgetRdpLogin(vm_uuid) => {
                 self.console_manager.rdp_logins.remove(&vm_uuid);
                 self.app_config.rdp_logins.retain(|l| l.vm_uuid != vm_uuid);
+                self.refresh_rdp_logins();
                 if let Err(e) = self.app_config.save() {
                     self.state.push_event(&chrono_now_string(), "ERROR", "RDP", format!("Cannot update the configuration: {}", e));
                 }
@@ -1074,17 +1266,26 @@ impl eframe::App for XcpCenterApp {
         }
 
         // Console fullscreen: the window shows only the console screen.
-        let console_full = self.active_tab == DetailTab::Console && self.console_manager.fullscreen_active();
-        if console_full != self.console_fullscreen {
-            self.console_fullscreen = console_full;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(console_full));
+        if self.remote.creds != self.app_config.remote_creds {
+            self.remote.creds = self.app_config.remote_creds.clone();
         }
-        if console_full {
+        let remote_full = self.left_mode == LeftMode::Remote && self.remote.fullscreen;
+        let console_full = self.left_mode == LeftMode::Hypervisor && self.active_tab == DetailTab::Console && self.console_manager.fullscreen_active();
+        if (console_full || remote_full) != self.console_fullscreen {
+            self.console_fullscreen = console_full || remote_full;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.console_fullscreen));
+        }
+        if console_full || remote_full {
             egui::CentralPanel::default()
                 .frame(egui::Frame::default().fill(Color32::BLACK).inner_margin(Margin::same(0.0)))
                 .show(ctx, |ui| {
-                    let act = ui::tabs::console::render_console_tab(ui, &self.state, &self.selected, &mut self.console_manager);
-                    self.handle_console_action(ui.ctx(), act);
+                    if remote_full {
+                        let act = ui::remote::render_view(ui, &self.app_config.remotes, &mut self.remote);
+                        self.handle_remote_action(act);
+                    } else {
+                        let act = ui::tabs::console::render_console_tab(ui, &self.state, &self.selected, &mut self.console_manager);
+                        self.handle_console_action(ui.ctx(), act);
+                    }
                 });
             return;
         }
@@ -1885,13 +2086,77 @@ impl eframe::App for XcpCenterApp {
         // 4. LEFT INFRASTRUCTURE TREE
         let mut tree_action = TreeAction::None;
         let mut tree_slot = self.active_slot_id;
+        let mut remote_tree_action = ui::remote::RemoteAction::None;
+        // Narrowest tree panel: the two tabs fully visible (same sizes as below:
+        // text + 24 padding each, 3 gap, 2 left inset, 6+6 margin)
+        let tabs_min = ctx.fonts(|f| {
+            ["🗄 Hypervisor", "🖧 Remote"]
+                .iter()
+                .map(|s| f.layout_no_wrap(s.to_string(), egui::FontId::proportional(14.0), Color32::BLACK).size().x + 24.0)
+                .sum::<f32>()
+        }) + 3.0 + 2.0 + 12.0 + 2.0;
         egui::SidePanel::left("tree_panel")
             .resizable(true)
             .default_width(300.0)
-            .min_width(240.0)
-            .max_width(450.0)
+            .min_width(tabs_min)
+            .max_width(600.0)
             .frame(egui::Frame::default().fill(Color32::WHITE).inner_margin(Margin::same(6.0)))
-            .show(ctx, |ui| {
+            .show(ctx, |outer| {
+                // The tree is clipped to the panel instead of widening it: the
+                // separator can be dragged narrower than the longest name.
+                let rect = outer.available_rect_before_wrap();
+                let mut child = outer.new_child(egui::UiBuilder::new().max_rect(rect));
+                child.set_clip_rect(rect.intersect(outer.clip_rect()));
+                let mut body = |ui: &mut egui::Ui| {
+                // Folder-style tab strip: grey band, the active tab joins the white panel
+                {
+                    let (strip, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 24.0), egui::Sense::hover());
+                    let band = egui::Rect::from_min_max(strip.min - egui::vec2(6.0, 6.0), egui::pos2(strip.max.x + 6.0, strip.max.y));
+                    let border = Color32::from_rgb(190, 198, 210);
+                    // the band reaches into the panel margin (outside the clipped tree area)
+                    let painter = egui::Painter::new(ui.ctx().clone(), ui.layer_id(), band);
+                    painter.rect_filled(band, 0.0, Color32::from_rgb(222, 226, 233));
+                    painter.hline(band.x_range(), band.max.y - 0.5, egui::Stroke::new(1.0_f32, border));
+                    let mut x = strip.min.x + 2.0;
+                    for (mode, text, tip) in [
+                        (LeftMode::Hypervisor, "🗄 Hypervisor", "Pools, hosts and VMs of XCP-ng / Proxmox"),
+                        (LeftMode::Remote, "🖧 Remote", "Machines reached directly by RDP, VNC or SSH"),
+                    ] {
+                        let on = self.left_mode == mode;
+                        let font = egui::FontId::proportional(14.0);
+                        let w = ui.fonts(|f| f.layout_no_wrap(text.to_string(), font.clone(), Color32::BLACK).size().x) + 24.0;
+                        // tabs reach 2 px into the panel margin: little grey above them
+                        let h = if on { 26.0 } else { 23.0 };
+                        let r = egui::Rect::from_min_max(egui::pos2(x, strip.max.y - h), egui::pos2(x + w, strip.max.y));
+                        let resp = ui.interact(r, egui::Id::new(("left_tab", text)), egui::Sense::click()).on_hover_text(tip);
+                        let rounding = egui::Rounding { nw: 6.0, ne: 6.0, sw: 0.0, se: 0.0 };
+                        let fill = if on {
+                            Color32::WHITE
+                        } else if resp.hovered() {
+                            Color32::from_rgb(242, 244, 247)
+                        } else {
+                            Color32::from_rgb(234, 237, 241)
+                        };
+                        let painter = egui::Painter::new(ui.ctx().clone(), ui.layer_id(), band);
+                        painter.rect(r, rounding, fill, egui::Stroke::new(1.0_f32, border));
+                        if on {
+                            // open bottom edge: the tab continues into the panel
+                            painter.hline(r.x_range().shrink(1.0), r.max.y - 0.5, egui::Stroke::new(2.0_f32, Color32::WHITE));
+                        }
+                        let col = if on { Color32::from_rgb(0, 90, 180) } else { Color32::from_rgb(70, 80, 95) };
+                        painter.text(r.center(), egui::Align2::CENTER_CENTER, text, font, col);
+                        if resp.clicked() {
+                            self.left_mode = mode;
+                        }
+                        x += w + 3.0;
+                    }
+                }
+                ui.add_space(6.0);
+                if self.left_mode == LeftMode::Remote {
+                    let act = ui::remote::render_tree(ui, &self.app_config.remotes, &self.app_config.remote_folders, &mut self.remote);
+                    remote_tree_action = act;
+                    return;
+                }
                 let xo_of = |st: &ClusterState| self.xo_sessions.get(&st.pool.uuid).map(|s| &s.state);
                 let mut pools = vec![ui::tree::TreePool { slot_id: self.active_slot_id, state: &self.state, active: true, backups: xo_of(&self.state) }];
                 for slot in &self.other_slots {
@@ -1902,7 +2167,12 @@ impl eframe::App for XcpCenterApp {
                 let (slot, act) = ui::tree::render_tree_multi(ui, &pools, &mut self.selected, &mut self.filter_text, &mut self.dragged_vm, &mut self.multi_vms);
                 tree_slot = slot;
                 tree_action = act;
+                            };
+                body(&mut child);
+                outer.allocate_rect(rect, egui::Sense::hover());
             });
+
+        self.handle_remote_action(remote_tree_action);
 
         // Actions on another pool's objects first make that pool active,
         // except a cross-pool copy, which targets the pool it was dropped on.
@@ -2110,6 +2380,11 @@ impl eframe::App for XcpCenterApp {
         egui::CentralPanel::default()
             .frame(egui::Frame::default().fill(Color32::from_rgb(250, 251, 253)).inner_margin(Margin::same(10.0)))
             .show(ctx, |ui| {
+                if self.left_mode == LeftMode::Remote {
+                    let act = ui::remote::render_view(ui, &self.app_config.remotes, &mut self.remote);
+                    self.handle_remote_action(act);
+                    return;
+                }
                 // Nothing connected: only "Disconnected" and a way to connect
                 if self.state.is_placeholder() && self.other_slots.is_empty() {
                     ui.add_space(120.0);
@@ -2182,12 +2457,25 @@ impl eframe::App for XcpCenterApp {
                 // Render selected tab content
                 match self.active_tab {
                     DetailTab::General => {
-                        let gen_act = ui::tabs::general::render_general_tab(ui, &self.state, &self.selected);
+                        let gen_act = ui::tabs::general::render_general_tab(ui, &self.state, &self.selected, &self.app_config.remotes);
                         let pve_ok = matches!(
                             gen_act,
-                            GeneralAction::None | GeneralAction::OpenProperties { target: SelectedItem::Vm(_), .. } | GeneralAction::Tag { target: SelectedItem::Vm(_), .. }
+                            GeneralAction::None
+                                | GeneralAction::OpenProperties { target: SelectedItem::Vm(_), .. }
+                                | GeneralAction::Tag { target: SelectedItem::Vm(_), .. }
+                                | GeneralAction::AddToRemote { .. }
+                                | GeneralAction::AddAllToRemote
+                                | GeneralAction::OpenInRemote { .. }
                         );
-                        if self.state.is_proxmox() && !pve_ok {
+                        if let GeneralAction::AddToRemote { vm_ref } = &gen_act {
+                            self.add_vm_to_remote(vm_ref);
+                        } else if matches!(gen_act, GeneralAction::AddAllToRemote) {
+                            self.add_all_vms_to_remote();
+                        } else if let GeneralAction::OpenInRemote { remote_id } = &gen_act {
+                            self.remote.selected = Some(remote_id.clone());
+                            self.remote.active = self.remote.sessions.iter().any(|s| &s.conn_id == remote_id).then(|| remote_id.clone());
+                            self.left_mode = LeftMode::Remote;
+                        } else if self.state.is_proxmox() && !pve_ok {
                             self.state.push_event(&chrono_now_string(), "INFO", "proxmox", crate::ui::PVE_NA.into());
                         } else if let GeneralAction::OpenProperties { target, category } = gen_act {
                             self.properties_dialog.open_for_category(&self.state, target, category);
@@ -3284,6 +3572,9 @@ impl eframe::App for XcpCenterApp {
             TrustAction::Trust { slot, key, fingerprint } => match net::trust_fingerprint(&key, &fingerprint) {
                 Ok(()) => {
                     self.state.push_event(&chrono_now_string(), "SUCCESS", "tls", format!("Pinned certificate of {} ({})", key, fingerprint));
+                    if slot == REMOTE_TRUST_SLOT {
+                        self.remote.retry_untrusted(&key, &self.app_config.remotes);
+                    }
                     if slot == CONSOLE_TRUST_SLOT {
                         // Reconnect the consoles that stopped on this certificate.
                         for sess in self.console_manager.sessions.values_mut() {

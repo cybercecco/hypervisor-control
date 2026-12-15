@@ -7,9 +7,14 @@ pub enum GeneralAction {
     OpenProperties { target: SelectedItem, category: &'static str },
     /// Add (`add`) or remove one tag of the object
     Tag { target: SelectedItem, tag: String, add: bool },
+    /// Put the VM in the Remote tab / show it there
+    AddToRemote { vm_ref: String },
+    /// Pool / cluster: every VM of it into the Remote tab
+    AddAllToRemote,
+    OpenInRemote { remote_id: String },
 }
 
-pub fn render_general_tab(ui: &mut Ui, state: &ClusterState, selected: &SelectedItem) -> GeneralAction {
+pub fn render_general_tab(ui: &mut Ui, state: &ClusterState, selected: &SelectedItem, remotes: &[crate::config::RemoteConnection]) -> GeneralAction {
     let mut action = GeneralAction::None;
 
     ScrollArea::vertical().show(ui, |ui| {
@@ -47,6 +52,19 @@ pub fn render_general_tab(ui: &mut Ui, state: &ClusterState, selected: &Selected
                             format!("{} total ({} running)", guests.len(), running)
                         };
                         prop_row(ui, "Managed Virtual Machines:", &total);
+                        let in_remote = guests.iter().filter(|v| remotes.iter().any(|r| r.vm_uuid == state.vm_key(v))).count();
+                        ui.label(RichText::new("Remote:").strong().size(12.0).color(Color32::from_rgb(50, 60, 75)));
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(format!("{} of {} VMs in the Remote tab", in_remote, guests.len())).size(12.0).color(Color32::from_rgb(20, 25, 35)));
+                            ui.add_space(8.0);
+                            let btn = ui
+                                .add_enabled(in_remote < guests.len(), egui::Button::new(RichText::new("⇄ Add all VMs to Remote").size(11.0)))
+                                .on_hover_text("Add every VM of this pool not yet in the Remote tab (RDP for Windows, SSH otherwise), under the pool name; VMs without an IP from the guest tools are skipped");
+                            if btn.clicked() {
+                                action = GeneralAction::AddAllToRemote;
+                            }
+                        });
+                        ui.end_row();
                         if !state.is_proxmox() {
                             let default_sr = state.srs.iter().find(|s| s.opaque_ref == state.pool.default_sr_ref).map(|s| s.name_label.as_str()).unwrap_or("Not set");
                             prop_row(ui, "Default Storage Repository:", default_sr);
@@ -136,6 +154,31 @@ pub fn render_general_tab(ui: &mut Ui, state: &ClusterState, selected: &Selected
                             prop_row(ui, "Assigned Home Server:", host_name);
                             prop_row(ui, "Operating System:", &vm.os_name);
                             prop_row(ui, "IP Address:", &vm.ip_address);
+
+                            // Remote tab: where this VM is, or a button to add it
+                            if !vm.is_template {
+                                ui.label(RichText::new("Remote:").strong().size(12.0).color(Color32::from_rgb(50, 60, 75)));
+                                ui.horizontal(|ui| {
+                                    match remotes.iter().find(|r| r.vm_uuid == state.vm_key(vm)) {
+                                        Some(r) => {
+                                            ui.label(RichText::new(format!("{}  ({})", r.path_label(), r.protocol.label())).size(12.0).color(Color32::from_rgb(20, 25, 35)));
+                                            ui.add_space(8.0);
+                                            if ui.button(RichText::new("🖧 Open in Remote").size(11.0)).clicked() {
+                                                action = GeneralAction::OpenInRemote { remote_id: r.id.clone() };
+                                            }
+                                        }
+                                        None => {
+                                            let btn = ui.button(RichText::new("⇄ Add to Remote").size(11.0)).on_hover_text(
+                                                "Add this VM to the Remote tab (RDP for Windows, SSH otherwise), under the pool name; you can move it in the tree afterwards",
+                                            );
+                                            if btn.clicked() {
+                                                action = GeneralAction::AddToRemote { vm_ref: vm.opaque_ref.clone() };
+                                            }
+                                        }
+                                    }
+                                });
+                                ui.end_row();
+                            }
 
                             // vCPU row with inline edit button
                             ui.label(RichText::new("vCPU Count:").strong().size(12.0).color(Color32::from_rgb(50, 60, 75)));

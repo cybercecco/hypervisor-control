@@ -19,7 +19,7 @@ pub fn begin_frame() {
     }
 }
 
-fn frame_keys() -> Vec<(KeyCode, bool)> {
+pub(crate) fn frame_keys() -> Vec<(KeyCode, bool)> {
     FRAME_KEYS.lock().map(|f| f.clone()).unwrap_or_default()
 }
 
@@ -43,53 +43,53 @@ pub enum ConsoleAction {
 
 /// What the console screen shows: the VM's own console (VNC) or Remote Desktop.
 #[derive(Clone)]
-enum Live {
+pub(crate) enum Live {
     Vnc(Arc<VncSession>),
     Rdp(Arc<RdpSession>),
 }
 
 impl Live {
-    fn status(&self) -> VncStatus {
+    pub(crate) fn status(&self) -> VncStatus {
         let s = match self {
             Live::Vnc(v) => &v.status,
             Live::Rdp(r) => &r.status,
         };
         s.lock().map(|g| g.clone()).unwrap_or(VncStatus::Disconnected { error: None })
     }
-    fn framebuffer(&self) -> &Arc<Mutex<VncFramebuffer>> {
+    pub(crate) fn framebuffer(&self) -> &Arc<Mutex<VncFramebuffer>> {
         match self {
             Live::Vnc(v) => &v.framebuffer,
             Live::Rdp(r) => &r.framebuffer,
         }
     }
-    fn is_rdp(&self) -> bool {
+    pub(crate) fn is_rdp(&self) -> bool {
         matches!(self, Live::Rdp(_))
     }
-    fn supports_scancodes(&self) -> bool {
+    pub(crate) fn supports_scancodes(&self) -> bool {
         match self {
             Live::Vnc(v) => v.supports_scancodes(),
             Live::Rdp(_) => true,
         }
     }
-    fn send_scancode(&self, down: bool, xt: u32) {
+    pub(crate) fn send_scancode(&self, down: bool, xt: u32) {
         match self {
             Live::Vnc(v) => v.send_scancode(down, xt),
             Live::Rdp(r) => r.send_scancode(down, xt),
         }
     }
-    fn send_key(&self, down: bool, keysym: u32) {
+    pub(crate) fn send_key(&self, down: bool, keysym: u32) {
         if let Live::Vnc(v) = self {
             v.send_key(down, keysym);
         }
     }
-    fn send_pointer(&self, mask: u8, x: u16, y: u16) {
+    pub(crate) fn send_pointer(&self, mask: u8, x: u16, y: u16) {
         match self {
             Live::Vnc(v) => v.send_pointer(mask, x, y),
             Live::Rdp(r) => r.send_pointer(mask, x, y),
         }
     }
     /// Mouse wheel, in notches (positive = up).
-    fn send_wheel(&self, notches: i32, mask: u8, x: u16, y: u16) {
+    pub(crate) fn send_wheel(&self, notches: i32, mask: u8, x: u16, y: u16) {
         match self {
             Live::Vnc(v) => {
                 // RFB: buttons 4 (up) and 5 (down), pressed and released per notch
@@ -369,7 +369,7 @@ pub fn render_console_tab(
                     .map(|h| h.name_label.as_str())
                     .unwrap_or("Pool Host");
 
-                let saved_login = console_manager.rdp_logins.get(&vm.uuid).cloned();
+                let saved_login = console_manager.rdp_logins.get(&state.vm_key(vm)).cloned();
                 let session = console_manager.get_or_create(vm, host_name);
 
                 // Update cursor blinking
@@ -875,7 +875,7 @@ pub fn render_console_tab(
                     if submit && session.rdp_prompt.as_ref().is_some_and(|p| !p.username.trim().is_empty()) {
                         if let Some(p) = session.rdp_prompt.take() {
                             let (username, domain) = split_domain(&p.username, &p.domain);
-                            let login = RdpLogin { vm_uuid: vm.uuid.clone(), username, domain, password: p.password };
+                            let login = RdpLogin { vm_uuid: state.vm_key(vm), username, domain, password: p.password };
                             if p.remember {
                                 action = ConsoleAction::SaveRdpLogin(login.clone());
                             } else if saved_login.is_some() {
@@ -1207,7 +1207,7 @@ fn keyboard_mode_text(scancodes: bool, captured: bool) -> (String, &'static str)
     (format!("{} - {}", mode, state), tip)
 }
 
-fn keyboard_mode_badge(ui: &mut Ui, scancodes: bool, captured: bool) {
+pub(crate) fn keyboard_mode_badge(ui: &mut Ui, scancodes: bool, captured: bool) {
     let (text, tip) = keyboard_mode_text(scancodes, captured);
     let color = if scancodes {
         Color32::from_rgb(30, 150, 60)
@@ -1223,7 +1223,7 @@ fn keyboard_mode_badge(ui: &mut Ui, scancodes: bool, captured: bool) {
 
 /// X11 keysym for a character: Latin-1 maps 1:1, everything else uses the
 /// Unicode keysym range (0x01000000 + code point).
-fn char_to_keysym(ch: char) -> u32 {
+pub(crate) fn char_to_keysym(ch: char) -> u32 {
     let cp = ch as u32;
     if (0x20..=0x7E).contains(&cp) || (0xA0..=0xFF).contains(&cp) {
         cp
@@ -1234,7 +1234,7 @@ fn char_to_keysym(ch: char) -> u32 {
 
 /// Physical key to XT (set 1) scancode as used by the QEMU Extended Key Event.
 /// 0xE0-prefixed keys are encoded as 0x80 | second byte.
-fn keycode_to_xt(code: KeyCode) -> Option<u32> {
+pub(crate) fn keycode_to_xt(code: KeyCode) -> Option<u32> {
     use KeyCode::*;
     Some(match code {
         Escape => 0x01,
@@ -1268,7 +1268,7 @@ fn keycode_to_xt(code: KeyCode) -> Option<u32> {
     })
 }
 
-fn map_egui_key_to_x11(key: Key) -> u32 {
+pub(crate) fn map_egui_key_to_x11(key: Key) -> u32 {
     match key {
         Key::Backspace => 0xFF08,
         Key::Tab => 0xFF09,
@@ -1303,7 +1303,7 @@ fn map_egui_key_to_x11(key: Key) -> u32 {
 /// Area where a `w`x`h` guest screen is drawn inside `outer`, keeping its aspect
 /// ratio. `scale`: fit the available space; otherwise native size (shrunk only if
 /// it does not fit). Centered, with black bars on the free sides.
-fn fit_rect(outer: Rect, w: u32, h: u32, scale: bool) -> Rect {
+pub(crate) fn fit_rect(outer: Rect, w: u32, h: u32, scale: bool) -> Rect {
     if w == 0 || h == 0 || outer.width() <= 0.0 || outer.height() <= 0.0 {
         return outer;
     }

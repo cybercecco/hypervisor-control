@@ -115,6 +115,8 @@ pub enum VncTarget {
     /// VNC authentication with the ticket. `path` = `/nodes/<n>/qemu/<id>`,
     /// `/nodes/<n>/lxc/<id>` or `/nodes/<n>` (node shell).
     Pve { api: crate::pve::api::Api, path: String },
+    /// A VNC server reached directly ("Remote" tab), optional VNC password
+    Direct { host: String, port: u16, password: String },
 }
 
 pub struct VncSession {
@@ -142,6 +144,7 @@ impl VncSession {
         let message = match &target {
             VncTarget::Xapi { host, port, .. } => format!("Connecting to XenServer VGA at {}:{}...", host, port),
             VncTarget::Pve { path, .. } => format!("Opening Proxmox console {}...", path),
+            VncTarget::Direct { host, port, .. } => format!("Connecting to {}:{} (VNC)...", host, port),
         };
         let status = Arc::new(Mutex::new(VncStatus::Connecting { message }));
         let framebuffer = Arc::new(Mutex::new(VncFramebuffer::new(1024, 768)));
@@ -213,6 +216,18 @@ pub(crate) trait ReadWriteStream: Read + Write + Send {}
 impl<T: Read + Write + Send> ReadWriteStream for T {}
 
 /// XAPI console: TCP (+TLS on 443), then HTTP CONNECT with the session cookie.
+/// Plain TCP to a VNC server (RFB has no TLS of its own: use it over a VPN).
+fn connect_direct(host: &str, port: u16) -> Result<Box<dyn ReadWriteStream>, String> {
+    if !crate::net::is_safe_host(host) {
+        return Err(format!("Refusing VNC connection to invalid host {}", host));
+    }
+    let tcp = crate::net::tcp_connect(host, port, Duration::from_secs(8))?;
+    tcp.set_nodelay(true).ok();
+    tcp.set_read_timeout(Some(Duration::from_millis(50))).ok();
+    tcp.set_write_timeout(Some(Duration::from_secs(5))).ok();
+    Ok(Box::new(tcp))
+}
+
 fn connect_xapi(host: String, port: u16, console_location: String, session_id: String) -> Result<Box<dyn ReadWriteStream>, String> {
     if !crate::net::is_safe_host(&host) || session_id.contains(['\r', '\n']) {
         return Err(format!("Refusing console connection: invalid host or session id ({})", host));
@@ -341,6 +356,7 @@ fn run_vnc_client(
             Ok((stream, ticket)) => (Ok(stream), Some(ticket)),
             Err(e) => (Err(e), None),
         },
+        VncTarget::Direct { host, port, password } => (connect_direct(&host, port), Some(password).filter(|p| !p.is_empty())),
     };
 
     let mut stream = match connect_res {
