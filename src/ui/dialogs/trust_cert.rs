@@ -1,6 +1,6 @@
 //! First-connection certificate confirmation (TOFU with user check), like `ssh`.
 
-use egui::{Color32, RichText, Window};
+use egui::{RichText, Window};
 
 #[derive(Default)]
 pub struct TrustCertDialog {
@@ -57,7 +57,7 @@ pub fn render_trust_dialog(ctx: &egui::Context, d: &mut TrustCertDialog) -> Trus
                     "Trust it only if the two values are identical. A different value can mean someone is intercepting the connection to {}.",
                     host
                 ))
-                .color(Color32::from_rgb(190, 110, 0)),
+                .color(crate::ui::theme::rgb(190, 110, 0)),
             );
             ui.separator();
             ui.horizontal(|ui| {

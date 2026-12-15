@@ -144,7 +144,7 @@ pub fn render_xo_job(ctx: &egui::Context, d: &mut XoJobDialog, state: &ClusterSt
             ui.add_space(6.0);
             ui.label(RichText::new("VMs").strong());
             if d.spec.keep_vms.is_some() {
-                ui.label(RichText::new("Smart mode: VMs are chosen by pool / tags in Xen Orchestra. The selection is kept unchanged.").color(Color32::GRAY));
+                ui.label(RichText::new("Smart mode: VMs are chosen by pool / tags in Xen Orchestra. The selection is kept unchanged.").color(crate::ui::theme::map(Color32::GRAY)));
             } else {
             ScrollArea::vertical().max_height(130.0).id_salt("xo_job_vms").show(ui, |ui| {
                 let mut vms: Vec<_> = state.vms.iter().filter(|v| !v.is_template).collect();
@@ -162,7 +162,7 @@ pub fn render_xo_job(ctx: &egui::Context, d: &mut XoJobDialog, state: &ClusterSt
             });
             }
             if d.spec.keep_srs.is_some() {
-                ui.label(RichText::new("Replication job: the target SRs are kept unchanged; 'Keep' is the number of replicas.").color(Color32::GRAY));
+                ui.label(RichText::new("Replication job: the target SRs are kept unchanged; 'Keep' is the number of replicas.").color(crate::ui::theme::map(Color32::GRAY)));
             }
 
             ui.add_space(6.0);
@@ -234,11 +234,11 @@ pub fn render_xo_job(ctx: &egui::Context, d: &mut XoJobDialog, state: &ClusterSt
             ui.label(
                 RichText::new("After each run Xen Orchestra deletes the oldest backups of each VM beyond 'Keep on remote'.")
                     .small()
-                    .color(Color32::from_rgb(190, 110, 0)),
+                    .color(crate::ui::theme::rgb(190, 110, 0)),
             );
 
             if let Some(e) = &d.error {
-                ui.colored_label(Color32::from_rgb(200, 40, 40), e);
+                ui.colored_label(crate::ui::theme::rgb(200, 40, 40), e);
             }
             ui.separator();
             ui.horizontal(|ui| {

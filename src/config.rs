@@ -77,6 +77,9 @@ pub struct AppConfig {
     /// connections.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub remote_creds: Vec<RemoteConnection>,
+    /// View > Dark theme (this PC only)
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dark_theme: bool,
 }
 
 /// Protocol of a Remote connection.
@@ -323,6 +326,7 @@ impl Default for AppConfig {
             remotes: Vec::new(),
             remote_folders: Vec::new(),
             remote_creds: Vec::new(),
+            dark_theme: false,
         }
     }
 }
@@ -757,6 +761,7 @@ mod tests {
             remotes: Vec::new(),
             remote_folders: Vec::new(),
             remote_creds: Vec::new(),
+            dark_theme: false,
         };
 
         let srv1 = ServerConnectionConfig {

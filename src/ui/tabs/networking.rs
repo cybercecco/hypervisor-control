@@ -181,14 +181,14 @@ pub fn render_networking_tab(
         // Render optional status notification banner
         if let Some((msg, is_error)) = &tab_state.status_message {
             let bg_color = if *is_error {
-                Color32::from_rgb(255, 235, 235)
+                crate::ui::theme::rgb(255, 235, 235)
             } else {
-                Color32::from_rgb(235, 250, 235)
+                crate::ui::theme::rgb(235, 250, 235)
             };
             let border_color = if *is_error {
-                Color32::from_rgb(220, 80, 80)
+                crate::ui::theme::rgb(220, 80, 80)
             } else {
-                Color32::from_rgb(60, 160, 80)
+                crate::ui::theme::rgb(60, 160, 80)
             };
 
             egui::Frame::none()
@@ -200,7 +200,7 @@ pub fn render_networking_tab(
                     ui.horizontal(|ui| {
                         let icon = if *is_error { "⚠" } else { "✔" };
                         ui.label(RichText::new(icon).strong());
-                        ui.label(RichText::new(msg).size(12.0).color(Color32::from_rgb(30, 40, 50)));
+                        ui.label(RichText::new(msg).size(12.0).color(crate::ui::theme::rgb(30, 40, 50)));
                     });
                 });
             ui.add_space(8.0);
@@ -222,7 +222,7 @@ pub fn render_networking_tab(
             _ => {
                 ui.add_space(30.0);
                 ui.vertical_centered(|ui| {
-                    ui.label(RichText::new("Select a Virtual Machine, Host Node, or Network in the tree to manage network interfaces.").color(Color32::from_rgb(110, 120, 135)));
+                    ui.label(RichText::new("Select a Virtual Machine, Host Node, or Network in the tree to manage network interfaces.").color(crate::ui::theme::rgb(110, 120, 135)));
                 });
             }
         }
@@ -256,17 +256,17 @@ fn render_vm_networking(
     // VM Network Header & Action Bar
     ui.horizontal(|ui| {
         ui.vertical(|ui| {
-            ui.heading(RichText::new(format!("Virtual Network Interfaces: {}", vm.name_label)).size(15.0).color(Color32::from_rgb(25, 35, 50)));
-            ui.label(RichText::new(format!("Total Virtual NICs: {} | Guest IP: {}", vm_vifs.len(), vm.ip_address)).size(11.5).color(Color32::from_rgb(95, 105, 120)));
+            ui.heading(RichText::new(format!("Virtual Network Interfaces: {}", vm.name_label)).size(15.0).color(crate::ui::theme::rgb(25, 35, 50)));
+            ui.label(RichText::new(format!("Total Virtual NICs: {} | Guest IP: {}", vm_vifs.len(), vm.ip_address)).size(11.5).color(crate::ui::theme::rgb(95, 105, 120)));
         });
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             // Action button: Add Interface
             let btn_add = egui::Button::new(
-                RichText::new("➕ Add Virtual Interface...").size(11.5).color(Color32::from_rgb(20, 30, 45)),
+                RichText::new("➕ Add Virtual Interface...").size(11.5).color(crate::ui::theme::rgb(20, 30, 45)),
             )
-            .fill(Color32::from_rgb(238, 241, 246))
-            .stroke(Stroke::new(1.0_f32, Color32::from_rgb(205, 212, 222)))
+            .fill(crate::ui::theme::rgb(238, 241, 246))
+            .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(205, 212, 222)))
             .rounding(Rounding::same(3.0));
 
             if ui.add(btn_add).clicked() {
@@ -282,10 +282,10 @@ fn render_vm_networking(
             let selected_vif = vm_vifs.iter().find(|v| Some(&v.opaque_ref) == tab_state.selected_vif_ref.as_ref());
             let can_edit = selected_vif.is_some();
             let btn_edit = egui::Button::new(
-                RichText::new("✏ Edit Interface...").size(11.5).color(if can_edit { Color32::from_rgb(0, 90, 180) } else { Color32::GRAY }),
+                RichText::new("✏ Edit Interface...").size(11.5).color(if can_edit { crate::ui::theme::rgb(0, 90, 180) } else { crate::ui::theme::map(Color32::GRAY) }),
             )
-            .fill(Color32::from_rgb(238, 241, 246))
-            .stroke(Stroke::new(1.0_f32, Color32::from_rgb(205, 212, 222)))
+            .fill(crate::ui::theme::rgb(238, 241, 246))
+            .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(205, 212, 222)))
             .rounding(Rounding::same(3.0));
 
             if ui.add_enabled(can_edit, btn_edit).clicked() {
@@ -327,7 +327,7 @@ fn render_vm_networking(
             // Action button: Remove Interface
             let can_remove = selected_vif.is_some();
             let btn_remove = egui::Button::new(
-                RichText::new("🗑 Remove Interface").size(11.5).color(if can_remove { Color32::from_rgb(180, 40, 40) } else { Color32::GRAY }),
+                RichText::new("🗑 Remove Interface").size(11.5).color(if can_remove { crate::ui::theme::rgb(180, 40, 40) } else { crate::ui::theme::map(Color32::GRAY) }),
             );
             if ui.add_enabled(can_remove, btn_remove).clicked() {
                 if let Some(v) = selected_vif {
@@ -344,13 +344,13 @@ fn render_vm_networking(
     // Modal Dialog: Add Virtual Interface
     if tab_state.show_add_vif_dialog {
         egui::Frame::none()
-            .fill(Color32::from_rgb(245, 248, 252))
-            .stroke(Stroke::new(1.0_f32, Color32::from_rgb(180, 205, 235)))
+            .fill(crate::ui::theme::rgb(245, 248, 252))
+            .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(180, 205, 235)))
             .rounding(Rounding::same(5.0))
             .inner_margin(egui::Margin::same(14.0))
             .show(ui, |ui| {
-                ui.heading(RichText::new("Add Virtual Network Interface (VIF)").size(14.0).color(Color32::from_rgb(20, 35, 60)));
-                ui.label(RichText::new(format!("Attach a new virtual network adapter to VM '{}'", vm.name_label)).size(11.5).color(Color32::from_rgb(85, 95, 110)));
+                ui.heading(RichText::new("Add Virtual Network Interface (VIF)").size(14.0).color(crate::ui::theme::rgb(20, 35, 60)));
+                ui.label(RichText::new(format!("Attach a new virtual network adapter to VM '{}'", vm.name_label)).size(11.5).color(crate::ui::theme::rgb(85, 95, 110)));
                 ui.add_space(10.0);
 
                 egui::Grid::new("add_vif_form_grid")
@@ -396,8 +396,8 @@ fn render_vm_networking(
 
                 ui.add_space(12.0);
                 ui.horizontal(|ui| {
-                    let btn_submit = egui::Button::new(RichText::new("Create & Attach Interface").strong().color(Color32::WHITE))
-                        .fill(Color32::from_rgb(0, 110, 210))
+                    let btn_submit = egui::Button::new(RichText::new("Create & Attach Interface").strong().color(crate::ui::theme::map(Color32::WHITE)))
+                        .fill(crate::ui::theme::rgb(0, 110, 210))
                         .rounding(Rounding::same(3.0));
 
                     if ui.add(btn_submit).clicked() {
@@ -428,13 +428,13 @@ fn render_vm_networking(
     // Modal Dialog: Edit Existing Virtual Interface
     if tab_state.show_edit_vif_dialog {
         egui::Frame::none()
-            .fill(Color32::from_rgb(245, 248, 252))
-            .stroke(Stroke::new(1.0_f32, Color32::from_rgb(180, 205, 235)))
+            .fill(crate::ui::theme::rgb(245, 248, 252))
+            .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(180, 205, 235)))
             .rounding(Rounding::same(5.0))
             .inner_margin(egui::Margin::same(14.0))
             .show(ui, |ui| {
-                ui.heading(RichText::new(format!("Edit Virtual Network Interface (VIF) - Interface {}", tab_state.edit_vif_device)).size(14.0).color(Color32::from_rgb(20, 35, 60)));
-                ui.label(RichText::new(format!("Modify network attachment, MAC address, MTU and QoS bandwidth limits for VM '{}'", vm.name_label)).size(11.5).color(Color32::from_rgb(85, 95, 110)));
+                ui.heading(RichText::new(format!("Edit Virtual Network Interface (VIF) - Interface {}", tab_state.edit_vif_device)).size(14.0).color(crate::ui::theme::rgb(20, 35, 60)));
+                ui.label(RichText::new(format!("Modify network attachment, MAC address, MTU and QoS bandwidth limits for VM '{}'", vm.name_label)).size(11.5).color(crate::ui::theme::rgb(85, 95, 110)));
                 ui.add_space(10.0);
 
                 egui::Grid::new("edit_vif_form_grid")
@@ -488,8 +488,8 @@ fn render_vm_networking(
 
                 ui.add_space(12.0);
                 ui.horizontal(|ui| {
-                    let btn_save = egui::Button::new(RichText::new("Save Changes").strong().color(Color32::WHITE))
-                        .fill(Color32::from_rgb(0, 110, 210))
+                    let btn_save = egui::Button::new(RichText::new("Save Changes").strong().color(crate::ui::theme::map(Color32::WHITE)))
+                        .fill(crate::ui::theme::rgb(0, 110, 210))
                         .rounding(Rounding::same(3.0));
 
                     if ui.add(btn_save).clicked() {
@@ -513,8 +513,8 @@ fn render_vm_networking(
 
     // Interactive Table of Virtual Interfaces (VIFs)
     egui::Frame::none()
-        .fill(Color32::WHITE)
-        .stroke(Stroke::new(1.0_f32, Color32::from_rgb(215, 222, 230)))
+        .fill(crate::ui::theme::map(Color32::WHITE))
+        .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(215, 222, 230)))
         .rounding(Rounding::same(4.0))
         .inner_margin(egui::Margin::same(8.0))
         .show(ui, |ui| {
@@ -523,17 +523,17 @@ fn render_vm_networking(
                 .spacing([18.0, 10.0])
                 .striped(true)
                 .show(ui, |ui| {
-                    ui.label(RichText::new("Device").strong().color(Color32::from_rgb(40, 50, 65)));
-                    ui.label(RichText::new("MAC Address").strong().color(Color32::from_rgb(40, 50, 65)));
-                    ui.label(RichText::new("Attached Network").strong().color(Color32::from_rgb(40, 50, 65)));
-                    ui.label(RichText::new("IP Address").strong().color(Color32::from_rgb(40, 50, 65)));
-                    ui.label(RichText::new("MTU").strong().color(Color32::from_rgb(40, 50, 65)));
-                    ui.label(RichText::new("Status").strong().color(Color32::from_rgb(40, 50, 65)));
-                    ui.label(RichText::new("Actions").strong().color(Color32::from_rgb(40, 50, 65)));
+                    ui.label(RichText::new("Device").strong().color(crate::ui::theme::rgb(40, 50, 65)));
+                    ui.label(RichText::new("MAC Address").strong().color(crate::ui::theme::rgb(40, 50, 65)));
+                    ui.label(RichText::new("Attached Network").strong().color(crate::ui::theme::rgb(40, 50, 65)));
+                    ui.label(RichText::new("IP Address").strong().color(crate::ui::theme::rgb(40, 50, 65)));
+                    ui.label(RichText::new("MTU").strong().color(crate::ui::theme::rgb(40, 50, 65)));
+                    ui.label(RichText::new("Status").strong().color(crate::ui::theme::rgb(40, 50, 65)));
+                    ui.label(RichText::new("Actions").strong().color(crate::ui::theme::rgb(40, 50, 65)));
                     ui.end_row();
 
                     if vm_vifs.is_empty() {
-                        ui.label(RichText::new("No virtual interfaces attached to this VM.").italics().color(Color32::GRAY));
+                        ui.label(RichText::new("No virtual interfaces attached to this VM.").italics().color(crate::ui::theme::map(Color32::GRAY)));
                         ui.label(""); ui.label(""); ui.label(""); ui.label(""); ui.label(""); ui.label("");
                         ui.end_row();
                     }
@@ -565,16 +565,16 @@ fn render_vm_networking(
                         } else {
                             "DHCP / Unknown"
                         };
-                        ui.label(RichText::new(ip_display).color(Color32::from_rgb(30, 40, 55)));
+                        ui.label(RichText::new(ip_display).color(crate::ui::theme::rgb(30, 40, 55)));
 
                         // MTU
                         ui.label(format!("{}", vif.mtu));
 
                         // Active State
                         if vif.currently_attached {
-                            ui.label(RichText::new("⏺ Connected").color(Color32::from_rgb(20, 160, 60)).strong());
+                            ui.label(RichText::new("⏺ Connected").color(crate::ui::theme::rgb(20, 160, 60)).strong());
                         } else {
-                            ui.label(RichText::new("○ Unplugged").color(Color32::from_rgb(140, 145, 155)));
+                            ui.label(RichText::new("○ Unplugged").color(crate::ui::theme::rgb(140, 145, 155)));
                         }
 
                         // Inline Row Actions
@@ -610,7 +610,7 @@ fn render_vm_networking(
         });
 
     ui.add_space(16.0);
-    ui.label(RichText::new("Tips: Virtual interfaces can be dynamically plugged or unplugged while the VM is running if XenServer PV drivers / guest tools are present.").size(11.0).italics().color(Color32::from_rgb(110, 120, 135)));
+    ui.label(RichText::new("Tips: Virtual interfaces can be dynamically plugged or unplugged while the VM is running if XenServer PV drivers / guest tools are present.").size(11.0).italics().color(crate::ui::theme::rgb(110, 120, 135)));
 
     action
 }
@@ -640,17 +640,17 @@ fn render_host_networking(
     // Host Network Header & Action Bar
     ui.horizontal(|ui| {
         ui.vertical(|ui| {
-            ui.heading(RichText::new(format!("Physical Network Interfaces: {}", host.name_label)).size(15.0).color(Color32::from_rgb(25, 35, 50)));
-            ui.label(RichText::new(format!("Physical NICs: {} | Host Primary IP: {}", host_pifs.len(), host.address)).size(11.5).color(Color32::from_rgb(95, 105, 120)));
+            ui.heading(RichText::new(format!("Physical Network Interfaces: {}", host.name_label)).size(15.0).color(crate::ui::theme::rgb(25, 35, 50)));
+            ui.label(RichText::new(format!("Physical NICs: {} | Host Primary IP: {}", host_pifs.len(), host.address)).size(11.5).color(crate::ui::theme::rgb(95, 105, 120)));
         });
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             // Action button: Rescan Physical NICs
             let btn_rescan = egui::Button::new(
-                RichText::new("↻ Rescan Physical NICs").size(11.5).color(Color32::from_rgb(20, 30, 45)),
+                RichText::new("↻ Rescan Physical NICs").size(11.5).color(crate::ui::theme::rgb(20, 30, 45)),
             )
-            .fill(Color32::from_rgb(238, 241, 246))
-            .stroke(Stroke::new(1.0_f32, Color32::from_rgb(205, 212, 222)))
+            .fill(crate::ui::theme::rgb(238, 241, 246))
+            .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(205, 212, 222)))
             .rounding(Rounding::same(3.0));
 
             if ui.add(btn_rescan).clicked() {
@@ -659,10 +659,10 @@ fn render_host_networking(
 
             // Action button: Add VLAN
             let btn_vlan = egui::Button::new(
-                RichText::new("🏷 Add VLAN...").size(11.5).color(Color32::from_rgb(20, 30, 45)),
+                RichText::new("🏷 Add VLAN...").size(11.5).color(crate::ui::theme::rgb(20, 30, 45)),
             )
-            .fill(Color32::from_rgb(238, 241, 246))
-            .stroke(Stroke::new(1.0_f32, Color32::from_rgb(205, 212, 222)))
+            .fill(crate::ui::theme::rgb(238, 241, 246))
+            .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(205, 212, 222)))
             .rounding(Rounding::same(3.0));
 
             if ui.add(btn_vlan).clicked() {
@@ -693,10 +693,10 @@ fn render_host_networking(
             // Action button: Edit Physical NIC Properties
             let can_edit_pif = selected_pif.is_some();
             let btn_edit_pif = egui::Button::new(
-                RichText::new("✏ Edit NIC Properties...").size(11.5).color(if can_edit_pif { Color32::from_rgb(0, 90, 180) } else { Color32::GRAY }),
+                RichText::new("✏ Edit NIC Properties...").size(11.5).color(if can_edit_pif { crate::ui::theme::rgb(0, 90, 180) } else { crate::ui::theme::map(Color32::GRAY) }),
             )
-            .fill(Color32::from_rgb(238, 241, 246))
-            .stroke(Stroke::new(1.0_f32, Color32::from_rgb(205, 212, 222)))
+            .fill(crate::ui::theme::rgb(238, 241, 246))
+            .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(205, 212, 222)))
             .rounding(Rounding::same(3.0));
 
             if ui.add_enabled(can_edit_pif, btn_edit_pif).clicked() {
@@ -725,13 +725,13 @@ fn render_host_networking(
     if tab_state.show_config_pif_dialog {
         if let Some(pif) = host_pifs.iter().find(|p| Some(&p.opaque_ref) == tab_state.selected_pif_ref.as_ref()) {
             egui::Frame::none()
-                .fill(Color32::from_rgb(245, 248, 252))
-                .stroke(Stroke::new(1.0_f32, Color32::from_rgb(180, 205, 235)))
+                .fill(crate::ui::theme::rgb(245, 248, 252))
+                .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(180, 205, 235)))
                 .rounding(Rounding::same(5.0))
                 .inner_margin(egui::Margin::same(14.0))
                 .show(ui, |ui| {
-                    ui.heading(RichText::new(format!("Configure IP Address: {} ({})", pif.device, pif.mac)).size(14.0).color(Color32::from_rgb(20, 35, 60)));
-                    ui.label(RichText::new(format!("Manage IPv4 addressing and gateway for host interface on '{}'", host.name_label)).size(11.5).color(Color32::from_rgb(85, 95, 110)));
+                    ui.heading(RichText::new(format!("Configure IP Address: {} ({})", pif.device, pif.mac)).size(14.0).color(crate::ui::theme::rgb(20, 35, 60)));
+                    ui.label(RichText::new(format!("Manage IPv4 addressing and gateway for host interface on '{}'", host.name_label)).size(11.5).color(crate::ui::theme::rgb(85, 95, 110)));
                     ui.add_space(10.0);
 
                     egui::Grid::new("config_pif_ip_grid")
@@ -766,8 +766,8 @@ fn render_host_networking(
 
                     ui.add_space(12.0);
                     ui.horizontal(|ui| {
-                        let btn_save = egui::Button::new(RichText::new("Apply IP Settings").strong().color(Color32::WHITE))
-                            .fill(Color32::from_rgb(0, 110, 210))
+                        let btn_save = egui::Button::new(RichText::new("Apply IP Settings").strong().color(crate::ui::theme::map(Color32::WHITE)))
+                            .fill(crate::ui::theme::rgb(0, 110, 210))
                             .rounding(Rounding::same(3.0));
 
                         if ui.add(btn_save).clicked() {
@@ -794,13 +794,13 @@ fn render_host_networking(
     // Modal Dialog: Add VLAN
     if tab_state.show_add_vlan_dialog {
         egui::Frame::none()
-            .fill(Color32::from_rgb(245, 248, 252))
-            .stroke(Stroke::new(1.0_f32, Color32::from_rgb(180, 205, 235)))
+            .fill(crate::ui::theme::rgb(245, 248, 252))
+            .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(180, 205, 235)))
             .rounding(Rounding::same(5.0))
             .inner_margin(egui::Margin::same(14.0))
             .show(ui, |ui| {
-                ui.heading(RichText::new("Add Tagged VLAN Network").size(14.0).color(Color32::from_rgb(20, 35, 60)));
-                ui.label(RichText::new(format!("Create a new IEEE 802.1Q tagged VLAN interface on host '{}'", host.name_label)).size(11.5).color(Color32::from_rgb(85, 95, 110)));
+                ui.heading(RichText::new("Add Tagged VLAN Network").size(14.0).color(crate::ui::theme::rgb(20, 35, 60)));
+                ui.label(RichText::new(format!("Create a new IEEE 802.1Q tagged VLAN interface on host '{}'", host.name_label)).size(11.5).color(crate::ui::theme::rgb(85, 95, 110)));
                 ui.add_space(10.0);
 
                 egui::Grid::new("add_vlan_grid")
@@ -834,8 +834,8 @@ fn render_host_networking(
 
                 ui.add_space(12.0);
                 ui.horizontal(|ui| {
-                    let btn_create = egui::Button::new(RichText::new("Create VLAN").strong().color(Color32::WHITE))
-                        .fill(Color32::from_rgb(0, 110, 210))
+                    let btn_create = egui::Button::new(RichText::new("Create VLAN").strong().color(crate::ui::theme::map(Color32::WHITE)))
+                        .fill(crate::ui::theme::rgb(0, 110, 210))
                         .rounding(Rounding::same(3.0));
 
                     if ui.add(btn_create).clicked() {
@@ -860,13 +860,13 @@ fn render_host_networking(
     if tab_state.show_edit_pif_dialog {
         if let Some(pif) = host_pifs.iter().find(|p| p.opaque_ref == tab_state.edit_pif_ref) {
             egui::Frame::none()
-                .fill(Color32::from_rgb(245, 248, 252))
-                .stroke(Stroke::new(1.0_f32, Color32::from_rgb(180, 205, 235)))
+                .fill(crate::ui::theme::rgb(245, 248, 252))
+                .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(180, 205, 235)))
                 .rounding(Rounding::same(5.0))
                 .inner_margin(egui::Margin::same(14.0))
                 .show(ui, |ui| {
-                    ui.heading(RichText::new(format!("Edit Physical Network Adapter: {} ({})", pif.device, pif.mac)).size(14.0).color(Color32::from_rgb(20, 35, 60)));
-                    ui.label(RichText::new(format!("Modify attached network, MTU frame size, and IPv4 addressing on host '{}'", host.name_label)).size(11.5).color(Color32::from_rgb(85, 95, 110)));
+                    ui.heading(RichText::new(format!("Edit Physical Network Adapter: {} ({})", pif.device, pif.mac)).size(14.0).color(crate::ui::theme::rgb(20, 35, 60)));
+                    ui.label(RichText::new(format!("Modify attached network, MTU frame size, and IPv4 addressing on host '{}'", host.name_label)).size(11.5).color(crate::ui::theme::rgb(85, 95, 110)));
                     ui.add_space(10.0);
 
                     egui::Grid::new("edit_pif_grid")
@@ -924,8 +924,8 @@ fn render_host_networking(
 
                     ui.add_space(12.0);
                     ui.horizontal(|ui| {
-                        let btn_save = egui::Button::new(RichText::new("Save NIC Settings").strong().color(Color32::WHITE))
-                            .fill(Color32::from_rgb(0, 110, 210))
+                        let btn_save = egui::Button::new(RichText::new("Save NIC Settings").strong().color(crate::ui::theme::map(Color32::WHITE)))
+                            .fill(crate::ui::theme::rgb(0, 110, 210))
                             .rounding(Rounding::same(3.0));
 
                         if ui.add(btn_save).clicked() {
@@ -952,12 +952,12 @@ fn render_host_networking(
     }
 
     // Interactive Table of Physical Network Interfaces (PIFs)
-    ui.label(RichText::new("Physical Network Adapters (PIFs):").strong().color(Color32::from_rgb(30, 40, 55)));
+    ui.label(RichText::new("Physical Network Adapters (PIFs):").strong().color(crate::ui::theme::rgb(30, 40, 55)));
     ui.add_space(4.0);
 
     egui::Frame::none()
-        .fill(Color32::WHITE)
-        .stroke(Stroke::new(1.0_f32, Color32::from_rgb(215, 222, 230)))
+        .fill(crate::ui::theme::map(Color32::WHITE))
+        .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(215, 222, 230)))
         .rounding(Rounding::same(4.0))
         .inner_margin(egui::Margin::same(8.0))
         .show(ui, |ui| {
@@ -969,22 +969,22 @@ fn render_host_networking(
                 .spacing([16.0, 10.0])
                 .striped(true)
                 .show(ui, |ui| {
-                    ui.label(RichText::new("NIC / Device").strong().color(Color32::from_rgb(40, 50, 65)));
+                    ui.label(RichText::new("NIC / Device").strong().color(crate::ui::theme::rgb(40, 50, 65)));
                     if show_mac {
-                        ui.label(RichText::new("MAC Address").strong().color(Color32::from_rgb(40, 50, 65)));
+                        ui.label(RichText::new("MAC Address").strong().color(crate::ui::theme::rgb(40, 50, 65)));
                     }
-                    ui.label(RichText::new("Link State").strong().color(Color32::from_rgb(40, 50, 65)));
+                    ui.label(RichText::new("Link State").strong().color(crate::ui::theme::rgb(40, 50, 65)));
                     if show_speed {
-                        ui.label(RichText::new("Speed & Duplex").strong().color(Color32::from_rgb(40, 50, 65)));
+                        ui.label(RichText::new("Speed & Duplex").strong().color(crate::ui::theme::rgb(40, 50, 65)));
                     }
-                    ui.label(RichText::new("IP / Netmask").strong().color(Color32::from_rgb(40, 50, 65)));
-                    ui.label(RichText::new("Attached Network").strong().color(Color32::from_rgb(40, 50, 65)));
-                    ui.label(RichText::new("Role").strong().color(Color32::from_rgb(40, 50, 65)));
-                    ui.label(RichText::new("Actions").strong().color(Color32::from_rgb(40, 50, 65)));
+                    ui.label(RichText::new("IP / Netmask").strong().color(crate::ui::theme::rgb(40, 50, 65)));
+                    ui.label(RichText::new("Attached Network").strong().color(crate::ui::theme::rgb(40, 50, 65)));
+                    ui.label(RichText::new("Role").strong().color(crate::ui::theme::rgb(40, 50, 65)));
+                    ui.label(RichText::new("Actions").strong().color(crate::ui::theme::rgb(40, 50, 65)));
                     ui.end_row();
 
                     if host_pifs.is_empty() {
-                        ui.label(RichText::new("No physical network interfaces detected on this host.").italics().color(Color32::GRAY));
+                        ui.label(RichText::new("No physical network interfaces detected on this host.").italics().color(crate::ui::theme::map(Color32::GRAY)));
                         for _ in 0..(5 + show_speed as usize + show_mac as usize) {
                             ui.label("");
                         }
@@ -1011,9 +1011,9 @@ fn render_host_networking(
 
                         // Link State
                         if pif.carrier {
-                            ui.label(RichText::new("⏺ Connected").color(Color32::from_rgb(20, 160, 60)).strong());
+                            ui.label(RichText::new("⏺ Connected").color(crate::ui::theme::rgb(20, 160, 60)).strong());
                         } else {
-                            ui.label(RichText::new("○ Disconnected").color(Color32::from_rgb(140, 145, 155)));
+                            ui.label(RichText::new("○ Disconnected").color(crate::ui::theme::rgb(140, 145, 155)));
                         }
 
                         // Speed & Duplex (from PIF_metrics; Proxmox does not report it)
@@ -1021,7 +1021,7 @@ fn render_host_networking(
                             if pif.carrier && pif.speed_mbps > 0 {
                                 ui.label(pif.link_label());
                             } else {
-                                ui.label(RichText::new(pif.link_label()).color(Color32::GRAY));
+                                ui.label(RichText::new(pif.link_label()).color(crate::ui::theme::map(Color32::GRAY)));
                             }
                         }
 
@@ -1029,7 +1029,7 @@ fn render_host_networking(
                         if !pif.ip.is_empty() {
                             ui.label(format!("{} / {}", pif.ip, pif.netmask));
                         } else {
-                            ui.label(RichText::new("Unconfigured").color(Color32::GRAY));
+                            ui.label(RichText::new("Unconfigured").color(crate::ui::theme::map(Color32::GRAY)));
                         }
 
                         // Attached Network
@@ -1037,7 +1037,7 @@ fn render_host_networking(
 
                         // Management Flag
                         if pif.management {
-                            ui.label(RichText::new("⭐ Management").color(Color32::from_rgb(210, 130, 0)).strong());
+                            ui.label(RichText::new("⭐ Management").color(crate::ui::theme::rgb(210, 130, 0)).strong());
                         } else {
                             ui.label("Data / Trunk");
                         }
@@ -1079,12 +1079,12 @@ fn render_host_networking(
     ui.add_space(16.0);
 
     // Section: Host Virtual Switches & Bridges
-    ui.label(RichText::new("Virtual Switches & Bridges (Open vSwitch / Linux Bridge):").strong().color(Color32::from_rgb(30, 40, 55)));
+    ui.label(RichText::new("Virtual Switches & Bridges (Open vSwitch / Linux Bridge):").strong().color(crate::ui::theme::rgb(30, 40, 55)));
     ui.add_space(4.0);
 
     egui::Frame::none()
-        .fill(Color32::WHITE)
-        .stroke(Stroke::new(1.0_f32, Color32::from_rgb(215, 222, 230)))
+        .fill(crate::ui::theme::map(Color32::WHITE))
+        .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(215, 222, 230)))
         .rounding(Rounding::same(4.0))
         .inner_margin(egui::Margin::same(8.0))
         .show(ui, |ui| {
@@ -1093,10 +1093,10 @@ fn render_host_networking(
                 .spacing([24.0, 8.0])
                 .striped(true)
                 .show(ui, |ui| {
-                    ui.label(RichText::new("Bridge Device").strong().color(Color32::from_rgb(40, 50, 65)));
-                    ui.label(RichText::new("Associated Network").strong().color(Color32::from_rgb(40, 50, 65)));
-                    ui.label(RichText::new("MTU").strong().color(Color32::from_rgb(40, 50, 65)));
-                    ui.label(RichText::new("VLAN Tag").strong().color(Color32::from_rgb(40, 50, 65)));
+                    ui.label(RichText::new("Bridge Device").strong().color(crate::ui::theme::rgb(40, 50, 65)));
+                    ui.label(RichText::new("Associated Network").strong().color(crate::ui::theme::rgb(40, 50, 65)));
+                    ui.label(RichText::new("MTU").strong().color(crate::ui::theme::rgb(40, 50, 65)));
+                    ui.label(RichText::new("VLAN Tag").strong().color(crate::ui::theme::rgb(40, 50, 65)));
                     ui.end_row();
 
                     for net in &state.networks {
@@ -1135,7 +1135,7 @@ fn render_network_view(
         }
     };
 
-    ui.heading(RichText::new(format!("Network Configuration: {}", net.name_label)).size(15.0).color(Color32::from_rgb(25, 35, 50)));
+    ui.heading(RichText::new(format!("Network Configuration: {}", net.name_label)).size(15.0).color(crate::ui::theme::rgb(25, 35, 50)));
     ui.add_space(4.0);
     ui.separator();
     ui.add_space(8.0);
@@ -1163,15 +1163,15 @@ fn render_network_view(
         });
 
     ui.add_space(16.0);
-    ui.label(RichText::new("Connected Virtual Machines:").strong().color(Color32::from_rgb(30, 40, 55)));
+    ui.label(RichText::new("Connected Virtual Machines:").strong().color(crate::ui::theme::rgb(30, 40, 55)));
     ui.add_space(6.0);
 
     // List VMs connected to this network
     let connected_vifs: Vec<&VifRecord> = state.vifs.iter().filter(|v| v.network_ref == net_ref).collect();
 
     egui::Frame::none()
-        .fill(Color32::WHITE)
-        .stroke(Stroke::new(1.0_f32, Color32::from_rgb(215, 222, 230)))
+        .fill(crate::ui::theme::map(Color32::WHITE))
+        .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(215, 222, 230)))
         .rounding(Rounding::same(4.0))
         .inner_margin(egui::Margin::same(8.0))
         .show(ui, |ui| {
@@ -1180,15 +1180,15 @@ fn render_network_view(
                 .spacing([20.0, 8.0])
                 .striped(true)
                 .show(ui, |ui| {
-                    ui.label(RichText::new("Virtual Machine").strong().color(Color32::from_rgb(40, 50, 65)));
-                    ui.label(RichText::new("Device").strong().color(Color32::from_rgb(40, 50, 65)));
-                    ui.label(RichText::new("MAC Address").strong().color(Color32::from_rgb(40, 50, 65)));
-                    ui.label(RichText::new("IP Address").strong().color(Color32::from_rgb(40, 50, 65)));
-                    ui.label(RichText::new("State").strong().color(Color32::from_rgb(40, 50, 65)));
+                    ui.label(RichText::new("Virtual Machine").strong().color(crate::ui::theme::rgb(40, 50, 65)));
+                    ui.label(RichText::new("Device").strong().color(crate::ui::theme::rgb(40, 50, 65)));
+                    ui.label(RichText::new("MAC Address").strong().color(crate::ui::theme::rgb(40, 50, 65)));
+                    ui.label(RichText::new("IP Address").strong().color(crate::ui::theme::rgb(40, 50, 65)));
+                    ui.label(RichText::new("State").strong().color(crate::ui::theme::rgb(40, 50, 65)));
                     ui.end_row();
 
                     if connected_vifs.is_empty() {
-                        ui.label(RichText::new("No virtual machines currently attached to this network.").italics().color(Color32::GRAY));
+                        ui.label(RichText::new("No virtual machines currently attached to this network.").italics().color(crate::ui::theme::map(Color32::GRAY)));
                         ui.label(""); ui.label(""); ui.label(""); ui.label("");
                         ui.end_row();
                     }
@@ -1204,9 +1204,9 @@ fn render_network_view(
                         ui.label(RichText::new(&vif.mac).monospace());
                         ui.label(&vif.ip_address);
                         if vif.currently_attached {
-                            ui.label(RichText::new("⏺ Connected").color(Color32::from_rgb(20, 160, 60)));
+                            ui.label(RichText::new("⏺ Connected").color(crate::ui::theme::rgb(20, 160, 60)));
                         } else {
-                            ui.label(RichText::new("○ Unplugged").color(Color32::GRAY));
+                            ui.label(RichText::new("○ Unplugged").color(crate::ui::theme::map(Color32::GRAY)));
                         }
                         ui.end_row();
                     }
@@ -1227,8 +1227,8 @@ fn render_pool_networking(
     let mut action = NetworkingAction::None;
 
     if !state.is_proxmox() {
-        let btn = egui::Button::new(RichText::new("🔌 Manage networks, VLANs, bonds...").strong().color(Color32::WHITE))
-            .fill(Color32::from_rgb(0, 110, 210))
+        let btn = egui::Button::new(RichText::new("🔌 Manage networks, VLANs, bonds...").strong().color(crate::ui::theme::map(Color32::WHITE)))
+            .fill(crate::ui::theme::rgb(0, 110, 210))
             .rounding(Rounding::same(3.0));
         if ui.add(btn).on_hover_text("Create or delete pool networks, VLANs and bonds").clicked() {
             action = NetworkingAction::OpenNetworkAdmin;
@@ -1236,18 +1236,18 @@ fn render_pool_networking(
         ui.add_space(6.0);
     }
 
-    ui.heading(RichText::new("Pool-Wide Networks & Cluster Interfaces").size(15.0).color(Color32::from_rgb(25, 35, 50)));
-    ui.label(RichText::new(format!("Pool: {} | Total Networks: {} | Total Physical Interfaces: {}", state.pool.name_label, state.networks.len(), state.pifs.len())).size(11.5).color(Color32::from_rgb(95, 105, 120)));
+    ui.heading(RichText::new("Pool-Wide Networks & Cluster Interfaces").size(15.0).color(crate::ui::theme::rgb(25, 35, 50)));
+    ui.label(RichText::new(format!("Pool: {} | Total Networks: {} | Total Physical Interfaces: {}", state.pool.name_label, state.networks.len(), state.pifs.len())).size(11.5).color(crate::ui::theme::rgb(95, 105, 120)));
     ui.add_space(4.0);
     ui.separator();
     ui.add_space(8.0);
 
-    ui.label(RichText::new("Cluster Networks:").strong().color(Color32::from_rgb(30, 40, 55)));
+    ui.label(RichText::new("Cluster Networks:").strong().color(crate::ui::theme::rgb(30, 40, 55)));
     ui.add_space(4.0);
 
     egui::Frame::none()
-        .fill(Color32::WHITE)
-        .stroke(Stroke::new(1.0_f32, Color32::from_rgb(215, 222, 230)))
+        .fill(crate::ui::theme::map(Color32::WHITE))
+        .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(215, 222, 230)))
         .rounding(Rounding::same(4.0))
         .inner_margin(egui::Margin::same(8.0))
         .show(ui, |ui| {
@@ -1256,11 +1256,11 @@ fn render_pool_networking(
                 .spacing([24.0, 8.0])
                 .striped(true)
                 .show(ui, |ui| {
-                    ui.label(RichText::new("Network Name").strong().color(Color32::from_rgb(40, 50, 65)));
-                    ui.label(RichText::new("Bridge").strong().color(Color32::from_rgb(40, 50, 65)));
-                    ui.label(RichText::new("MTU").strong().color(Color32::from_rgb(40, 50, 65)));
-                    ui.label(RichText::new("Description").strong().color(Color32::from_rgb(40, 50, 65)));
-                    ui.label(RichText::new("Attached VMs").strong().color(Color32::from_rgb(40, 50, 65)));
+                    ui.label(RichText::new("Network Name").strong().color(crate::ui::theme::rgb(40, 50, 65)));
+                    ui.label(RichText::new("Bridge").strong().color(crate::ui::theme::rgb(40, 50, 65)));
+                    ui.label(RichText::new("MTU").strong().color(crate::ui::theme::rgb(40, 50, 65)));
+                    ui.label(RichText::new("Description").strong().color(crate::ui::theme::rgb(40, 50, 65)));
+                    ui.label(RichText::new("Attached VMs").strong().color(crate::ui::theme::rgb(40, 50, 65)));
                     ui.end_row();
 
                     for net in &state.networks {
@@ -1276,12 +1276,12 @@ fn render_pool_networking(
         });
 
     ui.add_space(16.0);
-    ui.label(RichText::new("Physical Interfaces across Cluster Hosts:").strong().color(Color32::from_rgb(30, 40, 55)));
+    ui.label(RichText::new("Physical Interfaces across Cluster Hosts:").strong().color(crate::ui::theme::rgb(30, 40, 55)));
     ui.add_space(4.0);
 
     egui::Frame::none()
-        .fill(Color32::WHITE)
-        .stroke(Stroke::new(1.0_f32, Color32::from_rgb(215, 222, 230)))
+        .fill(crate::ui::theme::map(Color32::WHITE))
+        .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(215, 222, 230)))
         .rounding(Rounding::same(4.0))
         .inner_margin(egui::Margin::same(8.0))
         .show(ui, |ui| {
@@ -1292,17 +1292,17 @@ fn render_pool_networking(
                 .spacing([18.0, 8.0])
                 .striped(true)
                 .show(ui, |ui| {
-                    ui.label(RichText::new("Host Node").strong().color(Color32::from_rgb(40, 50, 65)));
-                    ui.label(RichText::new("Device").strong().color(Color32::from_rgb(40, 50, 65)));
+                    ui.label(RichText::new("Host Node").strong().color(crate::ui::theme::rgb(40, 50, 65)));
+                    ui.label(RichText::new("Device").strong().color(crate::ui::theme::rgb(40, 50, 65)));
                     if show_mac {
-                        ui.label(RichText::new("MAC Address").strong().color(Color32::from_rgb(40, 50, 65)));
+                        ui.label(RichText::new("MAC Address").strong().color(crate::ui::theme::rgb(40, 50, 65)));
                     }
-                    ui.label(RichText::new("Link").strong().color(Color32::from_rgb(40, 50, 65)));
+                    ui.label(RichText::new("Link").strong().color(crate::ui::theme::rgb(40, 50, 65)));
                     if show_speed {
-                        ui.label(RichText::new("Speed").strong().color(Color32::from_rgb(40, 50, 65)));
+                        ui.label(RichText::new("Speed").strong().color(crate::ui::theme::rgb(40, 50, 65)));
                     }
-                    ui.label(RichText::new("IP Address").strong().color(Color32::from_rgb(40, 50, 65)));
-                    ui.label(RichText::new("Role").strong().color(Color32::from_rgb(40, 50, 65)));
+                    ui.label(RichText::new("IP Address").strong().color(crate::ui::theme::rgb(40, 50, 65)));
+                    ui.label(RichText::new("Role").strong().color(crate::ui::theme::rgb(40, 50, 65)));
                     ui.end_row();
 
                     for pif in &state.pifs {
@@ -1317,9 +1317,9 @@ fn render_pool_networking(
                             ui.label(RichText::new(&pif.mac).monospace());
                         }
                         if pif.carrier {
-                            ui.label(RichText::new("⏺ Connected").color(Color32::from_rgb(20, 160, 60)));
+                            ui.label(RichText::new("⏺ Connected").color(crate::ui::theme::rgb(20, 160, 60)));
                         } else {
-                            ui.label(RichText::new("○ Disconnected").color(Color32::GRAY));
+                            ui.label(RichText::new("○ Disconnected").color(crate::ui::theme::map(Color32::GRAY)));
                         }
                         if show_speed {
                             if pif.carrier && pif.speed_mbps > 0 {
@@ -1330,7 +1330,7 @@ fn render_pool_networking(
                         }
                         ui.label(if !pif.ip.is_empty() { pif.ip.as_str() } else { "-" });
                         if pif.management {
-                            ui.label(RichText::new("⭐ Management").color(Color32::from_rgb(210, 130, 0)));
+                            ui.label(RichText::new("⭐ Management").color(crate::ui::theme::rgb(210, 130, 0)));
                         } else {
                             ui.label("Data");
                         }

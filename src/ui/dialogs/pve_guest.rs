@@ -166,7 +166,7 @@ pub fn render_pve_guest(ctx: &egui::Context, d: &mut PveGuestDialog, state: &Clu
             ui.separator();
 
             if let Some((question, call)) = d.confirm.clone() {
-                ui.label(RichText::new(question).color(Color32::from_rgb(190, 90, 0)).strong());
+                ui.label(RichText::new(question).color(crate::ui::theme::rgb(190, 90, 0)).strong());
                 ui.horizontal(|ui| {
                     if ui.button("Yes, continue").clicked() {
                         out.push(XenCommand::PveCall(call));
@@ -200,7 +200,7 @@ pub fn render_pve_guest(ctx: &egui::Context, d: &mut PveGuestDialog, state: &Clu
             }
             if let Some(e) = &d.error {
                 ui.add_space(6.0);
-                ui.label(RichText::new(format!("⚠ {}", e)).color(Color32::from_rgb(200, 40, 40)));
+                ui.label(RichText::new(format!("⚠ {}", e)).color(crate::ui::theme::rgb(200, 40, 40)));
             }
         });
     if !open {
@@ -219,7 +219,7 @@ fn loading(ui: &mut egui::Ui, cache: &PveDataCache, key: &str) -> bool {
             true
         }
         Some(Err(e)) => {
-            ui.label(RichText::new(format!("⚠ {}", e)).color(Color32::from_rgb(200, 40, 40)));
+            ui.label(RichText::new(format!("⚠ {}", e)).color(crate::ui::theme::rgb(200, 40, 40)));
             true
         }
         Some(Ok(_)) => false,
@@ -418,11 +418,11 @@ fn firewall(ui: &mut egui::Ui, d: &mut PveGuestDialog, cache: &PveDataCache, out
     let base = d.fw_base();
     let opt_q = admin::q_fw_options(&key, &base);
     let rules_q = admin::q_fw_rules(&key, &base);
-    ui.label(RichText::new("The guest firewall acts only on NICs with 'firewall=1' and when the cluster firewall is enabled.").small().color(Color32::GRAY));
+    ui.label(RichText::new("The guest firewall acts only on NICs with 'firewall=1' and when the cluster firewall is enabled.").small().color(crate::ui::theme::map(Color32::GRAY)));
     if !loading(ui, cache, &opt_q.key) {
         let enabled = cache.ok(&opt_q.key).map(|v| v.get("enable").map(|e| e.as_u64() == Some(1) || e.as_str() == Some("1")).unwrap_or(false)).unwrap_or(false);
         ui.horizontal(|ui| {
-            ui.label(if enabled { RichText::new("🔥 Firewall enabled").color(Color32::from_rgb(30, 150, 60)) } else { RichText::new("Firewall disabled").color(Color32::GRAY) });
+            ui.label(if enabled { RichText::new("🔥 Firewall enabled").color(crate::ui::theme::rgb(30, 150, 60)) } else { RichText::new("Firewall disabled").color(crate::ui::theme::map(Color32::GRAY)) });
             if ui.button(if enabled { "Disable" } else { "Enable" }).clicked() {
                 out.push(XenCommand::PveCall(admin::fw_enable(&base, !enabled).then(opt_q.clone())));
             }
@@ -458,7 +458,7 @@ fn firewall(ui: &mut egui::Ui, d: &mut PveGuestDialog, cache: &PveDataCache, out
             }
         });
         if rules.is_empty() {
-            ui.label(RichText::new("No rules.").color(Color32::GRAY));
+            ui.label(RichText::new("No rules.").color(crate::ui::theme::map(Color32::GRAY)));
         }
     });
     ui.separator();

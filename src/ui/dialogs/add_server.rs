@@ -1,4 +1,4 @@
-use egui::{Color32, RichText, Window};
+use egui::{RichText, Window};
 use crate::config::{AppConfig, ServerConnectionConfig};
 
 #[derive(Debug, Clone)]
@@ -253,7 +253,7 @@ pub fn render_add_server_dialog(
             
             ui.checkbox(
                 &mut dialog.remember_credentials,
-                RichText::new("💾 Save connection permanently (IP, user & encrypted password)").color(Color32::from_rgb(0, 110, 200)),
+                RichText::new("💾 Save connection permanently (IP, user & encrypted password)").color(crate::ui::theme::rgb(0, 110, 200)),
             ).on_hover_text("Saves IP, username and settings in connections.json. The password is encrypted (AES-256-GCM) with a key kept in the OS keychain.");
             if dialog.remember_credentials && crate::config::vault::key_in_file() {
                 ui.label(
@@ -266,7 +266,7 @@ pub fn render_add_server_dialog(
                          Install/unlock a keyring (GNOME Keyring, KWallet) to protect it."
                     })
                     .small()
-                    .color(Color32::from_rgb(190, 110, 0)),
+                    .color(crate::ui::theme::rgb(190, 110, 0)),
                 );
             }
 
@@ -280,19 +280,19 @@ pub fn render_add_server_dialog(
 
             if let Some(err) = &dialog.error_message {
                 ui.add_space(6.0);
-                ui.label(RichText::new(format!("⚠ {}", err)).color(Color32::from_rgb(220, 60, 60)));
+                ui.label(RichText::new(format!("⚠ {}", err)).color(crate::ui::theme::rgb(220, 60, 60)));
             }
 
             if let Some(msg) = &dialog.status_message {
                 ui.add_space(6.0);
-                ui.label(RichText::new(format!("✔ {}", msg)).color(Color32::from_rgb(30, 160, 50)));
+                ui.label(RichText::new(format!("✔ {}", msg)).color(crate::ui::theme::rgb(30, 160, 50)));
             }
 
             ui.add_space(12.0);
             ui.separator();
 
             ui.horizontal(|ui| {
-                if ui.button(RichText::new("🔌 Connect").strong().color(Color32::from_rgb(0, 90, 180))).clicked() {
+                if ui.button(RichText::new("🔌 Connect").strong().color(crate::ui::theme::rgb(0, 90, 180))).clicked() {
                     if dialog.server_host.trim().is_empty() {
                         dialog.error_message = Some("Please specify a valid server IP address or hostname.".into());
                     } else {

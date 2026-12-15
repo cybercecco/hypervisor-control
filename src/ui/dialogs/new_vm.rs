@@ -2,7 +2,7 @@
 //! XenCenter does. Custom templates are cloned (fast clone) or copied to an
 //! SR; built-in templates get their disks from VM.provision and an empty DVD
 //! drive for the install ISO.
-use egui::{Color32, RichText, Window};
+use egui::{RichText, Window};
 
 use crate::model::{ClusterState, VmRecord};
 use crate::xenapi::NewVmSpec;
@@ -116,7 +116,7 @@ pub fn render_new_vm_dialog(ctx: &egui::Context, dialog: &mut NewVmDialog, state
                     if last_kind != Some(t.is_default_template) {
                         last_kind = Some(t.is_default_template);
                         ui.label(RichText::new(if t.is_default_template { "Built-in templates" } else { "Custom templates" })
-                            .size(11.0).color(Color32::from_rgb(110, 120, 135)));
+                            .size(11.0).color(crate::ui::theme::rgb(110, 120, 135)));
                     }
                     let label = if t.is_default_template {
                         t.name_label.clone()
@@ -195,7 +195,7 @@ pub fn render_new_vm_dialog(ctx: &egui::Context, dialog: &mut NewVmDialog, state
             });
             if tpl.is_some_and(|t| t.is_default_template) {
                 ui.label(RichText::new("Built-in template: the VM gets empty disks and an empty DVD drive. Insert the install ISO from the Storage tab, then start it.")
-                    .size(11.0).color(Color32::from_rgb(110, 120, 135)));
+                    .size(11.0).color(crate::ui::theme::rgb(110, 120, 135)));
             }
             ui.add_space(8.0);
             ui.separator();

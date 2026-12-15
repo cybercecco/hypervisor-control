@@ -251,9 +251,9 @@ fn cross_pool(d: &VmDragPayload, dst_pve: bool) -> DropOutcome {
 /// Visual hint of a drop target.
 fn drop_hint(o: &DropOutcome) -> Option<(&'static str, Color32, Color32)> {
     match o {
-        DropOutcome::Move => Some(("drop to move here", Color32::from_rgb(0, 102, 204), Color32::from_rgb(235, 245, 255))),
-        DropOutcome::Copy => Some(("drop to copy to this pool", Color32::from_rgb(16, 140, 60), Color32::from_rgb(235, 252, 240))),
-        DropOutcome::Unsupported(_) => Some(("copy not supported", Color32::from_rgb(190, 40, 40), Color32::from_rgb(253, 236, 236))),
+        DropOutcome::Move => Some(("drop to move here", crate::ui::theme::rgb(0, 102, 204), crate::ui::theme::rgb(235, 245, 255))),
+        DropOutcome::Copy => Some(("drop to copy to this pool", crate::ui::theme::rgb(16, 140, 60), crate::ui::theme::rgb(235, 252, 240))),
+        DropOutcome::Unsupported(_) => Some(("copy not supported", crate::ui::theme::rgb(190, 40, 40), crate::ui::theme::rgb(253, 236, 236))),
         DropOutcome::Nothing => None,
     }
 }
@@ -300,11 +300,11 @@ pub fn render_tree_multi(
 
     ui.horizontal(|ui| {
         if pools.len() > 1 {
-            ui.label(RichText::new(format!("({} pools)", pools.len())).small().color(Color32::GRAY));
+            ui.label(RichText::new(format!("({} pools)", pools.len())).small().color(crate::ui::theme::map(Color32::GRAY)));
         }
         if dragged_vm.is_some() {
             ui.add_space(4.0);
-            ui.label(RichText::new("🚚 moving VM…").small().color(Color32::from_rgb(0, 102, 204)));
+            ui.label(RichText::new("🚚 moving VM…").small().color(crate::ui::theme::rgb(0, 102, 204)));
         }
     });
     ui.add_space(2.0);
@@ -314,7 +314,7 @@ pub fn render_tree_multi(
     ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
         if pools.iter().all(|p| p.state.is_placeholder()) {
             ui.add_space(12.0);
-            ui.label(RichText::new("🔴 Disconnected").strong().color(Color32::from_rgb(210, 40, 40)));
+            ui.label(RichText::new("🔴 Disconnected").strong().color(crate::ui::theme::rgb(210, 40, 40)));
         }
         let mut shown = 0;
         for pool in pools.iter().filter(|p| !p.state.is_placeholder()) {
@@ -336,7 +336,7 @@ pub fn render_tree_multi(
         }
         if searching && shown == 0 && pools.iter().any(|p| !p.state.is_placeholder()) {
             ui.add_space(8.0);
-            ui.label(RichText::new(format!("No object matches \"{}\"", filter_text.trim())).italics().color(Color32::GRAY));
+            ui.label(RichText::new(format!("No object matches \"{}\"", filter_text.trim())).italics().color(crate::ui::theme::map(Color32::GRAY)));
         }
     });
 
@@ -405,7 +405,7 @@ fn render_pool(
                     let mut label = RichText::new(format!("🌐 {}", pool_name))
                         .strong()
                         .size(13.0)
-                        .color(if is_sel { Color32::from_rgb(0, 102, 204) } else { Color32::from_rgb(25, 30, 40) });
+                        .color(if is_sel { crate::ui::theme::rgb(0, 102, 204) } else { crate::ui::theme::rgb(25, 30, 40) });
 
                     if let Some((hint, fg, _)) = pool_hint {
                         label = RichText::new(format!("🌐 {} [{}]", pool_name, hint)).strong().size(13.0).color(fg);
@@ -413,8 +413,8 @@ fn render_pool(
 
                     let btn = if is_sel {
                         egui::Button::new(label)
-                            .fill(Color32::from_rgb(204, 232, 255))
-                            .stroke(Stroke::new(1.0_f32, Color32::from_rgb(153, 204, 255)))
+                            .fill(crate::ui::theme::rgb(204, 232, 255))
+                            .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(153, 204, 255)))
                             .rounding(Rounding::same(2.0))
                     } else if let Some((_, fg, bg)) = pool_hint {
                         egui::Button::new(label).fill(bg).stroke(Stroke::new(1.5_f32, fg)).rounding(Rounding::same(3.0))
@@ -449,7 +449,7 @@ fn render_pool(
                     let p_ref = state.pool.opaque_ref.clone();
                     let p_name = state.pool.name_label.clone();
                     resp.context_menu(|ui| {
-                        ui.label(RichText::new(format!("Pool: {}", p_name)).strong().color(Color32::from_rgb(0, 90, 180)));
+                        ui.label(RichText::new(format!("Pool: {}", p_name)).strong().color(crate::ui::theme::rgb(0, 90, 180)));
                         ui.separator();
                         if ui.add_enabled(!state.is_proxmox(), egui::Button::new("💻 New VM...")).on_disabled_hover_text(crate::ui::PVE_NA).clicked() {
                             action = TreeAction::NewVm;
@@ -472,7 +472,7 @@ fn render_pool(
                             ui.close_menu();
                         }
                         ui.separator();
-                        if ui.add_enabled(!state.is_proxmox(), egui::Button::new(RichText::new("🗑 Remove / Forget Pool...").color(Color32::from_rgb(200, 30, 30)))).on_disabled_hover_text(crate::ui::PVE_NA).clicked() {
+                        if ui.add_enabled(!state.is_proxmox(), egui::Button::new(RichText::new("🗑 Remove / Forget Pool...").color(crate::ui::theme::rgb(200, 30, 30)))).on_disabled_hover_text(crate::ui::PVE_NA).clicked() {
                             action = TreeAction::ConfirmRemovePool {
                                 opaque_ref: p_ref.clone(),
                                 name: p_name.clone(),
@@ -519,15 +519,15 @@ fn render_pool(
                                     .color(if let Some((_, fg, _)) = host_hint {
                                         fg
                                     } else if is_sel {
-                                        Color32::from_rgb(0, 102, 204)
+                                        crate::ui::theme::rgb(0, 102, 204)
                                     } else {
-                                        Color32::from_rgb(30, 40, 50)
+                                        crate::ui::theme::rgb(30, 40, 50)
                                     });
 
                                 let btn = if is_sel {
                                     egui::Button::new(label)
-                                        .fill(Color32::from_rgb(204, 232, 255))
-                                        .stroke(Stroke::new(1.0_f32, Color32::from_rgb(153, 204, 255)))
+                                        .fill(crate::ui::theme::rgb(204, 232, 255))
+                                        .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(153, 204, 255)))
                                         .rounding(Rounding::same(2.0))
                                 } else if let Some((_, fg, bg)) = host_hint {
                                     egui::Button::new(label).fill(bg).stroke(Stroke::new(1.5_f32, fg)).rounding(Rounding::same(3.0))
@@ -577,7 +577,7 @@ fn render_pool(
                                 let h_ref = host.opaque_ref.clone();
                                 let h_name = host.name_label.clone();
                                 resp.context_menu(|ui| {
-                                    ui.label(RichText::new(format!("Server: {}", h_name)).strong().color(Color32::from_rgb(0, 90, 180)));
+                                    ui.label(RichText::new(format!("Server: {}", h_name)).strong().color(crate::ui::theme::rgb(0, 90, 180)));
                                     ui.separator();
                                     if ui.add_enabled(!state.is_proxmox(), egui::Button::new("💻 New VM...")).on_disabled_hover_text(crate::ui::PVE_NA).clicked() {
                                         action = TreeAction::NewVm;
@@ -612,7 +612,7 @@ fn render_pool(
                                         ui.close_menu();
                                     }
                                     ui.separator();
-                                    if ui.add_enabled(!state.is_proxmox(), egui::Button::new(RichText::new("❌ Remove Server...").color(Color32::from_rgb(200, 30, 30)))).on_disabled_hover_text(crate::ui::PVE_NA).clicked() {
+                                    if ui.add_enabled(!state.is_proxmox(), egui::Button::new(RichText::new("❌ Remove Server...").color(crate::ui::theme::rgb(200, 30, 30)))).on_disabled_hover_text(crate::ui::PVE_NA).clicked() {
                                         action = TreeAction::ConfirmRemoveHost {
                                             opaque_ref: h_ref.clone(),
                                             name: h_name.clone(),
@@ -656,7 +656,7 @@ fn render_pool(
                             let tpl_folder_id = egui::Id::new(("tpl_folder", slot_id));
                             node_state(ui, tpl_folder_id, false, searching)
                                 .show_header(ui, |ui| {
-                                    let resp = ui.label(RichText::new(format!("📋 Templates ({})", tpls.len())).strong().size(12.5).color(Color32::from_rgb(40, 50, 65)));
+                                    let resp = ui.label(RichText::new(format!("📋 Templates ({})", tpls.len())).strong().size(12.5).color(crate::ui::theme::rgb(40, 50, 65)));
                                     resp.context_menu(|ui| {
                                         if ui.button("🖥 New VM from Template...").clicked() {
                                             action = TreeAction::NewVm;
@@ -666,7 +666,7 @@ fn render_pool(
                                 })
                                 .body(|ui| {
                                     if tpls.is_empty() {
-                                        ui.label(RichText::new("No custom templates. Right-click a halted VM: Convert to Template, or use Save as Template on a snapshot.").size(11.0).color(Color32::from_rgb(120, 130, 145)));
+                                        ui.label(RichText::new("No custom templates. Right-click a halted VM: Convert to Template, or use Save as Template on a snapshot.").size(11.0).color(crate::ui::theme::rgb(120, 130, 145)));
                                     }
                                     let mut sorted = tpls.clone();
                                     sorted.sort_by_key(|v| v.name_label.to_lowercase());
@@ -684,7 +684,7 @@ fn render_pool(
                                                 ui.close_menu();
                                             }
                                             ui.separator();
-                                            if ui.button(RichText::new("🗑 Delete Template...").color(Color32::from_rgb(200, 30, 30))).clicked() {
+                                            if ui.button(RichText::new("🗑 Delete Template...").color(crate::ui::theme::rgb(200, 30, 30))).clicked() {
                                                 action = TreeAction::ConfirmDeleteTemplate { vm_ref: t_ref.clone(), name: t_name.clone() };
                                                 ui.close_menu();
                                             }
@@ -701,7 +701,7 @@ fn render_pool(
                     let sr_folder_id = egui::Id::new(("sr_folder", slot_id));
                     node_state(ui, sr_folder_id, false, searching)
                         .show_header(ui, |ui| {
-                            ui.label(RichText::new("📁 Storage Repositories").strong().size(12.5).color(Color32::from_rgb(40, 50, 65)));
+                            ui.label(RichText::new("📁 Storage Repositories").strong().size(12.5).color(crate::ui::theme::rgb(40, 50, 65)));
                         })
                         .body(|ui| {
                             for sr in state.srs.iter().filter(|s| sr_shown(&s.opaque_ref)) {
@@ -715,12 +715,12 @@ fn render_pool(
                                     ui.add_space(6.0);
                                     let label = RichText::new(format!("💾 {} ({:.0}%)", sr.name_label, util_pct))
                                         .size(12.0)
-                                        .color(if is_sel { Color32::from_rgb(0, 90, 190) } else { Color32::from_rgb(45, 55, 70) });
+                                        .color(if is_sel { crate::ui::theme::rgb(0, 90, 190) } else { crate::ui::theme::rgb(45, 55, 70) });
 
                                     let resp = if is_sel {
                                         let btn = egui::Button::new(label)
-                                            .fill(Color32::from_rgb(204, 232, 255))
-                                            .stroke(Stroke::new(1.0_f32, Color32::from_rgb(153, 204, 255)))
+                                            .fill(crate::ui::theme::rgb(204, 232, 255))
+                                            .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(153, 204, 255)))
                                             .rounding(Rounding::same(2.0));
                                         ui.add(btn)
                                     } else {
@@ -731,7 +731,7 @@ fn render_pool(
                                     let s_ref = sr.opaque_ref.clone();
                                     let s_name = sr.name_label.clone();
                                     resp.context_menu(|ui| {
-                                        ui.label(RichText::new(format!("SR: {}", s_name)).strong().color(Color32::from_rgb(0, 90, 180)));
+                                        ui.label(RichText::new(format!("SR: {}", s_name)).strong().color(crate::ui::theme::rgb(0, 90, 180)));
                                         ui.separator();
                                         if ui.add_enabled(!state.is_proxmox(), egui::Button::new("🔄 Rescan Storage Repository")).on_disabled_hover_text(crate::ui::PVE_NA).clicked() {
                                             action = TreeAction::RescanSr { sr_ref: s_ref.clone() };
@@ -742,7 +742,7 @@ fn render_pool(
                                             ui.close_menu();
                                         }
                                         ui.separator();
-                                        if ui.add_enabled(!state.is_proxmox(), egui::Button::new(RichText::new("❌ Forget / Detach Storage...").color(Color32::from_rgb(200, 30, 30)))).on_disabled_hover_text(crate::ui::PVE_NA).clicked() {
+                                        if ui.add_enabled(!state.is_proxmox(), egui::Button::new(RichText::new("❌ Forget / Detach Storage...").color(crate::ui::theme::rgb(200, 30, 30)))).on_disabled_hover_text(crate::ui::PVE_NA).clicked() {
                                             action = TreeAction::ConfirmForgetSr {
                                                 opaque_ref: s_ref.clone(),
                                                 name: s_name.clone(),
@@ -773,7 +773,7 @@ fn render_pool(
                     let net_folder_id = egui::Id::new(("net_folder", slot_id));
                     node_state(ui, net_folder_id, false, searching)
                         .show_header(ui, |ui| {
-                            ui.label(RichText::new("📁 Networks").strong().size(12.5).color(Color32::from_rgb(40, 50, 65)));
+                            ui.label(RichText::new("📁 Networks").strong().size(12.5).color(crate::ui::theme::rgb(40, 50, 65)));
                         })
                         .body(|ui| {
                             for net in state.networks.iter().filter(|n| net_shown(&n.opaque_ref)) {
@@ -782,12 +782,12 @@ fn render_pool(
                                     ui.add_space(6.0);
                                     let label = RichText::new(format!("🔌 {}", net.name_label))
                                         .size(12.0)
-                                        .color(if is_sel { Color32::from_rgb(0, 90, 190) } else { Color32::from_rgb(45, 55, 70) });
+                                        .color(if is_sel { crate::ui::theme::rgb(0, 90, 190) } else { crate::ui::theme::rgb(45, 55, 70) });
 
                                     let resp = if is_sel {
                                         let btn = egui::Button::new(label)
-                                            .fill(Color32::from_rgb(204, 232, 255))
-                                            .stroke(Stroke::new(1.0_f32, Color32::from_rgb(153, 204, 255)))
+                                            .fill(crate::ui::theme::rgb(204, 232, 255))
+                                            .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(153, 204, 255)))
                                             .rounding(Rounding::same(2.0));
                                         ui.add(btn)
                                     } else {
@@ -797,7 +797,7 @@ fn render_pool(
                                     // Right-click context menu on Network
                                     let n_name = net.name_label.clone();
                                     resp.context_menu(|ui| {
-                                        ui.label(RichText::new(format!("Network: {}", n_name)).strong().color(Color32::from_rgb(0, 90, 180)));
+                                        ui.label(RichText::new(format!("Network: {}", n_name)).strong().color(crate::ui::theme::rgb(0, 90, 180)));
                                         ui.separator();
                                         if ui.add_enabled(!state.is_proxmox(), egui::Button::new("🔌 Add Interface...")).on_disabled_hover_text(crate::ui::PVE_NA).clicked() {
                                             ui.close_menu();
@@ -882,22 +882,22 @@ fn render_vm_row(
                                         let label = RichText::new(format!("{} {}", if vm.is_container() { "📦" } else { "💻" }, vm.name_label))
                                             .size(12.0)
                                             .color(if is_sel {
-                                                Color32::from_rgb(0, 90, 190)
+                                                crate::ui::theme::rgb(0, 90, 190)
                                             } else if is_being_dragged {
-                                                Color32::from_rgb(200, 120, 0)
+                                                crate::ui::theme::rgb(200, 120, 0)
                                             } else {
-                                                Color32::from_rgb(35, 40, 50)
+                                                crate::ui::theme::rgb(35, 40, 50)
                                             });
 
                                         let btn = if is_sel {
                                             egui::Button::new(label)
-                                                .fill(Color32::from_rgb(204, 232, 255))
-                                                .stroke(Stroke::new(1.0_f32, Color32::from_rgb(153, 204, 255)))
+                                                .fill(crate::ui::theme::rgb(204, 232, 255))
+                                                .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(153, 204, 255)))
                                                 .rounding(Rounding::same(2.0))
                                         } else if is_being_dragged {
                                             egui::Button::new(label)
-                                                .fill(Color32::from_rgb(255, 245, 220))
-                                                .stroke(Stroke::new(1.5_f32, Color32::from_rgb(243, 156, 18)))
+                                                .fill(crate::ui::theme::rgb(255, 245, 220))
+                                                .stroke(Stroke::new(1.5_f32, crate::ui::theme::rgb(243, 156, 18)))
                                                 .rounding(Rounding::same(3.0))
                                         } else {
                                             egui::Button::new(label).frame(false)
@@ -919,7 +919,7 @@ fn render_vm_row(
                                                     ));
                                                 }
                                                 None => {
-                                                    ui.label(RichText::new("🛡").size(11.0).color(Color32::from_gray(190)))
+                                                    ui.label(RichText::new("🛡").size(11.0).color(crate::ui::theme::map(Color32::from_gray(190))))
                                                         .on_hover_text("No backup in the last 14 days");
                                                 }
                                             }
@@ -929,11 +929,11 @@ fn render_vm_row(
                                             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
                                             let on = |s: &Option<String>| s.as_ref().map(|s| format!(" on {}", s)).unwrap_or_default();
                                             let (col, tip) = match state.pve.backup_shield(vmid, now) {
-                                                B::Running(t) => (Color32::from_rgb(0, 110, 200), format!("Backup running since {}", crate::pve::map::fmt_unix(t))),
-                                                B::Ok(t, s) => (Color32::from_rgb(30, 150, 60), format!("Backup OK — {}{}", crate::pve::map::fmt_unix(t), on(&s))),
-                                                B::Stale(t, s) => (Color32::from_rgb(230, 140, 0), format!("Last backup {}{} — older than {} hours", crate::pve::map::fmt_unix(t), on(&s), crate::pve::extra::STALE_BACKUP_SECS / 3600)),
-                                                B::Failed(t, why) => (Color32::from_rgb(200, 40, 40), format!("Backup failed — {}\n{}", crate::pve::map::fmt_unix(t), why)),
-                                                B::None => (Color32::from_gray(190), "No backup found (tasks and archives)".to_string()),
+                                                B::Running(t) => (crate::ui::theme::rgb(0, 110, 200), format!("Backup running since {}", crate::pve::map::fmt_unix(t))),
+                                                B::Ok(t, s) => (crate::ui::theme::rgb(30, 150, 60), format!("Backup OK — {}{}", crate::pve::map::fmt_unix(t), on(&s))),
+                                                B::Stale(t, s) => (crate::ui::theme::rgb(230, 140, 0), format!("Last backup {}{} — older than {} hours", crate::pve::map::fmt_unix(t), on(&s), crate::pve::extra::STALE_BACKUP_SECS / 3600)),
+                                                B::Failed(t, why) => (crate::ui::theme::rgb(200, 40, 40), format!("Backup failed — {}\n{}", crate::pve::map::fmt_unix(t), why)),
+                                                B::None => (crate::ui::theme::map(Color32::from_gray(190)), "No backup found (tasks and archives)".to_string()),
                                             };
                                             ui.label(RichText::new("🛡").size(11.0).color(col)).on_hover_text(tip);
                                         }
@@ -958,7 +958,7 @@ fn render_vm_row(
                                         let bulk_here = bulk.clone().filter(|r| r.contains(&v_ref));
                                         resp.context_menu(|ui| {
                                             if let Some(refs) = &bulk_here {
-                                                ui.label(RichText::new(format!("{} VMs selected", refs.len())).strong().color(Color32::from_rgb(0, 90, 180)));
+                                                ui.label(RichText::new(format!("{} VMs selected", refs.len())).strong().color(crate::ui::theme::rgb(0, 90, 180)));
                                                 ui.separator();
                                                 for (label, op) in BULK_OPS {
                                                     if ui.button(*label).clicked() {
@@ -968,7 +968,7 @@ fn render_vm_row(
                                                 }
                                                 return;
                                             }
-                                            ui.label(RichText::new(format!("VM: {}", v_name)).strong().color(Color32::from_rgb(0, 90, 180)));
+                                            ui.label(RichText::new(format!("VM: {}", v_name)).strong().color(crate::ui::theme::rgb(0, 90, 180)));
                                             ui.label(RichText::new(badge.label_it()).small().color(badge.color()));
                                             ui.separator();
 
@@ -1058,7 +1058,7 @@ fn render_vm_row(
                                                 }
                                             }
                                             ui.separator();
-                                            if ui.button(RichText::new("🗑 Delete VM...").color(Color32::from_rgb(200, 30, 30))).clicked() {
+                                            if ui.button(RichText::new("🗑 Delete VM...").color(crate::ui::theme::rgb(200, 30, 30))).clicked() {
                                                 *action = TreeAction::ConfirmDeleteVm {
                                                     opaque_ref: v_ref.clone(),
                                                     name: v_name.clone(),
@@ -1105,19 +1105,19 @@ fn render_drag_preview(ui: &mut Ui, dragged_vm: &Option<VmDragPayload>) {
                 .interactable(false)
                 .show(ui.ctx(), |ui| {
                     egui::Frame::popup(ui.style())
-                        .fill(Color32::from_rgb(245, 250, 255))
-                        .stroke(Stroke::new(1.5_f32, Color32::from_rgb(0, 120, 215)))
+                        .fill(crate::ui::theme::rgb(245, 250, 255))
+                        .stroke(Stroke::new(1.5_f32, crate::ui::theme::rgb(0, 120, 215)))
                         .rounding(Rounding::same(6.0))
                         .inner_margin(Margin::symmetric(10.0, 6.0))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 ui.label(RichText::new("🚚").size(16.0));
                                 ui.vertical(|ui| {
-                                    ui.label(RichText::new(&payload.vm_name).strong().color(Color32::from_rgb(0, 90, 180)));
+                                    ui.label(RichText::new(&payload.vm_name).strong().color(crate::ui::theme::rgb(0, 90, 180)));
                                     ui.label(
                                         RichText::new("Drop on a host of the same pool to move it, on another pool or its hosts to copy it")
                                             .size(11.0)
-                                            .color(Color32::from_rgb(80, 90, 100)),
+                                            .color(crate::ui::theme::rgb(80, 90, 100)),
                                     );
                                 });
                             });
@@ -1131,16 +1131,16 @@ fn render_drag_preview(ui: &mut Ui, dragged_vm: &Option<VmDragPayload>) {
 /// Colour and tooltip of a pool's connection indicator.
 pub fn pool_status(state: &ClusterState) -> (Color32, String) {
     if state.is_demo {
-        (Color32::from_rgb(120, 140, 170), "Demo data (not a real pool)".to_string())
+        (crate::ui::theme::rgb(120, 140, 170), "Demo data (not a real pool)".to_string())
     } else if let Some(why) = &state.link_lost {
-        (Color32::from_rgb(210, 50, 50), format!("Disconnected: {} does not answer ({}). Retrying automatically.", state.connection_address, why))
+        (crate::ui::theme::rgb(210, 50, 50), format!("Disconnected: {} does not answer ({}). Retrying automatically.", state.connection_address, why))
     } else if state.connected {
         let redirected = if state.is_slave_redirected { " — redirected to the pool master" } else { "" };
-        (Color32::from_rgb(46, 170, 90), format!("Connected: {}{}", state.connection_address, redirected))
+        (crate::ui::theme::rgb(46, 170, 90), format!("Connected: {}{}", state.connection_address, redirected))
     } else if state.connection_address.starts_with("Connecting") {
-        (Color32::from_rgb(230, 160, 20), state.connection_address.clone())
+        (crate::ui::theme::rgb(230, 160, 20), state.connection_address.clone())
     } else {
-        (Color32::from_rgb(210, 50, 50), format!("Not connected: {}", state.connection_address))
+        (crate::ui::theme::rgb(210, 50, 50), format!("Not connected: {}", state.connection_address))
     }
 }
 
@@ -1151,13 +1151,13 @@ mod tests {
     #[test]
     fn test_pool_status_colours() {
         let mut s = ClusterState::empty("10.0.0.1:443");
-        assert_eq!(pool_status(&s).0, Color32::from_rgb(230, 160, 20));
+        assert_eq!(pool_status(&s).0, crate::ui::theme::rgb(230, 160, 20));
         s.connected = true;
         s.connection_address = "10.0.0.1:443".into();
-        assert_eq!(pool_status(&s).0, Color32::from_rgb(46, 170, 90));
+        assert_eq!(pool_status(&s).0, crate::ui::theme::rgb(46, 170, 90));
         s.connected = false;
         s.connection_address = "Connection failed".into();
-        assert_eq!(pool_status(&s).0, Color32::from_rgb(210, 50, 50));
+        assert_eq!(pool_status(&s).0, crate::ui::theme::rgb(210, 50, 50));
         assert!(pool_status(&ClusterState::mock_cluster()).1.contains("Demo"));
     }
 

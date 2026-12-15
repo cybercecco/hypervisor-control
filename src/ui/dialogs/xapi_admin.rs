@@ -142,15 +142,15 @@ impl XapiAdminDialog {
 }
 
 pub(super) fn red(t: impl Into<String>) -> RichText {
-    RichText::new(t.into()).color(Color32::from_rgb(200, 40, 40))
+    RichText::new(t.into()).color(crate::ui::theme::rgb(200, 40, 40))
 }
 
 pub(super) fn green(t: impl Into<String>) -> RichText {
-    RichText::new(t.into()).color(Color32::from_rgb(30, 150, 60))
+    RichText::new(t.into()).color(crate::ui::theme::rgb(30, 150, 60))
 }
 
 pub(super) fn orange(t: impl Into<String>) -> RichText {
-    RichText::new(t.into()).color(Color32::from_rgb(190, 110, 0))
+    RichText::new(t.into()).color(crate::ui::theme::rgb(190, 110, 0))
 }
 
 /// Spinner / error; true when there is nothing to show yet.
@@ -242,7 +242,7 @@ pub fn render_xapi_admin(ctx: &egui::Context, d: &mut XapiAdminDialog, state: &C
         .show(ctx, |ui| {
             for (group, list) in [("Pool", &POOL_SECTIONS[..]), ("Host", &HOST_SECTIONS[..]), ("VM", &VM_SECTIONS[..])] {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new(format!("{}:", group)).strong().color(Color32::GRAY));
+                    ui.label(RichText::new(format!("{}:", group)).strong().color(crate::ui::theme::map(Color32::GRAY)));
                     for (s, label) in list {
                         if ui.selectable_label(d.section == *s, *label).clicked() {
                             d.section = *s;

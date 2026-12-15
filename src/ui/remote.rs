@@ -401,7 +401,7 @@ pub fn render_tree(ui: &mut Ui, remotes: &[RemoteConnection], folders: &[String]
         }
     });
     ui.add_space(4.0);
-    ui.label(RichText::new(format!("{} connections · drag to move", remotes.len())).small().color(Color32::GRAY));
+    ui.label(RichText::new(format!("{} connections · drag to move", remotes.len())).small().color(crate::ui::theme::map(Color32::GRAY)));
     ui.separator();
 
     let q = st.filter.trim().to_string();
@@ -425,7 +425,7 @@ pub fn render_tree(ui: &mut Ui, remotes: &[RemoteConnection], folders: &[String]
     if remotes.is_empty() && folders.is_empty() {
         ui.add_space(20.0);
         ui.vertical_centered(|ui| {
-            ui.label(RichText::new("No remote connections yet").color(Color32::GRAY));
+            ui.label(RichText::new("No remote connections yet").color(crate::ui::theme::map(Color32::GRAY)));
             ui.add_space(6.0);
             if ui.button("➕ New connection...").clicked() {
                 st.editor = Some(Editor::new(RemoteConnection { id: new_id(), ..Default::default() }, true));
@@ -472,7 +472,7 @@ fn cred_window(ctx: &egui::Context, st: &mut RemoteState, action: &mut RemoteAct
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
-            ui.label(RichText::new("Used by every connection under this folder (sub-folders included) that has no login of its own. A sub-folder with its own credentials overrides these.").color(Color32::GRAY));
+            ui.label(RichText::new("Used by every connection under this folder (sub-folders included) that has no login of its own. A sub-folder with its own credentials overrides these.").color(crate::ui::theme::map(Color32::GRAY)));
             ui.add_space(6.0);
             let show = d.show_secret;
             for l in d.logins.iter_mut() {
@@ -583,7 +583,7 @@ fn draw_node(ui: &mut Ui, node: &Node, path: &mut Vec<String>, st: &mut RemoteSt
         let icon = if path.len() == 1 { "🏢" } else { "📁" };
         let joined = path.join("/");
         let key = if st.creds.iter().any(|c| c.folder == joined) { "  🔑" } else { "" };
-        let mut header = egui::CollapsingHeader::new(RichText::new(format!("{} {}  ({}){}", icon, name, child.count(), key)).color(Color32::from_rgb(30, 40, 55)))
+        let mut header = egui::CollapsingHeader::new(RichText::new(format!("{} {}  ({}){}", icon, name, child.count(), key)).color(crate::ui::theme::rgb(30, 40, 55)))
             .id_salt(id)
             .default_open(path.len() == 1);
         if searching {
@@ -607,7 +607,7 @@ fn draw_node(ui: &mut Ui, node: &Node, path: &mut Vec<String>, st: &mut RemoteSt
         // ... and takes drops
         if let Some(p) = row.dnd_hover_payload::<DragItem>() {
             let ok = !matches!(&*p, DragItem::Folder(src) if here.starts_with(src));
-            let col = if ok { Color32::from_rgb(0, 120, 215) } else { Color32::from_rgb(200, 60, 60) };
+            let col = if ok { crate::ui::theme::rgb(0, 120, 215) } else { crate::ui::theme::rgb(200, 60, 60) };
             ui.painter().rect_stroke(hr.rect.expand(1.0), 3.0, Stroke::new(1.5_f32, col));
         }
         if let Some(p) = row.dnd_release_payload::<DragItem>() {
@@ -663,25 +663,25 @@ fn draw_node(ui: &mut Ui, node: &Node, path: &mut Vec<String>, st: &mut RemoteSt
             // Protocol icon: green when the port answers, grey otherwise
             let up = st.reachable(ui.ctx(), c);
             let (col, tip) = match up {
-                Some(true) => (Color32::from_rgb(20, 160, 60), format!("{}:{} answers", c.host, c.port())),
-                Some(false) => (Color32::from_rgb(160, 165, 172), format!("{}:{} does not answer", c.host, c.port())),
-                None => (Color32::from_rgb(200, 204, 210), "Checking...".to_string()),
+                Some(true) => (crate::ui::theme::rgb(20, 160, 60), format!("{}:{} answers", c.host, c.port())),
+                Some(false) => (crate::ui::theme::rgb(160, 165, 172), format!("{}:{} does not answer", c.host, c.port())),
+                None => (crate::ui::theme::rgb(200, 204, 210), "Checking...".to_string()),
             };
             ui.label(RichText::new(icon(c.protocol)).color(col)).on_hover_text(tip);
             let mut text = RichText::new(c.title());
             if open {
-                text = text.strong().color(Color32::from_rgb(0, 102, 204));
+                text = text.strong().color(crate::ui::theme::rgb(0, 102, 204));
             }
             let r = ui.selectable_label(selected, text).interact(egui::Sense::click_and_drag());
             if r.drag_started() {
                 egui::DragAndDrop::set_payload(ui.ctx(), DragItem::Conn(c.id.clone()));
             }
-            ui.label(RichText::new(c.protocol.label()).small().color(Color32::GRAY));
+            ui.label(RichText::new(c.protocol.label()).small().color(crate::ui::theme::map(Color32::GRAY)));
             if !c.vm_uuid.is_empty() {
                 ui.label(RichText::new("🔗").small()).on_hover_text("Linked to a hypervisor VM: same Remote Desktop login as its console");
             }
             for t in c.tags.iter().take(3) {
-                ui.label(RichText::new(format!("#{}", t)).small().color(Color32::from_rgb(120, 90, 160)));
+                ui.label(RichText::new(format!("#{}", t)).small().color(crate::ui::theme::rgb(120, 90, 160)));
             }
             let r = r.on_hover_text(format!(
                 "{}:{} ({})\n{}{}",
@@ -732,7 +732,7 @@ fn folder_window(ctx: &egui::Context, remotes: &[RemoteConnection], folders: &[S
         egui::Window::new("🗑 Delete folder").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
             ui.label(format!("Delete the empty folder '{}'?", path.join(" / ")));
             ui.horizontal(|ui| {
-                if ui.button(RichText::new("Delete").color(Color32::from_rgb(200, 40, 40))).clicked() {
+                if ui.button(RichText::new("Delete").color(crate::ui::theme::rgb(200, 40, 40))).clicked() {
                     let fs: Vec<String> = folders.iter().filter(|f| !split_folder(f).starts_with(&path)).cloned().collect();
                     let cs: Vec<RemoteConnection> = st.creds.iter().filter(|c| !split_folder(&c.folder).starts_with(&path)).cloned().collect();
                     *action = RemoteAction::Reorganize { remotes: remotes.to_vec(), folders: fs, creds: cs, what: format!("Folder '{}' deleted", path.join(" / ")) };
@@ -757,7 +757,7 @@ fn folder_window(ctx: &egui::Context, remotes: &[RemoteConnection], folders: &[S
     };
     egui::Window::new(title).open(&mut open).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
         if !d.parent.is_empty() {
-            ui.label(RichText::new(format!("In: {}", d.parent.join(" / "))).color(Color32::GRAY));
+            ui.label(RichText::new(format!("In: {}", d.parent.join(" / "))).color(crate::ui::theme::map(Color32::GRAY)));
         }
         let r = ui.add(egui::TextEdit::singleline(&mut d.name).hint_text("folder name").desired_width(260.0));
         r.request_focus();
@@ -765,7 +765,7 @@ fn folder_window(ctx: &egui::Context, remotes: &[RemoteConnection], folders: &[S
             ok = true;
         }
         if let Some(e) = &d.error {
-            ui.colored_label(Color32::from_rgb(200, 40, 40), e);
+            ui.colored_label(crate::ui::theme::rgb(200, 40, 40), e);
         }
         ui.horizontal(|ui| {
             if ui.button(if d.rename.is_some() { "Rename" } else { "Create" }).clicked() {
@@ -861,18 +861,18 @@ fn details_view(ui: &mut Ui, remotes: &[RemoteConnection], st: &mut RemoteState)
     let Some(c) = st.selected.as_ref().and_then(|id| remotes.iter().find(|r| &r.id == id)).cloned() else {
         ui.add_space(80.0);
         ui.vertical_centered(|ui| {
-            ui.label(RichText::new("Remote connections").size(18.0).color(Color32::from_rgb(30, 40, 55)));
+            ui.label(RichText::new("Remote connections").size(18.0).color(crate::ui::theme::rgb(30, 40, 55)));
             ui.add_space(6.0);
-            ui.label(RichText::new("Select a machine in the tree (double click connects), or add one with ➕.").color(Color32::GRAY));
+            ui.label(RichText::new("Select a machine in the tree (double click connects), or add one with ➕.").color(crate::ui::theme::map(Color32::GRAY)));
         });
         return;
     };
     ui.add_space(6.0);
-    ui.label(RichText::new(format!("{} {}", icon(c.protocol), c.title())).size(20.0).strong().color(Color32::from_rgb(30, 40, 55)));
+    ui.label(RichText::new(format!("{} {}", icon(c.protocol), c.title())).size(20.0).strong().color(crate::ui::theme::rgb(30, 40, 55)));
     ui.add_space(8.0);
     egui::Grid::new("remote_details").num_columns(2).spacing([16.0, 6.0]).show(ui, |ui| {
         let row = |ui: &mut Ui, k: &str, v: &str| {
-            ui.label(RichText::new(k).color(Color32::GRAY));
+            ui.label(RichText::new(k).color(crate::ui::theme::map(Color32::GRAY)));
             ui.label(v);
             ui.end_row();
         };
@@ -936,21 +936,21 @@ fn session_view(ui: &mut Ui, st: &mut RemoteState, id: &str, conn: Option<&Remot
         ui.horizontal(|ui| {
             ui.label(RichText::new(&s.title).strong().size(14.0));
             if let Some(c) = conn {
-                ui.label(RichText::new(format!("{}:{} · {}", c.host, c.port(), c.protocol.label())).color(Color32::GRAY));
+                ui.label(RichText::new(format!("{}:{} · {}", c.host, c.port(), c.protocol.label())).color(crate::ui::theme::map(Color32::GRAY)));
             }
             match &status {
                 VncStatus::Connected { width, height, .. } => {
                     if matches!(s.kind, SessionKind::Ssh(_)) {
-                        ui.label(RichText::new("⏺ Connected").color(Color32::from_rgb(30, 150, 60)).strong());
+                        ui.label(RichText::new("⏺ Connected").color(crate::ui::theme::rgb(30, 150, 60)).strong());
                     } else {
-                        ui.label(RichText::new(format!("⏺ Live ({}x{})", width, height)).color(Color32::from_rgb(30, 150, 60)).strong());
+                        ui.label(RichText::new(format!("⏺ Live ({}x{})", width, height)).color(crate::ui::theme::rgb(30, 150, 60)).strong());
                     }
                 }
                 VncStatus::Connecting { .. } => {
-                    ui.label(RichText::new("⏺ Connecting...").color(Color32::from_rgb(200, 140, 20)).strong());
+                    ui.label(RichText::new("⏺ Connecting...").color(crate::ui::theme::rgb(200, 140, 20)).strong());
                 }
                 VncStatus::Disconnected { .. } => {
-                    ui.label(RichText::new("🔴 Not connected").color(Color32::from_rgb(210, 40, 40)));
+                    ui.label(RichText::new("🔴 Not connected").color(crate::ui::theme::rgb(210, 40, 40)));
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1049,12 +1049,13 @@ fn send_cad(live: &Live) {
 
 /// Picture of an RDP / VNC session, with mouse and keyboard.
 fn draw_screen(ui: &mut Ui, rect: Rect, resp: &egui::Response, s: &mut RemoteSession, fs_key: bool, now: f64, action: &mut RemoteAction) {
+    let _keep_colors = crate::ui::theme::keep();
     let painter = ui.painter().clone();
     let live = match &s.kind {
         SessionKind::Screen(l) => l.clone(),
         SessionKind::Failed(e) => {
-            painter.rect_filled(rect, 4.0, Color32::from_rgb(20, 14, 16));
-            painter.text(rect.center(), egui::Align2::CENTER_CENTER, format!("Cannot open the session\n\n{}", e), FontId::proportional(14.0), Color32::from_rgb(240, 100, 100));
+            painter.rect_filled(rect, 4.0, crate::ui::theme::rgb(20, 14, 16));
+            painter.text(rect.center(), egui::Align2::CENTER_CENTER, format!("Cannot open the session\n\n{}", e), FontId::proportional(14.0), crate::ui::theme::rgb(240, 100, 100));
             return;
         }
         SessionKind::Ssh(_) => return,
@@ -1167,15 +1168,15 @@ fn draw_screen(ui: &mut Ui, rect: Rect, resp: &egui::Response, s: &mut RemoteSes
             }
 
             if let Some(t) = &s.texture {
-                painter.image(t.id(), image_rect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+                painter.image(t.id(), image_rect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), crate::ui::theme::map(Color32::WHITE));
             }
             if !s.focused {
                 focus_banner(&painter, rect);
             }
         }
         VncStatus::Connecting { message } => {
-            painter.rect_filled(rect, 4.0, Color32::from_rgb(12, 16, 23));
-            painter.text(rect.center(), egui::Align2::CENTER_CENTER, message, FontId::proportional(14.0), Color32::from_rgb(0, 180, 255));
+            painter.rect_filled(rect, 4.0, crate::ui::theme::rgb(12, 16, 23));
+            painter.text(rect.center(), egui::Align2::CENTER_CENTER, message, FontId::proportional(14.0), crate::ui::theme::rgb(0, 180, 255));
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
         }
         VncStatus::Disconnected { error } => {
@@ -1185,25 +1186,27 @@ fn draw_screen(ui: &mut Ui, rect: Rect, resp: &egui::Response, s: &mut RemoteSes
 }
 
 pub(crate) fn focus_banner(painter: &egui::Painter, rect: Rect) {
+    let _keep_colors = crate::ui::theme::keep();
     let b = Rect::from_center_size(Pos2::new(rect.center().x, rect.min.y + 24.0), Vec2::new(320.0, 26.0));
     painter.rect_filled(b, 4.0, Color32::from_rgba_premultiplied(0, 0, 0, 180));
-    painter.rect_stroke(b, 4.0, Stroke::new(1.0_f32, Color32::from_rgb(0, 120, 215)));
-    painter.text(b.center(), egui::Align2::CENTER_CENTER, "🖱 Click inside to capture keyboard & mouse", FontId::proportional(11.5), Color32::from_rgb(220, 235, 255));
+    painter.rect_stroke(b, 4.0, Stroke::new(1.0_f32, crate::ui::theme::rgb(0, 120, 215)));
+    painter.text(b.center(), egui::Align2::CENTER_CENTER, "🖱 Click inside to capture keyboard & mouse", FontId::proportional(11.5), crate::ui::theme::rgb(220, 235, 255));
 }
 
 /// "Not connected" screen; a certificate / host key not pinned yet gets a button.
 pub(crate) fn disconnected(ui: &mut Ui, rect: Rect, error: Option<&str>, action: &mut RemoteAction) {
+    let _keep_colors = crate::ui::theme::keep();
     let painter = ui.painter();
-    painter.rect_filled(rect, 4.0, Color32::from_rgb(20, 14, 16));
+    painter.rect_filled(rect, 4.0, crate::ui::theme::rgb(20, 14, 16));
     let untrusted = error.and_then(crate::net::parse_untrusted);
     let reason = match &untrusted {
         Some((key, _)) => format!("The identity of {} is not trusted yet.\nVerify its fingerprint to connect.", key),
         None => error.unwrap_or("Session closed").to_string(),
     };
-    painter.text(rect.center(), egui::Align2::CENTER_CENTER, format!("Not connected\n\n{}\n\nUse ↻ Reconnect to try again.", reason), FontId::proportional(14.0), Color32::from_rgb(240, 100, 100));
+    painter.text(rect.center(), egui::Align2::CENTER_CENTER, format!("Not connected\n\n{}\n\nUse ↻ Reconnect to try again.", reason), FontId::proportional(14.0), crate::ui::theme::rgb(240, 100, 100));
     if let Some((key, fingerprint)) = untrusted {
         let b = Rect::from_center_size(Pos2::new(rect.center().x, rect.center().y + 80.0), Vec2::new(220.0, 32.0));
-        if ui.put(b, egui::Button::new(RichText::new("🔐 Verify fingerprint...").size(13.0).color(Color32::WHITE)).fill(Color32::from_rgb(0, 120, 215))).clicked() {
+        if ui.put(b, egui::Button::new(RichText::new("🔐 Verify fingerprint...").size(13.0).color(crate::ui::theme::map(Color32::WHITE))).fill(crate::ui::theme::rgb(0, 120, 215))).clicked() {
             *action = RemoteAction::TrustCert { key, fingerprint };
         }
     }
@@ -1251,7 +1254,7 @@ fn editor_window(ctx: &egui::Context, remotes: &[RemoteConnection], st: &mut Rem
                 if c.has_no_login() {
                     if let (_, Some(from)) = c.with_inherited(&st.creds) {
                         ui.label("");
-                        ui.label(RichText::new(format!("🔑 Login inherited from folder {} (fill in to override)", from)).color(Color32::from_rgb(0, 110, 60)));
+                        ui.label(RichText::new(format!("🔑 Login inherited from folder {} (fill in to override)", from)).color(crate::ui::theme::rgb(0, 110, 60)));
                         ui.end_row();
                     }
                 }
@@ -1276,7 +1279,7 @@ fn editor_window(ctx: &egui::Context, remotes: &[RemoteConnection], st: &mut Rem
                             ui.add(egui::TextEdit::multiline(&mut c.private_key).hint_text("-----BEGIN OPENSSH PRIVATE KEY-----\n... (paste, or leave empty for password login)").desired_rows(4).desired_width(320.0).font(egui::TextStyle::Monospace));
                         } else {
                             ui.horizontal(|ui| {
-                                ui.label(RichText::new("🔑 key saved").color(Color32::from_rgb(30, 130, 60)));
+                                ui.label(RichText::new("🔑 key saved").color(crate::ui::theme::rgb(30, 130, 60)));
                                 if ui.small_button("Remove").clicked() {
                                     c.private_key.clear();
                                 }
@@ -1327,9 +1330,9 @@ fn editor_window(ctx: &egui::Context, remotes: &[RemoteConnection], st: &mut Rem
                 ui.add(egui::TextEdit::multiline(&mut c.description).desired_rows(2).desired_width(320.0));
                 ui.end_row();
             });
-            ui.label(RichText::new("Passwords and keys are stored encrypted, and shared only through the encrypted shared configuration.").small().color(Color32::GRAY));
+            ui.label(RichText::new("Passwords and keys are stored encrypted, and shared only through the encrypted shared configuration.").small().color(crate::ui::theme::map(Color32::GRAY)));
             if let Some(e) = &ed.error {
-                ui.colored_label(Color32::from_rgb(200, 40, 40), e);
+                ui.colored_label(crate::ui::theme::rgb(200, 40, 40), e);
             }
             ui.add_space(6.0);
             ui.horizontal(|ui| {
@@ -1380,10 +1383,10 @@ fn delete_window(ctx: &egui::Context, remotes: &[RemoteConnection], st: &mut Rem
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
             ui.label(format!("Delete '{}' ({}:{}, {})?", c.title(), c.host, c.port(), c.protocol.label()));
-            ui.label(RichText::new("Its saved credentials are deleted too, also from the shared configuration.").small().color(Color32::GRAY));
+            ui.label(RichText::new("Its saved credentials are deleted too, also from the shared configuration.").small().color(crate::ui::theme::map(Color32::GRAY)));
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                if ui.button(RichText::new("Delete").color(Color32::from_rgb(200, 40, 40))).clicked() {
+                if ui.button(RichText::new("Delete").color(crate::ui::theme::rgb(200, 40, 40))).clicked() {
                     *action = RemoteAction::Delete(id.clone());
                     done = true;
                 }

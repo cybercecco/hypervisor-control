@@ -46,11 +46,11 @@ pub enum BackupsAction {
 
 pub fn state_color(s: &BackupState) -> Color32 {
     match s {
-        BackupState::Success => Color32::from_rgb(46, 170, 90),
-        BackupState::Failure => Color32::from_rgb(210, 50, 50),
-        BackupState::Running => Color32::from_rgb(40, 120, 220),
-        BackupState::Interrupted => Color32::from_rgb(230, 140, 20),
-        BackupState::Skipped => Color32::GRAY,
+        BackupState::Success => crate::ui::theme::rgb(46, 170, 90),
+        BackupState::Failure => crate::ui::theme::rgb(210, 50, 50),
+        BackupState::Running => crate::ui::theme::rgb(40, 120, 220),
+        BackupState::Interrupted => crate::ui::theme::rgb(230, 140, 20),
+        BackupState::Skipped => crate::ui::theme::map(Color32::GRAY),
     }
 }
 
@@ -88,11 +88,11 @@ pub fn render_backups_tab(
     let mut action = BackupsAction::None;
 
     if state.pool.uuid.is_empty() {
-        ui.label(RichText::new("Connect a pool first: each pool has its own Xen Orchestra.").color(Color32::GRAY));
+        ui.label(RichText::new("Connect a pool first: each pool has its own Xen Orchestra.").color(crate::ui::theme::map(Color32::GRAY)));
         return action;
     }
     if state.pool.backend == crate::pve::map::BACKEND {
-        ui.label(RichText::new("Xen Orchestra backups are for XCP-ng pools. Proxmox backups (vzdump / Proxmox Backup Server) come in a later version.").color(Color32::GRAY));
+        ui.label(RichText::new("Xen Orchestra backups are for XCP-ng pools. Proxmox backups (vzdump / Proxmox Backup Server) come in a later version.").color(crate::ui::theme::map(Color32::GRAY)));
         return action;
     }
 
@@ -133,7 +133,7 @@ pub fn render_backups_tab(
                      A token signs in WITHOUT the 2FA code: it is stored encrypted, revoke it in XO if this PC is lost.",
                 )
                 .small()
-                .color(Color32::from_rgb(190, 110, 0)),
+                .color(crate::ui::theme::rgb(190, 110, 0)),
             );
         } else {
             ui.label(
@@ -142,7 +142,7 @@ pub fn render_backups_tab(
                      For restores and downloads the app creates a temporary token (8 h) that is revoked on disconnect.",
                 )
                 .small()
-                .color(Color32::GRAY),
+                .color(crate::ui::theme::map(Color32::GRAY)),
             );
         }
         ui.checkbox(&mut tab.accept_self_signed, "Accept a self-signed certificate (fingerprint confirmed on first connection)");
@@ -159,17 +159,17 @@ pub fn render_backups_tab(
             }
         });
         if let Some(e) = &xo.error {
-            ui.label(RichText::new(e).color(Color32::from_rgb(200, 40, 40)));
+            ui.label(RichText::new(e).color(crate::ui::theme::rgb(200, 40, 40)));
         }
-        ui.label(RichText::new("Restoring VMs or files requires an XO user with the admin role.").small().color(Color32::GRAY));
+        ui.label(RichText::new("Restoring VMs or files requires an XO user with the admin role.").small().color(crate::ui::theme::map(Color32::GRAY)));
         return action;
     }
 
     ui.horizontal(|ui| {
-        ui.label(RichText::new("⏺").color(Color32::from_rgb(46, 170, 90)));
+        ui.label(RichText::new("⏺").color(crate::ui::theme::rgb(46, 170, 90)));
         ui.label(RichText::new(format!("Xen Orchestra {} — {} (pool {})", xo_address, xo.user, state.pool.name_label)).strong());
         if let Some(t) = xo.last_refresh {
-            ui.label(RichText::new(format!("updated {}s ago", t.elapsed().as_secs())).small().color(Color32::GRAY));
+            ui.label(RichText::new(format!("updated {}s ago", t.elapsed().as_secs())).small().color(crate::ui::theme::map(Color32::GRAY)));
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui.button("Disconnect").clicked() {
@@ -181,7 +181,7 @@ pub fn render_backups_tab(
         });
     });
     if let Some(e) = &xo.error {
-        ui.label(RichText::new(e).color(Color32::from_rgb(200, 40, 40)));
+        ui.label(RichText::new(e).color(crate::ui::theme::rgb(200, 40, 40)));
     }
     ui.separator();
 
@@ -245,7 +245,7 @@ pub fn render_backups_tab(
         });
         if let Some((id, name, scheds)) = tab.confirm_delete_job.clone() {
             ui.horizontal(|ui| {
-                ui.colored_label(Color32::from_rgb(200, 40, 40), format!("Delete backup job '{}' and its schedules? Existing backups stay on the remotes.", name));
+                ui.colored_label(crate::ui::theme::rgb(200, 40, 40), format!("Delete backup job '{}' and its schedules? Existing backups stay on the remotes.", name));
                 if ui.button("Delete").clicked() {
                     action = BackupsAction::DeleteJob { id, name, schedule_ids: scheds };
                     tab.confirm_delete_job = None;
@@ -277,7 +277,7 @@ pub fn render_backups_tab(
                             ui.label(&r.job_name);
                         }
                         None => {
-                            ui.label(RichText::new("no backup in the last 14 days").color(Color32::GRAY));
+                            ui.label(RichText::new("no backup in the last 14 days").color(crate::ui::theme::map(Color32::GRAY)));
                             ui.label("");
                         }
                     }
@@ -300,11 +300,11 @@ pub fn render_backups_tab(
                     .strong(),
             );
             if r.state == BackupState::Failure && !r.message.is_empty() {
-                ui.label(RichText::new(format!("Error: {}", r.message)).color(Color32::from_rgb(200, 40, 40)));
+                ui.label(RichText::new(format!("Error: {}", r.message)).color(crate::ui::theme::rgb(200, 40, 40)));
             }
         }
         None => {
-            ui.label(RichText::new("No backup run in the last 14 days.").color(Color32::GRAY));
+            ui.label(RichText::new("No backup run in the last 14 days.").color(crate::ui::theme::map(Color32::GRAY)));
         }
     }
 
@@ -407,7 +407,7 @@ pub fn render_backups_tab(
         if !tab.restore_new_macs {
             ui.label(
                 RichText::new("Same MACs as the original: do not start both VMs on the same network.")
-                    .color(egui::Color32::from_rgb(190, 110, 0)),
+                    .color(crate::ui::theme::rgb(190, 110, 0)),
             );
         }
         ui.horizontal(|ui| {
@@ -480,7 +480,7 @@ pub fn render_pve_backups(ui: &mut Ui, state: &ClusterState, selected: &Selected
             }
         });
         if x.jobs.is_empty() {
-            ui.label(RichText::new("No scheduled backup jobs.").color(Color32::GRAY));
+            ui.label(RichText::new("No scheduled backup jobs.").color(crate::ui::theme::map(Color32::GRAY)));
         } else {
             Grid::new("pve_jobs").num_columns(8).striped(true).spacing([14.0, 4.0]).show(ui, |ui| {
                 for h in ["Job", "Schedule", "Storage", "Guests", "Mode", "Retention", "Enabled", ""] {
@@ -509,7 +509,7 @@ pub fn render_pve_backups(ui: &mut Ui, state: &ClusterState, selected: &Selected
         }
         if let Some(id) = t.confirm_delete.clone() {
             ui.horizontal(|ui| {
-                ui.colored_label(Color32::from_rgb(200, 40, 40), format!("Delete backup job {}? Existing backups are kept; no new ones will be made.", id));
+                ui.colored_label(crate::ui::theme::rgb(200, 40, 40), format!("Delete backup job {}? Existing backups are kept; no new ones will be made.", id));
                 if ui.button("Delete").clicked() {
                     cmd = Some(XenCommand::PveBackupJobDelete { id: id.clone() });
                     t.confirm_delete = None;
@@ -530,7 +530,7 @@ pub fn render_pve_backups(ui: &mut Ui, state: &ClusterState, selected: &Selected
             let results: Vec<_> = state.events.iter().filter(|e| e.source == JOB_EVENT).collect();
             if results.len() > base {
                 let e = results[0];
-                let col = if e.level == "ERROR" { Color32::from_rgb(200, 40, 40) } else { Color32::from_rgb(30, 150, 60) };
+                let col = if e.level == "ERROR" { crate::ui::theme::rgb(200, 40, 40) } else { crate::ui::theme::rgb(30, 150, 60) };
                 ui.horizontal_wrapped(|ui| {
                     ui.colored_label(col, format!("{} {}", if e.level == "ERROR" { "⚠" } else { "✔" }, e.description));
                     if ui.small_button("OK").on_hover_text("Hide this message").clicked() {
@@ -565,24 +565,24 @@ pub fn render_pve_backups(ui: &mut Ui, state: &ClusterState, selected: &Selected
                         Some(r) => {
                             ui.label(fmt_unix(r.starttime));
                             let (txt, col) = if r.running {
-                                ("running".to_string(), Color32::from_rgb(0, 110, 200))
+                                ("running".to_string(), crate::ui::theme::rgb(0, 110, 200))
                             } else if r.status == "OK" {
-                                ("OK".to_string(), Color32::from_rgb(30, 150, 60))
+                                ("OK".to_string(), crate::ui::theme::rgb(30, 150, 60))
                             } else {
-                                (r.status.clone(), Color32::from_rgb(200, 40, 40))
+                                (r.status.clone(), crate::ui::theme::rgb(200, 40, 40))
                             };
                             ui.colored_label(col, txt);
                         }
                         None => {
                             ui.label("—");
-                            ui.label(RichText::new("no recent task").color(Color32::GRAY));
+                            ui.label(RichText::new("no recent task").color(crate::ui::theme::map(Color32::GRAY)));
                         }
                     }
                     ui.label(x.backups_of(vmid).len().to_string());
                     ui.end_row();
                 }
             });
-            ui.label(RichText::new("Recent tasks only (the cluster task log); a job covering several guests is not attributed per guest.").small().color(Color32::GRAY));
+            ui.label(RichText::new("Recent tasks only (the cluster task log); a job covering several guests is not attributed per guest.").small().color(crate::ui::theme::map(Color32::GRAY)));
             return;
         };
 

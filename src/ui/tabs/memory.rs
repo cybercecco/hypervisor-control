@@ -49,9 +49,9 @@ pub fn render_memory_tab(
         // Notification banner
         if let Some((msg, is_err)) = &tab_state.status_message {
             let (bg, stroke, text_color, icon) = if *is_err {
-                (Color32::from_rgb(253, 237, 237), Color32::from_rgb(239, 83, 80), Color32::from_rgb(198, 40, 40), "⚠")
+                (crate::ui::theme::rgb(253, 237, 237), crate::ui::theme::rgb(239, 83, 80), crate::ui::theme::rgb(198, 40, 40), "⚠")
             } else {
-                (Color32::from_rgb(237, 247, 237), Color32::from_rgb(76, 175, 80), Color32::from_rgb(46, 125, 50), "✔")
+                (crate::ui::theme::rgb(237, 247, 237), crate::ui::theme::rgb(76, 175, 80), crate::ui::theme::rgb(46, 125, 50), "✔")
             };
 
             egui::Frame::none()
@@ -123,24 +123,24 @@ fn render_vm_memory(
         ui.heading(RichText::new(format!("Memory Allocation & Control: {}", vm.name_label)).size(16.0).strong());
         ui.add_space(8.0);
         let (power_color, power_text) = match vm.power_state {
-            VmPowerState::Running => (Color32::from_rgb(0, 150, 60), "⏺ Running"),
-            VmPowerState::Halted => (Color32::GRAY, "⏹ Halted"),
-            VmPowerState::Suspended => (Color32::from_rgb(200, 140, 0), "⏸ Suspended"),
-            VmPowerState::Paused => (Color32::from_rgb(200, 140, 0), "⏸ Paused"),
+            VmPowerState::Running => (crate::ui::theme::rgb(0, 150, 60), "⏺ Running"),
+            VmPowerState::Halted => (crate::ui::theme::map(Color32::GRAY), "⏹ Halted"),
+            VmPowerState::Suspended => (crate::ui::theme::rgb(200, 140, 0), "⏸ Suspended"),
+            VmPowerState::Paused => (crate::ui::theme::rgb(200, 140, 0), "⏸ Paused"),
         };
         ui.colored_label(power_color, RichText::new(power_text).strong());
     });
-    ui.label(RichText::new("Configure physical RAM allocation, dynamic ballooning limits, and hypervisor memory controls for this virtual machine.").size(12.0).color(Color32::from_rgb(110, 115, 125)));
+    ui.label(RichText::new("Configure physical RAM allocation, dynamic ballooning limits, and hypervisor memory controls for this virtual machine.").size(12.0).color(crate::ui::theme::rgb(110, 115, 125)));
     ui.add_space(8.0);
 
     // 4 Key Metric Cards
     ui.horizontal(|ui| {
-        metric_card(ui, "Allocated RAM", &format!("{:.0} MB", actual_mb), &format!("{:.2} GB assigned", actual_mb / 1024.0), Color32::from_rgb(0, 110, 220));
-        metric_card(ui, "Dynamic Range (DMC)", &format!("{:.0} - {:.0} MB", dyn_min_mb, dyn_max_mb), "Hypervisor target", Color32::from_rgb(46, 125, 50));
-        metric_card(ui, "Static Maximum", &format!("{:.0} MB", static_max_mb), &format!("{:.2} GB boot cap", static_max_mb / 1024.0), Color32::from_rgb(120, 40, 160));
+        metric_card(ui, "Allocated RAM", &format!("{:.0} MB", actual_mb), &format!("{:.2} GB assigned", actual_mb / 1024.0), crate::ui::theme::rgb(0, 110, 220));
+        metric_card(ui, "Dynamic Range (DMC)", &format!("{:.0} - {:.0} MB", dyn_min_mb, dyn_max_mb), "Hypervisor target", crate::ui::theme::rgb(46, 125, 50));
+        metric_card(ui, "Static Maximum", &format!("{:.0} MB", static_max_mb), &format!("{:.2} GB boot cap", static_max_mb / 1024.0), crate::ui::theme::rgb(120, 40, 160));
         
         let host_name = state.hosts.iter().find(|h| h.opaque_ref == vm.host_ref).map(|h| h.name_label.as_str()).unwrap_or("Pool");
-        metric_card(ui, "Resident Host", host_name, "Hypervisor node", Color32::from_rgb(80, 90, 105));
+        metric_card(ui, "Resident Host", host_name, "Hypervisor node", crate::ui::theme::rgb(80, 90, 105));
     });
 
     ui.add_space(12.0);
@@ -150,7 +150,7 @@ fn render_vm_memory(
         ui.horizontal(|ui| {
             ui.label(RichText::new("Memory Allocation & Dynamic Range Breakdown").strong().size(13.0));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(RichText::new(format!("Physical Cap: {:.0} MB", static_max_mb)).color(Color32::GRAY));
+                ui.label(RichText::new(format!("Physical Cap: {:.0} MB", static_max_mb)).color(crate::ui::theme::map(Color32::GRAY)));
             });
         });
         ui.add_space(6.0);
@@ -161,8 +161,8 @@ fn render_vm_memory(
 
         let painter = ui.painter();
         // Background track (Static max representation)
-        painter.rect_filled(rect, 4.0, Color32::from_rgb(230, 235, 242));
-        painter.rect_stroke(rect, 4.0, Stroke::new(1.0_f32, Color32::from_rgb(190, 200, 215)));
+        painter.rect_filled(rect, 4.0, crate::ui::theme::rgb(230, 235, 242));
+        painter.rect_stroke(rect, 4.0, Stroke::new(1.0_f32, crate::ui::theme::rgb(190, 200, 215)));
 
         let base_max = if static_max_mb > 0.0 { static_max_mb } else { 1024.0 };
 
@@ -173,8 +173,8 @@ fn render_vm_memory(
             egui::pos2(rect.min.x + rect.width() * min_ratio, rect.min.y + 2.0),
             egui::pos2(rect.min.x + rect.width() * max_ratio, rect.max.y - 2.0),
         );
-        painter.rect_filled(dyn_rect, 2.0, Color32::from_rgb(180, 215, 255));
-        painter.rect_stroke(dyn_rect, 2.0, Stroke::new(1.0_f32, Color32::from_rgb(90, 150, 230)));
+        painter.rect_filled(dyn_rect, 2.0, crate::ui::theme::rgb(180, 215, 255));
+        painter.rect_stroke(dyn_rect, 2.0, Stroke::new(1.0_f32, crate::ui::theme::rgb(90, 150, 230)));
 
         // Actual active memory bar (darker solid blue)
         let actual_ratio = (actual_mb / base_max).clamp(0.0, 1.0) as f32;
@@ -182,15 +182,15 @@ fn render_vm_memory(
             egui::pos2(rect.min.x + 2.0, rect.min.y + 2.0),
             egui::pos2(rect.min.x + rect.width() * actual_ratio, rect.max.y - 2.0),
         );
-        painter.rect_filled(actual_rect, 2.0, Color32::from_rgb(33, 150, 243));
+        painter.rect_filled(actual_rect, 2.0, crate::ui::theme::rgb(33, 150, 243));
 
         // Legend
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 16.0;
-            legend_item(ui, Color32::from_rgb(33, 150, 243), &format!("Active Allocated ({:.0} MB)", actual_mb));
-            legend_item(ui, Color32::from_rgb(180, 215, 255), &format!("Dynamic Balloon Range ({:.0} - {:.0} MB)", dyn_min_mb, dyn_max_mb));
-            legend_item(ui, Color32::from_rgb(230, 235, 242), &format!("Static Maximum Limit ({:.0} MB)", static_max_mb));
+            legend_item(ui, crate::ui::theme::rgb(33, 150, 243), &format!("Active Allocated ({:.0} MB)", actual_mb));
+            legend_item(ui, crate::ui::theme::rgb(180, 215, 255), &format!("Dynamic Balloon Range ({:.0} - {:.0} MB)", dyn_min_mb, dyn_max_mb));
+            legend_item(ui, crate::ui::theme::rgb(230, 235, 242), &format!("Static Maximum Limit ({:.0} MB)", static_max_mb));
         });
     });
 
@@ -202,9 +202,9 @@ fn render_vm_memory(
             ui.label(RichText::new("⚙ Manage Memory Allocation (Gestione Memoria)").strong().size(13.0));
             ui.add_space(8.0);
             if vm.power_state == VmPowerState::Running {
-                ui.label(RichText::new("⚡ Live dynamic adjustment supported").color(Color32::from_rgb(0, 140, 50)).size(11.0));
+                ui.label(RichText::new("⚡ Live dynamic adjustment supported").color(crate::ui::theme::rgb(0, 140, 50)).size(11.0));
             } else {
-                ui.label(RichText::new("ℹ VM is halted: full static and dynamic limits can be modified").color(Color32::from_rgb(90, 100, 115)).size(11.0));
+                ui.label(RichText::new("ℹ VM is halted: full static and dynamic limits can be modified").color(crate::ui::theme::rgb(90, 100, 115)).size(11.0));
             }
         });
         ui.add_space(6.0);
@@ -226,7 +226,7 @@ fn render_vm_memory(
 
         // Memory Presets Bar
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Quick Presets:").size(11.0).color(Color32::GRAY));
+            ui.label(RichText::new("Quick Presets:").size(11.0).color(crate::ui::theme::map(Color32::GRAY)));
             let presets = [1024, 2048, 4096, 8192, 16384, 32768, 65536];
             for mb in presets {
                 let label = if mb >= 1024 { format!("{} GB", mb / 1024) } else { format!("{} MB", mb) };
@@ -316,9 +316,9 @@ fn render_vm_memory(
                 || tab_state.edit_static_max_mb != (vm.memory_static_max / (1024 * 1024));
 
             let btn_apply = egui::Button::new(
-                RichText::new("💾 Applica Modifiche Memoria (Apply Memory Changes)").strong().color(Color32::WHITE),
+                RichText::new("💾 Applica Modifiche Memoria (Apply Memory Changes)").strong().color(crate::ui::theme::map(Color32::WHITE)),
             )
-            .fill(if is_modified { Color32::from_rgb(0, 120, 215) } else { Color32::from_rgb(50, 140, 220) })
+            .fill(if is_modified { crate::ui::theme::rgb(0, 120, 215) } else { crate::ui::theme::rgb(50, 140, 220) })
             .rounding(Rounding::same(3.0));
 
             if ui.add(btn_apply).clicked() {
@@ -385,18 +385,18 @@ fn render_host_memory(
         ui.heading(RichText::new(format!("Host Node Memory Occupancy: {}", host.name_label)).size(16.0).strong());
         ui.add_space(8.0);
         if host.is_master {
-            ui.colored_label(Color32::from_rgb(0, 102, 204), RichText::new("👑 Pool Master").strong());
+            ui.colored_label(crate::ui::theme::rgb(0, 102, 204), RichText::new("👑 Pool Master").strong());
         }
     });
-    ui.label(RichText::new("Physical host RAM distribution and resident virtual machine memory allocations.").size(12.0).color(Color32::from_rgb(110, 115, 125)));
+    ui.label(RichText::new("Physical host RAM distribution and resident virtual machine memory allocations.").size(12.0).color(crate::ui::theme::rgb(110, 115, 125)));
     ui.add_space(8.0);
 
     // Summary Metric Cards
     ui.horizontal(|ui| {
-        metric_card(ui, "Host Physical RAM", &format!("{:.1} GB", total_gb), "Total installed memory", Color32::from_rgb(0, 110, 220));
-        metric_card(ui, "RAM Used by VMs", &format!("{:.1} GB ({:.1}%)", vms_mem_gb, vms_pct), &format!("Across {} resident VMs", host_vms.len()), Color32::from_rgb(33, 150, 243));
-        metric_card(ui, "Xen Dom0 / Control", &format!("{:.1} GB ({:.1}%)", dom0_overhead_gb, dom0_pct), "Hypervisor overhead", Color32::from_rgb(140, 60, 180));
-        metric_card(ui, "Available Free RAM", &format!("{:.1} GB ({:.1}%)", free_gb, 100.0 - used_pct), "Free for new VMs", Color32::from_rgb(46, 125, 50));
+        metric_card(ui, "Host Physical RAM", &format!("{:.1} GB", total_gb), "Total installed memory", crate::ui::theme::rgb(0, 110, 220));
+        metric_card(ui, "RAM Used by VMs", &format!("{:.1} GB ({:.1}%)", vms_mem_gb, vms_pct), &format!("Across {} resident VMs", host_vms.len()), crate::ui::theme::rgb(33, 150, 243));
+        metric_card(ui, "Xen Dom0 / Control", &format!("{:.1} GB ({:.1}%)", dom0_overhead_gb, dom0_pct), "Hypervisor overhead", crate::ui::theme::rgb(140, 60, 180));
+        metric_card(ui, "Available Free RAM", &format!("{:.1} GB ({:.1}%)", free_gb, 100.0 - used_pct), "Free for new VMs", crate::ui::theme::rgb(46, 125, 50));
     });
 
     ui.add_space(12.0);
@@ -406,7 +406,7 @@ fn render_host_memory(
         ui.horizontal(|ui| {
             ui.label(RichText::new("Host Physical RAM Allocation Breakdown").strong().size(13.0));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(RichText::new(format!("Total: {:.1} GB", total_gb)).color(Color32::GRAY));
+                ui.label(RichText::new(format!("Total: {:.1} GB", total_gb)).color(crate::ui::theme::map(Color32::GRAY)));
             });
         });
         ui.add_space(6.0);
@@ -417,13 +417,13 @@ fn render_host_memory(
 
         let painter = ui.painter();
         // Background
-        painter.rect_filled(rect, 4.0, Color32::from_rgb(235, 238, 242));
-        painter.rect_stroke(rect, 4.0, Stroke::new(1.0_f32, Color32::from_rgb(195, 205, 218)));
+        painter.rect_filled(rect, 4.0, crate::ui::theme::rgb(235, 238, 242));
+        painter.rect_stroke(rect, 4.0, Stroke::new(1.0_f32, crate::ui::theme::rgb(195, 205, 218)));
 
         // 1. Dom0 / System segment (Purple)
         let dom0_w = rect.width() * (dom0_pct as f32 / 100.0).clamp(0.0, 1.0);
         let dom0_rect = egui::Rect::from_min_max(rect.min, egui::pos2(rect.min.x + dom0_w, rect.max.y));
-        painter.rect_filled(dom0_rect, 0.0, Color32::from_rgb(142, 68, 173));
+        painter.rect_filled(dom0_rect, 0.0, crate::ui::theme::rgb(142, 68, 173));
 
         // 2. VMs Allocation segment (Blue)
         let vms_w = rect.width() * (vms_pct as f32 / 100.0).clamp(0.0, 1.0);
@@ -431,7 +431,7 @@ fn render_host_memory(
             egui::pos2(rect.min.x + dom0_w, rect.min.y),
             egui::pos2(rect.min.x + dom0_w + vms_w, rect.max.y),
         );
-        painter.rect_filled(vms_rect, 0.0, Color32::from_rgb(33, 150, 243));
+        painter.rect_filled(vms_rect, 0.0, crate::ui::theme::rgb(33, 150, 243));
 
         // 3. Free RAM segment (Green / Light)
         let free_w = rect.width() - (dom0_w + vms_w);
@@ -440,15 +440,15 @@ fn render_host_memory(
                 egui::pos2(rect.min.x + dom0_w + vms_w, rect.min.y),
                 rect.max,
             );
-            painter.rect_filled(free_rect, 0.0, Color32::from_rgb(76, 175, 80));
+            painter.rect_filled(free_rect, 0.0, crate::ui::theme::rgb(76, 175, 80));
         }
 
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 16.0;
-            legend_item(ui, Color32::from_rgb(142, 68, 173), &format!("Xen Dom0 ({:.1} GB / {:.1}%)", dom0_overhead_gb, dom0_pct));
-            legend_item(ui, Color32::from_rgb(33, 150, 243), &format!("Virtual Machines ({:.1} GB / {:.1}%)", vms_mem_gb, vms_pct));
-            legend_item(ui, Color32::from_rgb(76, 175, 80), &format!("Free Physical RAM ({:.1} GB / {:.1}%)", free_gb, 100.0 - used_pct));
+            legend_item(ui, crate::ui::theme::rgb(142, 68, 173), &format!("Xen Dom0 ({:.1} GB / {:.1}%)", dom0_overhead_gb, dom0_pct));
+            legend_item(ui, crate::ui::theme::rgb(33, 150, 243), &format!("Virtual Machines ({:.1} GB / {:.1}%)", vms_mem_gb, vms_pct));
+            legend_item(ui, crate::ui::theme::rgb(76, 175, 80), &format!("Free Physical RAM ({:.1} GB / {:.1}%)", free_gb, 100.0 - used_pct));
         });
     });
 
@@ -492,10 +492,10 @@ fn render_host_memory(
                     for vm in filtered_vms {
                         // 1. Status Icon
                         let (icon_color, icon_txt) = match vm.power_state {
-                            VmPowerState::Running => (Color32::from_rgb(0, 160, 60), "⏺ Running"),
-                            VmPowerState::Halted => (Color32::GRAY, "⏹ Halted"),
-                            VmPowerState::Suspended => (Color32::from_rgb(200, 140, 0), "⏸ Suspended"),
-                            VmPowerState::Paused => (Color32::from_rgb(200, 140, 0), "⏸ Paused"),
+                            VmPowerState::Running => (crate::ui::theme::rgb(0, 160, 60), "⏺ Running"),
+                            VmPowerState::Halted => (crate::ui::theme::map(Color32::GRAY), "⏹ Halted"),
+                            VmPowerState::Suspended => (crate::ui::theme::rgb(200, 140, 0), "⏸ Suspended"),
+                            VmPowerState::Paused => (crate::ui::theme::rgb(200, 140, 0), "⏸ Paused"),
                         };
                         ui.colored_label(icon_color, icon_txt);
 
@@ -569,17 +569,17 @@ fn render_pool_memory(
     ui.horizontal(|ui| {
         ui.heading(RichText::new(format!("Pool Memory Distribution: {}", state.pool.name_label)).size(16.0).strong());
         ui.add_space(8.0);
-        ui.colored_label(Color32::from_rgb(0, 102, 204), RichText::new(format!("{} Host Nodes", state.hosts.len())).strong());
+        ui.colored_label(crate::ui::theme::rgb(0, 102, 204), RichText::new(format!("{} Host Nodes", state.hosts.len())).strong());
     });
-    ui.label(RichText::new("Cluster-wide memory balancing, node RAM allocations, and virtual machine workloads distribution.").size(12.0).color(Color32::from_rgb(110, 115, 125)));
+    ui.label(RichText::new("Cluster-wide memory balancing, node RAM allocations, and virtual machine workloads distribution.").size(12.0).color(crate::ui::theme::rgb(110, 115, 125)));
     ui.add_space(8.0);
 
     // Pool Global Metrics Cards
     ui.horizontal(|ui| {
-        metric_card(ui, "Pool Total RAM", &format!("{:.1} GB", pool_total_gb), &format!("Across {} hypervisor hosts", state.hosts.len()), Color32::from_rgb(0, 110, 220));
-        metric_card(ui, "RAM Utilized by VMs", &format!("{:.1} GB", total_vms_mem_gb), &format!("{} active / {} total VMs", running_vms_count, state.vms.len()), Color32::from_rgb(33, 150, 243));
-        metric_card(ui, "Pool Free Memory", &format!("{:.1} GB", pool_free_gb), &format!("{:.1}% available capacity", 100.0 - pool_used_pct), Color32::from_rgb(46, 125, 50));
-        metric_card(ui, "Pool Allocation Rate", &format!("{:.1}%", pool_used_pct), "Aggregate memory pressure", Color32::from_rgb(142, 68, 173));
+        metric_card(ui, "Pool Total RAM", &format!("{:.1} GB", pool_total_gb), &format!("Across {} hypervisor hosts", state.hosts.len()), crate::ui::theme::rgb(0, 110, 220));
+        metric_card(ui, "RAM Utilized by VMs", &format!("{:.1} GB", total_vms_mem_gb), &format!("{} active / {} total VMs", running_vms_count, state.vms.len()), crate::ui::theme::rgb(33, 150, 243));
+        metric_card(ui, "Pool Free Memory", &format!("{:.1} GB", pool_free_gb), &format!("{:.1}% available capacity", 100.0 - pool_used_pct), crate::ui::theme::rgb(46, 125, 50));
+        metric_card(ui, "Pool Allocation Rate", &format!("{:.1}%", pool_used_pct), "Aggregate memory pressure", crate::ui::theme::rgb(142, 68, 173));
     });
 
     ui.add_space(14.0);
@@ -606,10 +606,10 @@ fn render_pool_memory(
             ui.horizontal(|ui| {
                 ui.label(RichText::new("🖥").size(15.0));
                 ui.label(RichText::new(&host.name_label).strong().size(14.0));
-                ui.label(RichText::new(format!("({})", host.address)).color(Color32::GRAY));
+                ui.label(RichText::new(format!("({})", host.address)).color(crate::ui::theme::map(Color32::GRAY)));
 
                 if host.is_master {
-                    ui.colored_label(Color32::from_rgb(0, 102, 204), RichText::new("👑 Master").strong());
+                    ui.colored_label(crate::ui::theme::rgb(0, 102, 204), RichText::new("👑 Master").strong());
                 }
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -619,7 +619,7 @@ fn render_pool_memory(
                     ui.label(RichText::new(format!(
                         "Usata: {:.1} GB / {:.1} GB ({:.1}%) | Libera: {:.1} GB",
                         host_used_gb, host_total_gb, host_used_pct, host_free_gb
-                    )).strong().color(Color32::from_rgb(40, 50, 70)));
+                    )).strong().color(crate::ui::theme::rgb(40, 50, 70)));
                 });
             });
 
@@ -631,8 +631,8 @@ fn render_pool_memory(
             let (rect, _) = ui.allocate_exact_size(Vec2::new(bar_width, bar_height), egui::Sense::hover());
 
             let painter = ui.painter();
-            painter.rect_filled(rect, 3.0, Color32::from_rgb(235, 238, 242));
-            painter.rect_stroke(rect, 3.0, Stroke::new(1.0_f32, Color32::from_rgb(200, 210, 220)));
+            painter.rect_filled(rect, 3.0, crate::ui::theme::rgb(235, 238, 242));
+            painter.rect_stroke(rect, 3.0, Stroke::new(1.0_f32, crate::ui::theme::rgb(200, 210, 220)));
 
             let dom0_w = rect.width() * (dom0_pct as f32 / 100.0).clamp(0.0, 1.0);
             let vms_w = rect.width() * (host_vms_pct as f32 / 100.0).clamp(0.0, 1.0);
@@ -641,13 +641,13 @@ fn render_pool_memory(
             painter.rect_filled(
                 egui::Rect::from_min_max(rect.min, egui::pos2(rect.min.x + dom0_w, rect.max.y)),
                 0.0,
-                Color32::from_rgb(142, 68, 173),
+                crate::ui::theme::rgb(142, 68, 173),
             );
             // VMs
             painter.rect_filled(
                 egui::Rect::from_min_max(egui::pos2(rect.min.x + dom0_w, rect.min.y), egui::pos2(rect.min.x + dom0_w + vms_w, rect.max.y)),
                 0.0,
-                Color32::from_rgb(33, 150, 243),
+                crate::ui::theme::rgb(33, 150, 243),
             );
             // Free
             let free_w = rect.width() - (dom0_w + vms_w);
@@ -655,7 +655,7 @@ fn render_pool_memory(
                 painter.rect_filled(
                     egui::Rect::from_min_max(egui::pos2(rect.min.x + dom0_w + vms_w, rect.min.y), rect.max),
                     0.0,
-                    Color32::from_rgb(76, 175, 80),
+                    crate::ui::theme::rgb(76, 175, 80),
                 );
             }
 
@@ -686,10 +686,10 @@ fn render_pool_memory(
                             for vm in &host_vms {
                                 ui.label(&vm.name_label);
                                 let (sc, st) = match vm.power_state {
-                                    VmPowerState::Running => (Color32::from_rgb(0, 160, 60), "Running"),
-                                    VmPowerState::Halted => (Color32::GRAY, "Halted"),
-                                    VmPowerState::Suspended => (Color32::from_rgb(200, 140, 0), "Suspended"),
-                                    VmPowerState::Paused => (Color32::from_rgb(200, 140, 0), "Paused"),
+                                    VmPowerState::Running => (crate::ui::theme::rgb(0, 160, 60), "Running"),
+                                    VmPowerState::Halted => (crate::ui::theme::map(Color32::GRAY), "Halted"),
+                                    VmPowerState::Suspended => (crate::ui::theme::rgb(200, 140, 0), "Suspended"),
+                                    VmPowerState::Paused => (crate::ui::theme::rgb(200, 140, 0), "Paused"),
                                 };
                                 ui.colored_label(sc, st);
 
@@ -719,17 +719,17 @@ fn render_pool_memory(
 // ---------------------------------------------------------------------------
 fn metric_card(ui: &mut Ui, title: &str, value: &str, subtitle: &str, accent: Color32) {
     egui::Frame::none()
-        .fill(Color32::from_rgb(245, 247, 250))
-        .stroke(Stroke::new(1.0_f32, Color32::from_rgb(215, 222, 230)))
+        .fill(crate::ui::theme::rgb(245, 247, 250))
+        .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(215, 222, 230)))
         .rounding(Rounding::same(4.0))
         .inner_margin(egui::Margin::symmetric(12.0, 8.0))
         .show(ui, |ui| {
             ui.set_min_width(130.0);
             ui.colored_label(accent, RichText::new(title).size(11.0).strong());
             ui.add_space(2.0);
-            ui.label(RichText::new(value).size(16.0).strong().color(Color32::from_rgb(20, 30, 45)));
+            ui.label(RichText::new(value).size(16.0).strong().color(crate::ui::theme::rgb(20, 30, 45)));
             ui.add_space(1.0);
-            ui.label(RichText::new(subtitle).size(10.0).color(Color32::GRAY));
+            ui.label(RichText::new(subtitle).size(10.0).color(crate::ui::theme::map(Color32::GRAY)));
         });
 }
 
@@ -737,7 +737,7 @@ fn legend_item(ui: &mut Ui, color: Color32, text: &str) {
     ui.horizontal(|ui| {
         let (rect, _) = ui.allocate_exact_size(Vec2::new(10.0, 10.0), egui::Sense::hover());
         ui.painter().rect_filled(rect, 2.0, color);
-        ui.label(RichText::new(text).size(11.0).color(Color32::from_rgb(60, 70, 85)));
+        ui.label(RichText::new(text).size(11.0).color(crate::ui::theme::rgb(60, 70, 85)));
     });
 }
 

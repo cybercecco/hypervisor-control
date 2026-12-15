@@ -533,7 +533,7 @@ impl XcpCenterApp {
             ui.label(
                 RichText::new(format!("Changed here and on another PC (this PC's version kept): {}", self.sync_rt.conflicts.join(", ")))
                     .size(11.5)
-                    .color(Color32::from_rgb(170, 110, 0)),
+                    .color(crate::ui::theme::rgb(170, 110, 0)),
             );
         }
         if sc.provider == sync::WEBDAV {

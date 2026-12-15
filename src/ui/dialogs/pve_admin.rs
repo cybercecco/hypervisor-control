@@ -177,11 +177,11 @@ impl PveAdminDialog {
 }
 
 pub(super) fn red(t: impl Into<String>) -> RichText {
-    RichText::new(t.into()).color(Color32::from_rgb(200, 40, 40))
+    RichText::new(t.into()).color(crate::ui::theme::rgb(200, 40, 40))
 }
 
 pub(super) fn green(t: impl Into<String>) -> RichText {
-    RichText::new(t.into()).color(Color32::from_rgb(30, 150, 60))
+    RichText::new(t.into()).color(crate::ui::theme::rgb(30, 150, 60))
 }
 
 /// Spinner / error; true when there is nothing to show yet.
@@ -220,7 +220,7 @@ pub fn render_pve_admin(ctx: &egui::Context, d: &mut PveAdminDialog, state: &Clu
         .show(ctx, |ui| {
             for (group, list) in [("Node", &NODE_SECTIONS[..]), ("Storage", &STORAGE_SECTIONS[..]), ("Cluster", &CLUSTER_SECTIONS[..])] {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new(format!("{}:", group)).strong().color(Color32::GRAY));
+                    ui.label(RichText::new(format!("{}:", group)).strong().color(crate::ui::theme::map(Color32::GRAY)));
                     for (s, label) in list {
                         if ui.selectable_label(d.section == *s, *label).clicked() {
                             d.section = *s;
@@ -255,7 +255,7 @@ pub fn render_pve_admin(ctx: &egui::Context, d: &mut PveAdminDialog, state: &Clu
             }
 
             if let Some((question, call)) = d.confirm.clone() {
-                ui.label(RichText::new(question).color(Color32::from_rgb(190, 90, 0)).strong());
+                ui.label(RichText::new(question).color(crate::ui::theme::rgb(190, 90, 0)).strong());
                 ui.horizontal(|ui| {
                     if ui.button("Yes, continue").clicked() {
                         out.push(XenCommand::PveCall(call));
@@ -403,7 +403,7 @@ fn services(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &PveDataCache, out
             ui.end_row();
             for s in &list {
                 ui.label(&s.name);
-                ui.label(if s.state == "running" { green(&s.state) } else { RichText::new(&s.state).color(Color32::GRAY) });
+                ui.label(if s.state == "running" { green(&s.state) } else { RichText::new(&s.state).color(crate::ui::theme::map(Color32::GRAY)) });
                 ui.label(&s.unit_state);
                 ui.label(&s.desc);
                 ui.horizontal(|ui| {
@@ -432,7 +432,7 @@ fn syslog(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &PveDataCache) {
     ui.horizontal(|ui| {
         ui.label("Filter:");
         ui.add(egui::TextEdit::singleline(&mut d.syslog_filter).desired_width(240.0));
-        ui.label(RichText::new("last 500 lines").small().color(Color32::GRAY));
+        ui.label(RichText::new("last 500 lines").small().color(crate::ui::theme::map(Color32::GRAY)));
     });
     if pending(ui, cache, &key) {
         return;
@@ -443,7 +443,7 @@ fn syslog(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &PveDataCache) {
         for l in &lines {
             let low = l.to_lowercase();
             let t = RichText::new(l).monospace().size(11.0);
-            ui.label(if low.contains("error") || low.contains("fail") { t.color(Color32::from_rgb(200, 40, 40)) } else if low.contains("warn") { t.color(Color32::from_rgb(190, 120, 0)) } else { t });
+            ui.label(if low.contains("error") || low.contains("fail") { t.color(crate::ui::theme::rgb(200, 40, 40)) } else if low.contains("warn") { t.color(crate::ui::theme::rgb(190, 120, 0)) } else { t });
         }
     });
 }
@@ -464,14 +464,14 @@ fn certificates(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &PveDataCache)
                 ui.label(format!("Names: {}", c.san.join(", ")));
             }
             let exp = format!("Expires {} ({} days)", fmt_unix(c.notafter), days);
-            ui.label(if days < 0 { red(format!("EXPIRED — {}", exp)) } else if days < 30 { RichText::new(exp).color(Color32::from_rgb(190, 120, 0)) } else { green(exp) });
+            ui.label(if days < 0 { red(format!("EXPIRED — {}", exp)) } else if days < 30 { RichText::new(exp).color(crate::ui::theme::rgb(190, 120, 0)) } else { green(exp) });
         });
     }
 }
 
 fn replication(ui: &mut egui::Ui, d: &mut PveAdminDialog, state: &ClusterState, cache: &PveDataCache, out: &mut Vec<XenCommand>) {
     let key = admin::q_replication().key;
-    ui.label(RichText::new("Storage replication copies ZFS disks of a guest to another node on a schedule (local ZFS storage only).").small().color(Color32::GRAY));
+    ui.label(RichText::new("Storage replication copies ZFS disks of a guest to another node on a schedule (local ZFS storage only).").small().color(crate::ui::theme::map(Color32::GRAY)));
     if pending(ui, cache, &key) {
         return;
     }
@@ -501,7 +501,7 @@ fn replication(ui: &mut egui::Ui, d: &mut PveAdminDialog, state: &ClusterState, 
                 ui.label(s.filter(|s| s.last_sync > 0).map(|s| fmt_unix(s.last_sync)).unwrap_or_else(|| "—".into()));
                 match s {
                     _ if j.disabled => {
-                        ui.label(RichText::new("disabled").color(Color32::GRAY));
+                        ui.label(RichText::new("disabled").color(crate::ui::theme::map(Color32::GRAY)));
                     }
                     Some(s) if s.fail_count > 0 => {
                         ui.label(red(format!("{} failures", s.fail_count))).on_hover_text(&s.error);
@@ -529,7 +529,7 @@ fn replication(ui: &mut egui::Ui, d: &mut PveAdminDialog, state: &ClusterState, 
             }
         });
         if jobs.is_empty() {
-            ui.label(RichText::new("No replication jobs.").color(Color32::GRAY));
+            ui.label(RichText::new("No replication jobs.").color(crate::ui::theme::map(Color32::GRAY)));
         }
     });
     ui.separator();
@@ -576,7 +576,7 @@ fn replication(ui: &mut egui::Ui, d: &mut PveAdminDialog, state: &ClusterState, 
 
 fn pools(ui: &mut egui::Ui, d: &mut PveAdminDialog, state: &ClusterState, cache: &PveDataCache, out: &mut Vec<XenCommand>) {
     let key = admin::q_pools().key;
-    ui.label(RichText::new("Resource pools group guests and storages, mainly to give permissions on a whole group.").small().color(Color32::GRAY));
+    ui.label(RichText::new("Resource pools group guests and storages, mainly to give permissions on a whole group.").small().color(crate::ui::theme::map(Color32::GRAY)));
     if pending(ui, cache, &key) {
         return;
     }
@@ -591,7 +591,7 @@ fn pools(ui: &mut egui::Ui, d: &mut PveAdminDialog, state: &ClusterState, cache:
                 }
             }
             if list.is_empty() {
-                ui.label(RichText::new("No pools.").color(Color32::GRAY));
+                ui.label(RichText::new("No pools.").color(crate::ui::theme::map(Color32::GRAY)));
             }
         });
         ui.separator();
@@ -672,7 +672,7 @@ fn ceph(ui: &mut egui::Ui, cache: &PveDataCache) {
     let c = admin::parse_ceph(cache.ok(&key).unwrap_or(&Value::Null));
     let h = match c.health.as_str() {
         "HEALTH_OK" => green("✔ HEALTH_OK"),
-        "HEALTH_WARN" => RichText::new("⚠ HEALTH_WARN").color(Color32::from_rgb(190, 120, 0)),
+        "HEALTH_WARN" => RichText::new("⚠ HEALTH_WARN").color(crate::ui::theme::rgb(190, 120, 0)),
         "" => RichText::new("unknown"),
         other => red(format!("✖ {}", other)),
     };
@@ -694,19 +694,19 @@ fn ceph(ui: &mut egui::Ui, cache: &PveDataCache) {
     });
     for (name, sev, msg) in &c.checks {
         let t = format!("{}: {}", name, msg);
-        ui.label(if sev == "HEALTH_ERR" { red(t) } else { RichText::new(t).color(Color32::from_rgb(190, 120, 0)) });
+        ui.label(if sev == "HEALTH_ERR" { red(t) } else { RichText::new(t).color(crate::ui::theme::rgb(190, 120, 0)) });
     }
-    ui.label(RichText::new("OSD, pool and monitor management: Proxmox web UI.").small().color(Color32::GRAY));
+    ui.label(RichText::new("OSD, pool and monitor management: Proxmox web UI.").small().color(crate::ui::theme::map(Color32::GRAY)));
 }
 
 fn cluster_firewall(ui: &mut egui::Ui, cache: &PveDataCache) {
     let opt = admin::q_fw_options("cluster", "/cluster/firewall").key;
     let rules = admin::q_fw_rules("cluster", "/cluster/firewall").key;
-    ui.label(RichText::new("Read-only: enabling the cluster firewall with a wrong rule set can cut the nodes off. Change it from the Proxmox web UI.").small().color(Color32::GRAY));
+    ui.label(RichText::new("Read-only: enabling the cluster firewall with a wrong rule set can cut the nodes off. Change it from the Proxmox web UI.").small().color(crate::ui::theme::map(Color32::GRAY)));
     if !pending(ui, cache, &opt) {
         let o = cache.ok(&opt).cloned().unwrap_or(Value::Null);
         let on = o.get("enable").map(|e| e.as_u64() == Some(1) || e.as_str() == Some("1")).unwrap_or(false);
-        ui.label(if on { green("🔥 Cluster firewall enabled") } else { RichText::new("Cluster firewall disabled").color(Color32::GRAY) });
+        ui.label(if on { green("🔥 Cluster firewall enabled") } else { RichText::new("Cluster firewall disabled").color(crate::ui::theme::map(Color32::GRAY)) });
         let s = |k: &str| o.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
         ui.label(format!("Policy in: {}   out: {}", if s("policy_in").is_empty() { "DROP".into() } else { s("policy_in") }, if s("policy_out").is_empty() { "ACCEPT".into() } else { s("policy_out") }));
     }
@@ -734,7 +734,7 @@ fn cluster_firewall(ui: &mut egui::Ui, cache: &PveDataCache) {
             }
         });
         if list.is_empty() {
-            ui.label(RichText::new("No cluster rules.").color(Color32::GRAY));
+            ui.label(RichText::new("No cluster rules.").color(crate::ui::theme::map(Color32::GRAY)));
         }
     });
 }

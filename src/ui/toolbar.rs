@@ -56,10 +56,10 @@ pub fn render_toolbar(
         // Connection status & primary connection buttons
         if !state.connected {
             let btn_connect = egui::Button::new(
-                RichText::new("⚡ Connect Pool").size(12.0).strong().color(Color32::from_rgb(0, 102, 204)),
+                RichText::new("⚡ Connect Pool").size(12.0).strong().color(crate::ui::theme::rgb(0, 102, 204)),
             )
-            .fill(Color32::from_rgb(230, 242, 255))
-            .stroke(Stroke::new(1.0_f32, Color32::from_rgb(140, 195, 250)))
+            .fill(crate::ui::theme::rgb(230, 242, 255))
+            .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(140, 195, 250)))
             .rounding(Rounding::same(3.0));
 
             if ui.add(btn_connect).on_hover_text("Connect to saved pool using permanent credentials").clicked() {
@@ -67,10 +67,10 @@ pub fn render_toolbar(
             }
         } else {
             let btn_disconnect = egui::Button::new(
-                RichText::new("🔌 Disconnect").size(12.0).color(Color32::from_rgb(180, 50, 50)),
+                RichText::new("🔌 Disconnect").size(12.0).color(crate::ui::theme::rgb(180, 50, 50)),
             )
-            .fill(Color32::from_rgb(253, 242, 242))
-            .stroke(Stroke::new(1.0_f32, Color32::from_rgb(240, 180, 180)))
+            .fill(crate::ui::theme::rgb(253, 242, 242))
+            .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(240, 180, 180)))
             .rounding(Rounding::same(3.0));
 
             if ui.add(btn_disconnect).on_hover_text(format!("Disconnect active session ({})", state.connection_address)).clicked() {
@@ -79,10 +79,10 @@ pub fn render_toolbar(
         }
 
         let btn_add_server = egui::Button::new(
-            RichText::new("➕ Add / Edit Server...").size(12.0).color(Color32::from_rgb(20, 30, 45)),
+            RichText::new("➕ Add / Edit Server...").size(12.0).color(crate::ui::theme::rgb(20, 30, 45)),
         )
-        .fill(Color32::from_rgb(238, 241, 246))
-        .stroke(Stroke::new(1.0_f32, Color32::from_rgb(205, 212, 222)))
+        .fill(crate::ui::theme::rgb(238, 241, 246))
+        .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(205, 212, 222)))
         .rounding(Rounding::same(3.0));
 
         if ui.add(btn_add_server).on_hover_text("Manage server connection profiles and permanent credentials").clicked() {
@@ -94,10 +94,10 @@ pub fn render_toolbar(
         ui.add_space(4.0);
 
         let btn_new_vm = egui::Button::new(
-            RichText::new("💻 New VM").size(12.0).color(Color32::from_rgb(20, 30, 45)),
+            RichText::new("💻 New VM").size(12.0).color(crate::ui::theme::rgb(20, 30, 45)),
         )
-        .fill(Color32::from_rgb(238, 241, 246))
-        .stroke(Stroke::new(1.0_f32, Color32::from_rgb(205, 212, 222)))
+        .fill(crate::ui::theme::rgb(238, 241, 246))
+        .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(205, 212, 222)))
         .rounding(Rounding::same(3.0));
 
         if ui.add_enabled(!offline, btn_new_vm).clicked() {
@@ -105,10 +105,10 @@ pub fn render_toolbar(
         }
 
         let btn_new_sr = egui::Button::new(
-            RichText::new("💾 New Storage").size(12.0).color(Color32::from_rgb(20, 30, 45)),
+            RichText::new("💾 New Storage").size(12.0).color(crate::ui::theme::rgb(20, 30, 45)),
         )
-        .fill(Color32::from_rgb(238, 241, 246))
-        .stroke(Stroke::new(1.0_f32, Color32::from_rgb(205, 212, 222)))
+        .fill(crate::ui::theme::rgb(238, 241, 246))
+        .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(205, 212, 222)))
         .rounding(Rounding::same(3.0));
 
         if ui.add_enabled(!pve && !offline, btn_new_sr).on_disabled_hover_text(if offline { "Disconnected" } else { crate::ui::PVE_NA }).clicked() {
@@ -116,10 +116,10 @@ pub fn render_toolbar(
         }
 
         let btn_new_pool = egui::Button::new(
-            RichText::new("🌐 New Pool").size(12.0).color(Color32::from_rgb(20, 30, 45)),
+            RichText::new("🌐 New Pool").size(12.0).color(crate::ui::theme::rgb(20, 30, 45)),
         )
-        .fill(Color32::from_rgb(238, 241, 246))
-        .stroke(Stroke::new(1.0_f32, Color32::from_rgb(205, 212, 222)))
+        .fill(crate::ui::theme::rgb(238, 241, 246))
+        .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(205, 212, 222)))
         .rounding(Rounding::same(3.0));
 
         if ui.add_enabled(!pve && !offline, btn_new_pool).on_disabled_hover_text(if offline { "Disconnected" } else { crate::ui::PVE_NA }).clicked() {
@@ -130,10 +130,10 @@ pub fn render_toolbar(
         let can_remove = !pve && !offline && matches!(selected, SelectedItem::Pool(_) | SelectedItem::Host(_) | SelectedItem::Vm(_) | SelectedItem::Sr(_));
         ui.add_enabled_ui(can_remove, |ui| {
             let btn_remove = egui::Button::new(
-                RichText::new("🗑 Remove").size(12.0).color(if can_remove { Color32::from_rgb(180, 35, 35) } else { Color32::GRAY }),
+                RichText::new("🗑 Remove").size(12.0).color(if can_remove { crate::ui::theme::rgb(180, 35, 35) } else { crate::ui::theme::map(Color32::GRAY) }),
             )
-            .fill(if can_remove { Color32::from_rgb(253, 242, 242) } else { Color32::from_rgb(240, 242, 245) })
-            .stroke(Stroke::new(1.0_f32, if can_remove { Color32::from_rgb(230, 180, 180) } else { Color32::from_rgb(215, 220, 225) }))
+            .fill(if can_remove { crate::ui::theme::rgb(253, 242, 242) } else { crate::ui::theme::rgb(240, 242, 245) })
+            .stroke(Stroke::new(1.0_f32, if can_remove { crate::ui::theme::rgb(230, 180, 180) } else { crate::ui::theme::rgb(215, 220, 225) }))
             .rounding(Rounding::same(3.0));
 
             if ui.add(btn_remove).clicked() {
@@ -176,10 +176,10 @@ pub fn render_toolbar(
 
         ui.add_enabled_ui(can_start, |ui| {
             let btn = egui::Button::new(
-                RichText::new(format!("▶ Start{}", count)).size(12.0).color(if can_start { Color32::from_rgb(0, 140, 50) } else { Color32::GRAY }),
+                RichText::new(format!("▶ Start{}", count)).size(12.0).color(if can_start { crate::ui::theme::rgb(0, 140, 50) } else { crate::ui::theme::map(Color32::GRAY) }),
             )
-            .fill(Color32::from_rgb(238, 241, 246))
-            .stroke(Stroke::new(1.0_f32, Color32::from_rgb(205, 212, 222)))
+            .fill(crate::ui::theme::rgb(238, 241, 246))
+            .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(205, 212, 222)))
             .rounding(Rounding::same(3.0));
 
             if ui.add(btn).clicked() {
@@ -189,10 +189,10 @@ pub fn render_toolbar(
 
         ui.add_enabled_ui(can_shutdown, |ui| {
             let btn = egui::Button::new(
-                RichText::new(format!("⏹ Shut Down{}", count)).size(12.0).color(if can_shutdown { Color32::from_rgb(180, 30, 30) } else { Color32::GRAY }),
+                RichText::new(format!("⏹ Shut Down{}", count)).size(12.0).color(if can_shutdown { crate::ui::theme::rgb(180, 30, 30) } else { crate::ui::theme::map(Color32::GRAY) }),
             )
-            .fill(Color32::from_rgb(238, 241, 246))
-            .stroke(Stroke::new(1.0_f32, Color32::from_rgb(205, 212, 222)))
+            .fill(crate::ui::theme::rgb(238, 241, 246))
+            .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(205, 212, 222)))
             .rounding(Rounding::same(3.0));
 
             if ui.add(btn).clicked() {
@@ -202,10 +202,10 @@ pub fn render_toolbar(
 
         ui.add_enabled_ui(can_reboot, |ui| {
             let btn = egui::Button::new(
-                RichText::new(format!("🔄 Reboot{}", count)).size(12.0).color(if can_reboot { Color32::from_rgb(0, 100, 180) } else { Color32::GRAY }),
+                RichText::new(format!("🔄 Reboot{}", count)).size(12.0).color(if can_reboot { crate::ui::theme::rgb(0, 100, 180) } else { crate::ui::theme::map(Color32::GRAY) }),
             )
-            .fill(Color32::from_rgb(238, 241, 246))
-            .stroke(Stroke::new(1.0_f32, Color32::from_rgb(205, 212, 222)))
+            .fill(crate::ui::theme::rgb(238, 241, 246))
+            .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(205, 212, 222)))
             .rounding(Rounding::same(3.0));
 
             if ui.add(btn).clicked() {
@@ -215,10 +215,10 @@ pub fn render_toolbar(
 
         ui.add_enabled_ui(can_suspend, |ui| {
             let btn = egui::Button::new(
-                RichText::new("⏸ Suspend").size(12.0).color(if can_suspend { Color32::from_rgb(180, 120, 0) } else { Color32::GRAY }),
+                RichText::new("⏸ Suspend").size(12.0).color(if can_suspend { crate::ui::theme::rgb(180, 120, 0) } else { crate::ui::theme::map(Color32::GRAY) }),
             )
-            .fill(Color32::from_rgb(238, 241, 246))
-            .stroke(Stroke::new(1.0_f32, Color32::from_rgb(205, 212, 222)))
+            .fill(crate::ui::theme::rgb(238, 241, 246))
+            .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(205, 212, 222)))
             .rounding(Rounding::same(3.0));
 
             if ui.add(btn).clicked() {
@@ -228,10 +228,10 @@ pub fn render_toolbar(
 
         ui.add_enabled_ui(can_resume, |ui| {
             let btn = egui::Button::new(
-                RichText::new("▶ Resume").size(12.0).color(if can_resume { Color32::from_rgb(0, 140, 50) } else { Color32::GRAY }),
+                RichText::new("▶ Resume").size(12.0).color(if can_resume { crate::ui::theme::rgb(0, 140, 50) } else { crate::ui::theme::map(Color32::GRAY) }),
             )
-            .fill(Color32::from_rgb(238, 241, 246))
-            .stroke(Stroke::new(1.0_f32, Color32::from_rgb(205, 212, 222)))
+            .fill(crate::ui::theme::rgb(238, 241, 246))
+            .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(205, 212, 222)))
             .rounding(Rounding::same(3.0));
 
             if ui.add(btn).clicked() {
@@ -244,10 +244,10 @@ pub fn render_toolbar(
         ui.add_space(6.0);
 
         let btn_console = egui::Button::new(
-            RichText::new("🖥 Console").size(12.0).color(Color32::from_rgb(20, 30, 45)),
+            RichText::new("🖥 Console").size(12.0).color(crate::ui::theme::rgb(20, 30, 45)),
         )
-        .fill(Color32::from_rgb(238, 241, 246))
-        .stroke(Stroke::new(1.0_f32, Color32::from_rgb(205, 212, 222)))
+        .fill(crate::ui::theme::rgb(238, 241, 246))
+        .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(205, 212, 222)))
         .rounding(Rounding::same(3.0));
 
         if ui.add_enabled(!offline, btn_console).clicked() {
@@ -260,10 +260,10 @@ pub fn render_toolbar(
         let can_open_prop = !offline && !matches!(selected, SelectedItem::None) && (!pve || matches!(selected, SelectedItem::Vm(_)));
         ui.add_enabled_ui(can_open_prop, |ui| {
             let btn_props = egui::Button::new(
-                RichText::new("⚙ Properties").size(12.0).color(if can_open_prop { Color32::from_rgb(20, 30, 45) } else { Color32::GRAY }),
+                RichText::new("⚙ Properties").size(12.0).color(if can_open_prop { crate::ui::theme::rgb(20, 30, 45) } else { crate::ui::theme::map(Color32::GRAY) }),
             )
-            .fill(Color32::from_rgb(238, 241, 246))
-            .stroke(Stroke::new(1.0_f32, Color32::from_rgb(205, 212, 222)))
+            .fill(crate::ui::theme::rgb(238, 241, 246))
+            .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(205, 212, 222)))
             .rounding(Rounding::same(3.0));
 
             if ui.add(btn_props).on_hover_text("Open Properties dialog for selected object").clicked() {

@@ -81,7 +81,7 @@ pub fn content(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &mut PveDataCac
         ui.add(egui::TextEdit::singleline(&mut s.filter).desired_width(140.0));
     });
     if s.storage.is_empty() {
-        ui.label(RichText::new(format!("No active storage on {}.", node)).color(Color32::GRAY));
+        ui.label(RichText::new(format!("No active storage on {}.", node)).color(crate::ui::theme::map(Color32::GRAY)));
         return;
     }
     let storage = s.storage.clone();
@@ -119,7 +119,7 @@ pub fn content(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &mut PveDataCac
             }
         });
         if list.is_empty() {
-            ui.label(RichText::new("Empty.").color(Color32::GRAY));
+            ui.label(RichText::new("Empty.").color(crate::ui::theme::map(Color32::GRAY)));
         }
     });
     let s = &mut d.storage_ui;
@@ -167,7 +167,7 @@ pub fn content(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &mut PveDataCac
                         ui.label(match m.mark.as_str() {
                             "remove" => red(format!("✖ {}", t)),
                             "keep" => green(format!("✔ {}", t)),
-                            other => RichText::new(format!("{} {}", other, t)).color(Color32::GRAY),
+                            other => RichText::new(format!("{} {}", other, t)).color(crate::ui::theme::map(Color32::GRAY)),
                         });
                     }
                 });
@@ -243,7 +243,7 @@ pub fn definitions(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &PveDataCac
             }
             ui.end_row();
             for s in &list {
-                ui.label(if s.disabled { RichText::new(&s.id).color(Color32::GRAY) } else { RichText::new(&s.id) });
+                ui.label(if s.disabled { RichText::new(&s.id).color(crate::ui::theme::map(Color32::GRAY)) } else { RichText::new(&s.id) });
                 ui.label(&s.kind);
                 ui.label(&s.content);
                 ui.label(&s.target);

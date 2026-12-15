@@ -179,9 +179,9 @@ pub fn render_ha_dialog(ctx: &egui::Context, dialog: &mut HaDialog, state: &Clus
             // --- Status
             ui.horizontal(|ui| {
                 let (txt, col) = if enabled {
-                    ("⏺ HA ENABLED", Color32::from_rgb(30, 150, 60))
+                    ("⏺ HA ENABLED", crate::ui::theme::rgb(30, 150, 60))
                 } else {
-                    ("○ HA DISABLED", Color32::from_rgb(120, 120, 130))
+                    ("○ HA DISABLED", crate::ui::theme::rgb(120, 120, 130))
                 };
                 ui.label(RichText::new(txt).strong().size(14.0).color(col));
                 if enabled {
@@ -197,14 +197,14 @@ pub fn render_ha_dialog(ctx: &egui::Context, dialog: &mut HaDialog, state: &Clus
             if enabled && state.pool.ha_overcommitted {
                 ui.label(
                     RichText::new("⚠ The pool is OVERCOMMITTED: protected VMs cannot all be restarted if hosts fail.")
-                        .color(Color32::from_rgb(200, 60, 30))
+                        .color(crate::ui::theme::rgb(200, 60, 30))
                         .strong(),
                 );
             }
             if state.is_demo {
-                ui.label(RichText::new("Demo data: connect to a real pool to change HA.").italics().color(Color32::GRAY));
+                ui.label(RichText::new("Demo data: connect to a real pool to change HA.").italics().color(crate::ui::theme::map(Color32::GRAY)));
             } else if !state.connected {
-                ui.label(RichText::new("Pool not connected.").italics().color(Color32::from_rgb(200, 60, 30)));
+                ui.label(RichText::new("Pool not connected.").italics().color(crate::ui::theme::rgb(200, 60, 30)));
             }
             ui.separator();
 
@@ -227,7 +227,7 @@ pub fn render_ha_dialog(ctx: &egui::Context, dialog: &mut HaDialog, state: &Clus
                 if candidates.is_empty() {
                     ui.label(
                         RichText::new("No shared storage found: HA needs a shared SR (NFS, iSCSI, HBA...) reachable by every host.")
-                            .color(Color32::from_rgb(200, 60, 30)),
+                            .color(crate::ui::theme::rgb(200, 60, 30)),
                     );
                 }
             }
@@ -242,11 +242,11 @@ pub fn render_ha_dialog(ctx: &egui::Context, dialog: &mut HaDialog, state: &Clus
                         ui.label("computing maximum...");
                     }
                     Some(Ok(max)) => {
-                        let col = if dialog.failures_to_tolerate > *max { Color32::from_rgb(200, 60, 30) } else { Color32::from_rgb(30, 150, 60) };
+                        let col = if dialog.failures_to_tolerate > *max { crate::ui::theme::rgb(200, 60, 30) } else { crate::ui::theme::rgb(30, 150, 60) };
                         ui.label(RichText::new(format!("maximum with these settings: {}", max)).color(col));
                     }
                     Some(Err(e)) => {
-                        ui.label(RichText::new(format!("cannot compute maximum: {}", e)).color(Color32::GRAY));
+                        ui.label(RichText::new(format!("cannot compute maximum: {}", e)).color(crate::ui::theme::map(Color32::GRAY)));
                     }
                     None => {}
                 }
@@ -258,7 +258,7 @@ pub fn render_ha_dialog(ctx: &egui::Context, dialog: &mut HaDialog, state: &Clus
                 if dialog.failures_to_tolerate > *max {
                     ui.label(
                         RichText::new("⚠ More failures than the pool can absorb: reduce the value or protect fewer VMs.")
-                            .color(Color32::from_rgb(200, 60, 30)),
+                            .color(crate::ui::theme::rgb(200, 60, 30)),
                     );
                 }
             }
@@ -345,14 +345,14 @@ pub fn render_ha_dialog(ctx: &egui::Context, dialog: &mut HaDialog, state: &Clus
                     ui.add_space(20.0);
                     if !dialog.confirm_disable {
                         if ui
-                            .add_enabled(can_act, egui::Button::new(RichText::new("Disable HA").color(Color32::from_rgb(200, 30, 30))))
+                            .add_enabled(can_act, egui::Button::new(RichText::new("Disable HA").color(crate::ui::theme::rgb(200, 30, 30))))
                             .clicked()
                         {
                             dialog.confirm_disable = true;
                         }
                     } else {
-                        ui.label(RichText::new("VMs will no longer restart automatically if a host fails.").color(Color32::from_rgb(200, 30, 30)));
-                        if ui.button(RichText::new("Confirm disable").strong().color(Color32::from_rgb(200, 30, 30))).clicked() {
+                        ui.label(RichText::new("VMs will no longer restart automatically if a host fails.").color(crate::ui::theme::rgb(200, 30, 30)));
+                        if ui.button(RichText::new("Confirm disable").strong().color(crate::ui::theme::rgb(200, 30, 30))).clicked() {
                             action = HaAction::Disable;
                             dialog.is_open = false;
                         }

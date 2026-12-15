@@ -2,7 +2,7 @@
 //! select files and folders, download them as an archive.
 
 use crate::xo::{FileEntry, Partition, RestorePoint};
-use egui::{Color32, ComboBox, RichText, ScrollArea, Window};
+use egui::{ComboBox, RichText, ScrollArea, Window};
 use std::collections::BTreeSet;
 
 #[derive(Default)]
@@ -139,7 +139,7 @@ pub fn render_xo_files(ctx: &egui::Context, d: &mut XoFilesDialog) -> XoFilesAct
                     return;
                 }
                 Some(Err(e)) => {
-                    ui.label(RichText::new(format!("Cannot read the disk: {}", e)).color(Color32::from_rgb(200, 40, 40)));
+                    ui.label(RichText::new(format!("Cannot read the disk: {}", e)).color(crate::ui::theme::rgb(200, 40, 40)));
                     return;
                 }
                 Some(Ok(parts)) if !parts.is_empty() => {
@@ -174,7 +174,7 @@ pub fn render_xo_files(ctx: &egui::Context, d: &mut XoFilesDialog) -> XoFilesAct
                     ui.spinner();
                 }
                 Some(Err(e)) => {
-                    ui.label(RichText::new(e).color(Color32::from_rgb(200, 40, 40)));
+                    ui.label(RichText::new(e).color(crate::ui::theme::rgb(200, 40, 40)));
                 }
                 Some(Ok(entries)) => {
                     let entries = entries.clone();

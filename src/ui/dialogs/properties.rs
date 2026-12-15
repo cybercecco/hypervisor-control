@@ -187,7 +187,7 @@ pub fn render_properties_dialog(
             ui.horizontal(|ui| {
                 ui.label(RichText::new("⚙").size(20.0));
                 ui.vertical(|ui| {
-                    ui.label(RichText::new(format!("Modify settings and hardware properties for {}", title)).size(12.0).color(Color32::from_rgb(90, 100, 115)));
+                    ui.label(RichText::new(format!("Modify settings and hardware properties for {}", title)).size(12.0).color(crate::ui::theme::rgb(90, 100, 115)));
                 });
             });
             ui.add_space(4.0);
@@ -200,8 +200,8 @@ pub fn render_properties_dialog(
                 ui.vertical(|ui| {
                     ui.set_width(170.0);
                     egui::Frame::none()
-                        .fill(Color32::from_rgb(245, 247, 250))
-                        .stroke(Stroke::new(1.0_f32, Color32::from_rgb(215, 222, 230)))
+                        .fill(crate::ui::theme::rgb(245, 247, 250))
+                        .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(215, 222, 230)))
                         .rounding(Rounding::same(3.0))
                         .inner_margin(egui::Margin::symmetric(4.0, 4.0))
                         .show(ui, |ui| {
@@ -239,10 +239,10 @@ pub fn render_properties_dialog(
                                     let btn = egui::Button::new(
                                         RichText::new(cat_label)
                                             .strong()
-                                            .color(if is_sel { Color32::from_rgb(0, 102, 204) } else { Color32::from_rgb(45, 55, 70) }),
+                                            .color(if is_sel { crate::ui::theme::rgb(0, 102, 204) } else { crate::ui::theme::rgb(45, 55, 70) }),
                                     )
-                                    .fill(if is_sel { Color32::from_rgb(222, 238, 253) } else { Color32::TRANSPARENT })
-                                    .stroke(if is_sel { Stroke::new(1.0_f32, Color32::from_rgb(130, 185, 245)) } else { Stroke::NONE })
+                                    .fill(if is_sel { crate::ui::theme::rgb(222, 238, 253) } else { Color32::TRANSPARENT })
+                                    .stroke(if is_sel { Stroke::new(1.0_f32, crate::ui::theme::rgb(130, 185, 245)) } else { Stroke::NONE })
                                     .rounding(Rounding::same(2.0));
 
                                     if ui.add_sized([160.0, 26.0], btn).clicked() {
@@ -288,9 +288,9 @@ pub fn render_properties_dialog(
                     }
 
                     let ok_btn = egui::Button::new(
-                        RichText::new("OK").strong().color(Color32::WHITE),
+                        RichText::new("OK").strong().color(crate::ui::theme::map(Color32::WHITE)),
                     )
-                    .fill(Color32::from_rgb(0, 120, 215))
+                    .fill(crate::ui::theme::rgb(0, 120, 215))
                     .rounding(Rounding::same(3.0));
 
                     if ui.add(ok_btn).clicked() {
@@ -341,12 +341,12 @@ pub fn render_properties_dialog(
 // Page 1: General (Matching picture-5.png)
 // ---------------------------------------------------------------------------
 fn render_page_general(ui: &mut Ui, dialog: &mut PropertiesDialog) {
-    ui.label(RichText::new("General").strong().size(14.0).color(Color32::from_rgb(20, 30, 45)));
+    ui.label(RichText::new("General").strong().size(14.0).color(crate::ui::theme::rgb(20, 30, 45)));
     ui.add_space(4.0);
     ui.label(
         RichText::new("inXpire Hypervisor Control provides several methods for labelling and organizing your resources. By using features such as folders and tags you can quickly group and manage resources across your connected servers.")
             .size(11.5)
-            .color(Color32::from_rgb(90, 100, 115)),
+            .color(crate::ui::theme::rgb(90, 100, 115)),
     );
     ui.add_space(10.0);
 
@@ -381,7 +381,7 @@ fn render_page_general(ui: &mut Ui, dialog: &mut PropertiesDialog) {
 fn render_page_custom_fields(ui: &mut Ui, _dialog: &mut PropertiesDialog) {
     ui.label(RichText::new("Custom Fields").strong().size(14.0));
     ui.add_space(8.0);
-    ui.label(RichText::new("Custom fields are not read from the server in this version.").color(Color32::GRAY));
+    ui.label(RichText::new("Custom fields are not read from the server in this version.").color(crate::ui::theme::map(Color32::GRAY)));
 }
 
 // ---------------------------------------------------------------------------
@@ -393,7 +393,7 @@ fn render_page_cpu(ui: &mut Ui, dialog: &mut PropertiesDialog, state: &ClusterSt
     ui.label(
         RichText::new("Specify the number of virtual CPUs (vCPUs) assigned to this virtual machine and its execution priority on host physical cores.")
             .size(11.5)
-            .color(Color32::from_rgb(90, 100, 115)),
+            .color(crate::ui::theme::rgb(90, 100, 115)),
     );
     ui.add_space(10.0);
 
@@ -404,7 +404,7 @@ fn render_page_cpu(ui: &mut Ui, dialog: &mut PropertiesDialog, state: &ClusterSt
     };
 
     if is_running {
-        ui.label(RichText::new("ℹ Virtual Machine is currently running. Changing vCPUs will apply live via XenTools dynamic hotplugging.").color(Color32::from_rgb(0, 120, 215)).size(11.0));
+        ui.label(RichText::new("ℹ Virtual Machine is currently running. Changing vCPUs will apply live via XenTools dynamic hotplugging.").color(crate::ui::theme::rgb(0, 120, 215)).size(11.0));
         ui.add_space(6.0);
     }
 
@@ -439,7 +439,7 @@ fn render_page_cpu(ui: &mut Ui, dialog: &mut PropertiesDialog, state: &ClusterSt
                             }
                         }
                     });
-                ui.label(RichText::new("Ceiling limit for hot-add").color(Color32::GRAY).size(11.0));
+                ui.label(RichText::new("Ceiling limit for hot-add").color(crate::ui::theme::map(Color32::GRAY)).size(11.0));
             });
             ui.end_row();
 
@@ -574,13 +574,13 @@ fn render_page_advanced(ui: &mut Ui, dialog: &mut PropertiesDialog) {
 fn render_page_power(ui: &mut Ui, _dialog: &mut PropertiesDialog) {
     ui.label(RichText::new("Power Management").strong().size(14.0));
     ui.add_space(8.0);
-    ui.label(RichText::new("Host power management (IPMI / iLO / DRAC, Wake-on-LAN) is not read from the server in this version.").color(Color32::GRAY));
+    ui.label(RichText::new("Host power management (IPMI / iLO / DRAC, Wake-on-LAN) is not read from the server in this version.").color(crate::ui::theme::map(Color32::GRAY)));
 }
 
 fn render_page_alerts(ui: &mut Ui, _dialog: &mut PropertiesDialog) {
     ui.label(RichText::new("Alerts").strong().size(14.0));
     ui.add_space(8.0);
-    ui.label(RichText::new("Performance alert thresholds are not read from the server in this version.").color(Color32::GRAY));
+    ui.label(RichText::new("Performance alert thresholds are not read from the server in this version.").color(crate::ui::theme::map(Color32::GRAY)));
 }
 
 // ---------------------------------------------------------------------------
@@ -610,7 +610,7 @@ fn render_page_storage_defaults(ui: &mut Ui, dialog: &mut PropertiesDialog, stat
 fn render_page_ha(ui: &mut Ui, _dialog: &mut PropertiesDialog) {
     ui.label(RichText::new("High Availability (HA)").strong().size(14.0));
     ui.add_space(8.0);
-    ui.label(RichText::new("See the pool General tab for the current HA state, and Pool > High Availability... to configure it.").color(Color32::GRAY));
+    ui.label(RichText::new("See the pool General tab for the current HA state, and Pool > High Availability... to configure it.").color(crate::ui::theme::map(Color32::GRAY)));
 }
 
 #[cfg(test)]

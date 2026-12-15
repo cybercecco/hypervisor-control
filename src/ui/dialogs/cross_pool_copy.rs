@@ -129,7 +129,7 @@ pub fn render_cross_copy_dialog(
                         "The VM and its disks MOVE to the destination pool and disappear from the source pool. \
                          A running VM keeps running during the move. No local temporary file is used.",
                     )
-                    .color(Color32::from_rgb(200, 60, 30)),
+                    .color(crate::ui::theme::rgb(200, 60, 30)),
                 );
             }
             if let Some(vm) = vm.filter(|_| !dialog.live_move) {
@@ -139,7 +139,7 @@ pub fn render_cross_copy_dialog(
                             "The VM is running: a temporary snapshot is exported (crash-consistent copy).\n\
                              The snapshot is deleted at the end. For an application-consistent copy shut the VM down first.",
                         )
-                        .color(Color32::from_rgb(190, 120, 0)),
+                        .color(crate::ui::theme::rgb(190, 120, 0)),
                     );
                 }
             }
@@ -154,12 +154,12 @@ pub fn render_cross_copy_dialog(
             let need = estimate + estimate / 20;
             let space_ok = dialog.live_move || match free {
                 Some(f) => {
-                    let col = if f >= need { Color32::from_rgb(30, 150, 60) } else { Color32::from_rgb(200, 40, 40) };
+                    let col = if f >= need { crate::ui::theme::rgb(30, 150, 60) } else { crate::ui::theme::rgb(200, 40, 40) };
                     ui.label(RichText::new(format!("Free space there: {} (needed ≈ {})", format_bytes(f), format_bytes(need))).color(col));
                     f >= need
                 }
                 None => {
-                    ui.label(RichText::new("Folder not found or not writable.").color(Color32::from_rgb(200, 40, 40)));
+                    ui.label(RichText::new("Folder not found or not writable.").color(crate::ui::theme::rgb(200, 40, 40)));
                     false
                 }
             };
@@ -182,7 +182,7 @@ pub fn render_cross_copy_dialog(
             if let Some(sr) = targets.iter().find(|s| s.opaque_ref == dialog.sr_ref) {
                 let free = sr.physical_size_bytes.saturating_sub(sr.physical_utilisation_bytes);
                 if free < estimate {
-                    ui.label(RichText::new("⚠ The destination SR may not have enough free space.").color(Color32::from_rgb(200, 60, 30)));
+                    ui.label(RichText::new("⚠ The destination SR may not have enough free space.").color(crate::ui::theme::rgb(200, 60, 30)));
                 }
             }
 
@@ -207,7 +207,7 @@ pub fn render_cross_copy_dialog(
             if !ready {
                 ui.label(
                     RichText::new("Both pools must be connected (demo data cannot be copied) and the temporary folder needs enough free space.")
-                        .color(Color32::from_rgb(200, 60, 30)),
+                        .color(crate::ui::theme::rgb(200, 60, 30)),
                 );
             }
             ui.horizontal(|ui| {
@@ -260,10 +260,10 @@ pub fn render_transfers_window(ctx: &egui::Context, transfers: &[SharedTransfer]
                 ui.label(RichText::new(format!("{}  ({} -> {})", s.vm_name, s.src_pool, s.dst_pool)).strong());
                 let elapsed = s.started.elapsed().as_secs();
                 let col = match s.phase {
-                    Phase::Done => Color32::from_rgb(30, 150, 60),
-                    Phase::Failed => Color32::from_rgb(200, 40, 40),
-                    Phase::Cancelled => Color32::GRAY,
-                    _ => Color32::from_rgb(0, 100, 190),
+                    Phase::Done => crate::ui::theme::rgb(30, 150, 60),
+                    Phase::Failed => crate::ui::theme::rgb(200, 40, 40),
+                    Phase::Cancelled => crate::ui::theme::map(Color32::GRAY),
+                    _ => crate::ui::theme::rgb(0, 100, 190),
                 };
                 ui.label(RichText::new(format!("{}  ·  {}m{:02}s", s.phase.label(), elapsed / 60, elapsed % 60)).color(col));
                 if s.phase == Phase::Migrating {
@@ -281,7 +281,7 @@ pub fn render_transfers_window(ctx: &egui::Context, transfers: &[SharedTransfer]
                     ui.label(RichText::new(&s.message).small());
                 }
                 for w in &s.warnings {
-                    ui.label(RichText::new(format!("⚠ {}", w)).small().color(Color32::from_rgb(190, 120, 0)));
+                    ui.label(RichText::new(format!("⚠ {}", w)).small().color(crate::ui::theme::rgb(190, 120, 0)));
                 }
                 ui.horizontal(|ui| {
                     if s.phase.is_finished() {

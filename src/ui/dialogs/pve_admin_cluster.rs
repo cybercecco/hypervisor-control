@@ -80,7 +80,7 @@ pub fn queries_mappings(ui: &ClusterUi) -> Vec<Query> {
 }
 
 fn hint(ui: &mut egui::Ui, t: &str) {
-    ui.label(RichText::new(t).small().color(Color32::GRAY));
+    ui.label(RichText::new(t).small().color(crate::ui::theme::map(Color32::GRAY)));
 }
 
 fn take<T>(r: Result<T, String>, d: &mut Option<String>) -> Option<T> {
@@ -171,7 +171,7 @@ pub fn ha(ui: &mut egui::Ui, d: &mut PveAdminDialog, state: &ClusterState, cache
         ui.label(RichText::new("HA rules (PVE 9)").strong());
         egui::Grid::new("pve_har").num_columns(5).striped(true).spacing([12.0, 3.0]).show(ui, |ui| {
             for (id, kind, res, nodes, off) in &rules {
-                ui.label(if *off { RichText::new(id).color(Color32::GRAY) } else { RichText::new(id) });
+                ui.label(if *off { RichText::new(id).color(crate::ui::theme::map(Color32::GRAY)) } else { RichText::new(id) });
                 ui.label(kind);
                 ui.label(res);
                 ui.label(nodes);
@@ -224,7 +224,7 @@ pub fn access(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &PveDataCache, o
                     }
                     ui.end_row();
                     for u in &users {
-                        ui.label(if u.enabled { RichText::new(&u.id) } else { RichText::new(format!("{} (disabled)", u.id)).color(Color32::GRAY) }).on_hover_text(&u.comment);
+                        ui.label(if u.enabled { RichText::new(&u.id) } else { RichText::new(format!("{} (disabled)", u.id)).color(crate::ui::theme::map(Color32::GRAY)) }).on_hover_text(&u.comment);
                         ui.label(format!("{} {}", u.name, u.email));
                         ui.label(&u.groups);
                         ui.label(if u.expire > 0 { fmt_unix(u.expire) } else { "never".into() });
@@ -518,7 +518,7 @@ pub fn notify(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &PveDataCache, o
     if !pending(ui, cache, &tk) {
         egui::Grid::new("pve_targets").num_columns(4).striped(true).spacing([12.0, 3.0]).show(ui, |ui| {
             for (name, kind, comment, off, builtin) in pc::parse_targets(cache.ok(&tk).unwrap_or(&Value::Null)) {
-                ui.label(if off { RichText::new(&name).color(Color32::GRAY) } else { RichText::new(&name) });
+                ui.label(if off { RichText::new(&name).color(crate::ui::theme::map(Color32::GRAY)) } else { RichText::new(&name) });
                 ui.label(&kind);
                 ui.label(&comment);
                 ui.horizontal(|ui| {
@@ -716,7 +716,7 @@ pub fn cluster_log(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &PveDataCac
                 continue;
             }
             let txt = RichText::new(line).monospace().size(11.0);
-            ui.label(if pri <= 3 { txt.color(Color32::from_rgb(200, 40, 40)) } else if pri == 4 { txt.color(Color32::from_rgb(190, 120, 0)) } else { txt });
+            ui.label(if pri <= 3 { txt.color(crate::ui::theme::rgb(200, 40, 40)) } else if pri == 4 { txt.color(crate::ui::theme::rgb(190, 120, 0)) } else { txt });
         }
     });
 }

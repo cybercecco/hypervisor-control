@@ -81,11 +81,11 @@ pub fn disks(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &PveDataCache, ou
                 ui.label(fmt_bytes(k.size));
                 ui.label(match k.health.as_str() {
                     "PASSED" | "OK" => green(&k.health),
-                    "" | "UNKNOWN" => RichText::new(if k.health.is_empty() { "—" } else { "UNKNOWN" }).color(Color32::GRAY),
+                    "" | "UNKNOWN" => RichText::new(if k.health.is_empty() { "—" } else { "UNKNOWN" }).color(crate::ui::theme::map(Color32::GRAY)),
                     other => red(other),
                 });
                 ui.label(k.wearout.map(|w| format!("{}%", w)).unwrap_or_else(|| "—".into()));
-                ui.label(if k.used.is_empty() { RichText::new("unused").color(Color32::from_rgb(0, 110, 200)) } else { RichText::new(&k.used) });
+                ui.label(if k.used.is_empty() { RichText::new("unused").color(crate::ui::theme::rgb(0, 110, 200)) } else { RichText::new(&k.used) });
                 ui.end_row();
             }
         });
@@ -243,7 +243,7 @@ pub fn system(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &PveDataCache, o
         let v = cache.ok(&sk).cloned().unwrap_or(Value::Null);
         let st = |k: &str| crate::pve::admin::st(&v, k);
         let status = st("status");
-        ui.label(if status == "active" { green(format!("active — {} {} (due {})", st("productname"), st("level"), st("nextduedate"))) } else { RichText::new(format!("{} {}", if status.is_empty() { "none" } else { &status }, st("message"))).color(Color32::GRAY) });
+        ui.label(if status == "active" { green(format!("active — {} {} (due {})", st("productname"), st("level"), st("nextduedate"))) } else { RichText::new(format!("{} {}", if status.is_empty() { "none" } else { &status }, st("message"))).color(crate::ui::theme::map(Color32::GRAY)) });
     }
     ui.separator();
     ui.label(RichText::new("/etc/hosts").strong());
@@ -267,7 +267,7 @@ pub fn system(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &PveDataCache, o
 pub fn network(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &PveDataCache, out: &mut Vec<XenCommand>) {
     let node = d.node.clone();
     let key = pn::q_network(&node).key;
-    ui.label(RichText::new("Changes stay pending until Apply (ifreload). The interfaces carrying the node address cannot be deleted here.").small().color(Color32::GRAY));
+    ui.label(RichText::new("Changes stay pending until Apply (ifreload). The interfaces carrying the node address cannot be deleted here.").small().color(crate::ui::theme::map(Color32::GRAY)));
     if pending(ui, cache, &key) {
         return;
     }
@@ -282,12 +282,12 @@ pub fn network(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &PveDataCache, 
             for i in &list {
                 ui.label(&i.name).on_hover_text(&i.comment);
                 ui.label(format!("{}{}", i.kind, if i.vlan_aware { " (VLAN aware)" } else { "" }));
-                ui.label(if i.active { green("yes") } else { RichText::new("no").color(Color32::GRAY) });
+                ui.label(if i.active { green("yes") } else { RichText::new("no").color(crate::ui::theme::map(Color32::GRAY)) });
                 ui.label(&i.cidr);
                 ui.label(&i.gateway);
                 ui.label(&i.ports);
                 if prot.contains(&i.name) {
-                    ui.label(RichText::new("🔒").color(Color32::GRAY)).on_hover_text("Management connection");
+                    ui.label(RichText::new("🔒").color(crate::ui::theme::map(Color32::GRAY))).on_hover_text("Management connection");
                 } else if matches!(i.kind.as_str(), "bridge" | "bond" | "vlan") && ui.small_button("🗑").clicked() {
                     match pn::delete_iface(&node, &i.name, &list) {
                         Ok(c) => d.confirm = Some((format!("Delete {} on {} (pending until Apply)? Guests using it lose the network.", i.name, node), c)),
@@ -382,7 +382,7 @@ pub fn bulk(ui: &mut egui::Ui, d: &mut PveAdminDialog, state: &ClusterState) {
         }
     });
     ui.add_space(6.0);
-    ui.label(RichText::new("HA maintenance mode of a node is only available from the node shell: ha-manager crm-command node-maintenance enable <node>.").small().color(Color32::GRAY));
+    ui.label(RichText::new("HA maintenance mode of a node is only available from the node shell: ha-manager crm-command node-maintenance enable <node>.").small().color(crate::ui::theme::map(Color32::GRAY)));
 }
 
 pub fn acme(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &PveDataCache, out: &mut Vec<XenCommand>) {
@@ -407,7 +407,7 @@ pub fn acme(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &PveDataCache, out
             out.push(XenCommand::PveCall(pn::acme_certificate(&node, true)));
         }
     });
-    ui.label(RichText::new("Accounts, plugins and domains are configured in the Proxmox web UI (Datacenter > ACME, Node > Certificates). pveproxy restarts with the new certificate: this console reconnects by itself.").small().color(Color32::GRAY));
+    ui.label(RichText::new("Accounts, plugins and domains are configured in the Proxmox web UI (Datacenter > ACME, Node > Certificates). pveproxy restarts with the new certificate: this console reconnects by itself.").small().color(crate::ui::theme::map(Color32::GRAY)));
 }
 
 pub fn tasks(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &PveDataCache, out: &mut Vec<XenCommand>) {
@@ -428,7 +428,7 @@ pub fn tasks(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &PveDataCache, ou
     ui.columns(2, |cols| {
         ScrollArea::vertical().id_salt("tasklist").max_height(400.0).show(&mut cols[0], |ui| {
             for t in &list {
-                let st = if t.end == 0 { RichText::new("running").color(Color32::from_rgb(0, 110, 200)) } else if t.status == "OK" { green("OK") } else { red(&t.status) };
+                let st = if t.end == 0 { RichText::new("running").color(crate::ui::theme::rgb(0, 110, 200)) } else if t.status == "OK" { green("OK") } else { red(&t.status) };
                 ui.horizontal(|ui| {
                     if ui.selectable_label(s.task_sel == t.upid, format!("{} {} {} {}", fmt_unix(t.start), t.node, t.kind, t.id)).on_hover_text(&t.user).clicked() {
                         s.task_sel = t.upid.clone();

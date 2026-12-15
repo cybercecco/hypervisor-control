@@ -85,7 +85,7 @@ pub fn render_pve_files(ctx: &egui::Context, d: &mut PveFilesDialog) -> PveFiles
         ui.label(
             RichText::new("Proxmox mounts the backup read-only (for a VM it starts a small helper VM on the node: the first listing can take a minute).")
                 .small()
-                .color(Color32::GRAY),
+                .color(crate::ui::theme::map(Color32::GRAY)),
         );
         ui.add_space(4.0);
 
@@ -118,7 +118,7 @@ pub fn render_pve_files(ctx: &egui::Context, d: &mut PveFilesDialog) -> PveFiles
             });
         }
         if let Some(e) = &d.error {
-            ui.colored_label(Color32::from_rgb(200, 40, 40), e);
+            ui.colored_label(crate::ui::theme::rgb(200, 40, 40), e);
         }
 
         ScrollArea::vertical().max_height(330.0).id_salt("pve_files_list").show(ui, |ui| {

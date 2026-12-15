@@ -47,7 +47,7 @@ fn pve_read_only_banner(ui: &mut egui::Ui) {
 }
 
 fn pve_banner(ui: &mut egui::Ui, text: &str) {
-    ui.label(RichText::new(text).small().color(Color32::from_rgb(190, 110, 0)));
+    ui.label(RichText::new(text).small().color(crate::ui::theme::rgb(190, 110, 0)));
     ui.add_space(4.0);
 }
 
@@ -154,56 +154,24 @@ fn main() {
 
     let mut app = XcpCenterApp::new(screenshot_path, initial_tab, initial_select, open_properties);
     app.show_about_dialog = open_about;
+    // Screenshot runs can show the dark theme without changing the saved setting
+    if app.screenshot_path.is_some() && std::env::var("IHC_THEME").as_deref() == Ok("dark") {
+        app.app_config.dark_theme = true;
+    }
 
     let _ = eframe::run_native(
         "inXpire Hypervisor Control",
         native_options,
         Box::new(|cc| {
-            setup_xcp_theme(&cc.egui_ctx);
+            setup_xcp_theme(&cc.egui_ctx, app.app_config.dark_theme);
             Ok(Box::new(app))
         }),
     );
 }
 
-fn setup_xcp_theme(ctx: &egui::Context) {
-    let mut visuals = egui::Visuals::light();
-
-    // Classic Windows / XenCenter light palette
-    visuals.window_fill = Color32::from_rgb(244, 246, 249);
-    visuals.panel_fill = Color32::from_rgb(240, 242, 246);
-    visuals.extreme_bg_color = Color32::WHITE;
-
-    visuals.window_stroke = Stroke::new(1.0_f32, Color32::from_rgb(205, 212, 220));
-
-    // Noninteractive controls
-    visuals.widgets.noninteractive.bg_fill = Color32::from_rgb(245, 247, 250);
-    visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(30, 36, 46));
-    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(218, 223, 230));
-
-    // Inactive buttons
-    visuals.widgets.inactive.bg_fill = Color32::from_rgb(238, 241, 245);
-    visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(35, 42, 54));
-    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(205, 212, 222));
-    visuals.widgets.inactive.rounding = Rounding::same(3.0);
-
-    // Hovered buttons
-    visuals.widgets.hovered.bg_fill = Color32::from_rgb(222, 238, 253);
-    visuals.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(0, 90, 180));
-    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(130, 185, 245));
-    visuals.widgets.hovered.rounding = Rounding::same(3.0);
-
-    // Active pressed buttons
-    visuals.widgets.active.bg_fill = Color32::from_rgb(196, 224, 252);
-    visuals.widgets.active.fg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(0, 70, 150));
-    visuals.widgets.active.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(0, 120, 215));
-    visuals.widgets.active.rounding = Rounding::same(3.0);
-
-    // Selection (inXpire brand blue)
-    visuals.selection.bg_fill = Color32::from_rgb(210, 226, 244);
-    visuals.selection.stroke = Stroke::new(1.0_f32, branding::BLUE);
-    visuals.hyperlink_color = branding::BLUE;
-
-    ctx.set_visuals(visuals);
+fn setup_xcp_theme(ctx: &egui::Context, dark: bool) {
+    ui::theme::set_dark(dark);
+    ctx.set_visuals(ui::theme::visuals(dark));
 }
 
 struct XcpCenterApp {
@@ -946,7 +914,7 @@ impl XcpCenterApp {
         }
         let mut close = false;
         egui::TopBottomPanel::top("update_banner")
-            .frame(egui::Frame::default().fill(Color32::from_rgb(232, 242, 253)).inner_margin(Margin::symmetric(10.0, 5.0)))
+            .frame(egui::Frame::default().fill(crate::ui::theme::rgb(232, 242, 253)).inner_margin(Margin::symmetric(10.0, 5.0)))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     match &st {
@@ -962,14 +930,14 @@ impl XcpCenterApp {
                             ui.label(format!("Downloading and installing version {}...", v));
                         }
                         U::Installed(v) => {
-                            ui.label(RichText::new(format!("⬆ Version {} is installed. Restart to use it.", v)).strong().color(Color32::from_rgb(20, 120, 50)));
+                            ui.label(RichText::new(format!("⬆ Version {} is installed. Restart to use it.", v)).strong().color(crate::ui::theme::rgb(20, 120, 50)));
                             if ui.button("🔄 Restart now").clicked() {
                                 updater::restart();
                             }
                         }
                         U::Manual(rel, why) => {
                             ui.label(RichText::new(format!("⬆ Version {} is available", rel.version)).strong().color(branding::BLUE));
-                            ui.label(RichText::new(format!("({})", why)).size(11.0).color(Color32::GRAY));
+                            ui.label(RichText::new(format!("({})", why)).size(11.0).color(crate::ui::theme::map(Color32::GRAY)));
                             if !rel.page.is_empty() && ui.button("Download page").clicked() {
                                 open_url(&rel.page);
                             }
@@ -978,7 +946,7 @@ impl XcpCenterApp {
                             }
                         }
                         U::Failed(e) => {
-                            ui.label(RichText::new(format!("⚠ {}", e)).color(Color32::from_rgb(190, 40, 40)));
+                            ui.label(RichText::new(format!("⚠ {}", e)).color(crate::ui::theme::rgb(190, 40, 40)));
                         }
                         U::Idle => {}
                     }
@@ -1237,7 +1205,7 @@ impl eframe::App for XcpCenterApp {
         ui::tabs::console::begin_frame();
 
         if self.frame_count == 1 {
-            setup_xcp_theme(ctx);
+            setup_xcp_theme(ctx, self.app_config.dark_theme);
         }
 
         // Ctrl+F: search field above the tree (not on the console tab: there the keys go to the guest)
@@ -1292,7 +1260,7 @@ impl eframe::App for XcpCenterApp {
 
         // 1. TOP MENU BAR
         egui::TopBottomPanel::top("menu_bar")
-            .frame(egui::Frame::default().fill(Color32::from_rgb(245, 246, 248)).inner_margin(Margin::symmetric(6.0, 3.0)))
+            .frame(egui::Frame::default().fill(crate::ui::theme::rgb(245, 246, 248)).inner_margin(Margin::symmetric(6.0, 3.0)))
             .show(ctx, |ui| {
                 egui::menu::bar(ui, |ui| {
                     // --- FILE MENU ---
@@ -1381,6 +1349,15 @@ impl eframe::App for XcpCenterApp {
                     // --- VIEW MENU ---
                     ui.menu_button("View", |ui| {
                         if ui.checkbox(&mut self.show_toolbar, "Show Toolbar").clicked() {
+                            ui.close_menu();
+                        }
+                        let mut dark = self.app_config.dark_theme;
+                        if ui.checkbox(&mut dark, "🌙 Dark theme").clicked() {
+                            self.app_config.dark_theme = dark;
+                            setup_xcp_theme(ui.ctx(), dark);
+                            if let Err(e) = self.app_config.save() {
+                                self.state.push_event(&chrono_now_string(), "ERROR", "config", format!("Theme not saved: {}", e));
+                            }
                             ui.close_menu();
                         }
                         ui.separator();
@@ -1481,7 +1458,7 @@ impl eframe::App for XcpCenterApp {
                             ui.close_menu();
                         }
                         ui.separator();
-                        if ui.add_enabled(!self.state.is_proxmox(), egui::Button::new(RichText::new("🗑 Make into Standalone Server / Remove Pool...").color(Color32::from_rgb(200, 30, 30)))).on_disabled_hover_text(crate::ui::PVE_NA).clicked() {
+                        if ui.add_enabled(!self.state.is_proxmox(), egui::Button::new(RichText::new("🗑 Make into Standalone Server / Remove Pool...").color(crate::ui::theme::rgb(200, 30, 30)))).on_disabled_hover_text(crate::ui::PVE_NA).clicked() {
                             self.confirm_delete_dialog = ConfirmDeleteDialog {
                                 is_open: true,
                                 kind: DeleteTargetKind::Pool,
@@ -1586,7 +1563,7 @@ impl eframe::App for XcpCenterApp {
                             if let Some(h) = self.state.hosts.iter().find(|host| &host.opaque_ref == h_ref) {
                                 let h_name = h.name_label.clone();
                                 let h_opaque = h_ref.clone();
-                                if ui.add_enabled(!self.state.is_proxmox(), egui::Button::new(RichText::new(format!("🗑 Remove Server '{}'...", h_name)).color(Color32::from_rgb(200, 30, 30)))).on_disabled_hover_text(crate::ui::PVE_NA).clicked() {
+                                if ui.add_enabled(!self.state.is_proxmox(), egui::Button::new(RichText::new(format!("🗑 Remove Server '{}'...", h_name)).color(crate::ui::theme::rgb(200, 30, 30)))).on_disabled_hover_text(crate::ui::PVE_NA).clicked() {
                                     self.confirm_delete_dialog = ConfirmDeleteDialog {
                                         is_open: true,
                                         kind: DeleteTargetKind::Host,
@@ -1755,7 +1732,7 @@ impl eframe::App for XcpCenterApp {
                             if let Some(vm) = self.state.vms.iter().find(|v| &v.opaque_ref == v_ref) {
                                 let v_name = vm.name_label.clone();
                                 let v_opaque = v_ref.clone();
-                                if ui.button(RichText::new(format!("🗑 Delete VM '{}'...", v_name)).color(Color32::from_rgb(200, 30, 30))).clicked() {
+                                if ui.button(RichText::new(format!("🗑 Delete VM '{}'...", v_name)).color(crate::ui::theme::rgb(200, 30, 30))).clicked() {
                                     self.confirm_delete_dialog = ConfirmDeleteDialog {
                                         is_open: true,
                                         kind: DeleteTargetKind::Vm,
@@ -1832,7 +1809,7 @@ impl eframe::App for XcpCenterApp {
                             }
                             ui.close_menu();
                         }
-                        if ui.add_enabled(!self.state.is_proxmox(), egui::Button::new(RichText::new("⚠ Destroy Storage Repository...").color(Color32::from_rgb(200, 30, 30)))).on_disabled_hover_text(crate::ui::PVE_NA).clicked() {
+                        if ui.add_enabled(!self.state.is_proxmox(), egui::Button::new(RichText::new("⚠ Destroy Storage Repository...").color(crate::ui::theme::rgb(200, 30, 30)))).on_disabled_hover_text(crate::ui::PVE_NA).clicked() {
                             if let Some(s) = &target_sr {
                                 if let Some(sr) = self.state.srs.iter().find(|sr| &sr.opaque_ref == s) {
                                     self.confirm_delete_dialog = ConfirmDeleteDialog {
@@ -1898,7 +1875,7 @@ impl eframe::App for XcpCenterApp {
                             ui.close_menu();
                         }
                         ui.separator();
-                        if ui.add_enabled(!self.state.is_proxmox(), egui::Button::new(RichText::new("🗑 Delete Custom Template...").color(Color32::from_rgb(200, 30, 30)))).on_disabled_hover_text(crate::ui::PVE_NA).clicked() {
+                        if ui.add_enabled(!self.state.is_proxmox(), egui::Button::new(RichText::new("🗑 Delete Custom Template...").color(crate::ui::theme::rgb(200, 30, 30)))).on_disabled_hover_text(crate::ui::PVE_NA).clicked() {
                             if let Some(vm) = self.state.vms.iter().find(|v| v.is_template) {
                                 self.confirm_delete_dialog = ConfirmDeleteDialog {
                                     is_open: true,
@@ -2015,6 +1992,17 @@ impl eframe::App for XcpCenterApp {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         branding::logo(ui, 18.0)
                             .on_hover_text(format!("{} — {}", branding::PRODUCT_NAME, branding::COMPANY));
+                        ui.add_space(6.0);
+                        // Theme switch: shows the theme a click goes to
+                        let dark = self.app_config.dark_theme;
+                        let (icon, tip) = if dark { ("☀", "Light theme") } else { ("🌙", "Dark theme") };
+                        if ui.add(egui::Button::new(RichText::new(icon).size(15.0)).frame(false)).on_hover_text(tip).clicked() {
+                            self.app_config.dark_theme = !dark;
+                            setup_xcp_theme(ui.ctx(), !dark);
+                            if let Err(e) = self.app_config.save() {
+                                self.state.push_event(&chrono_now_string(), "ERROR", "config", format!("Theme not saved: {}", e));
+                            }
+                        }
                     });
                 });
             });
@@ -2022,7 +2010,7 @@ impl eframe::App for XcpCenterApp {
         // 2. TOP TOOLBAR
         if self.show_toolbar {
             egui::TopBottomPanel::top("toolbar_panel")
-                .frame(egui::Frame::default().fill(Color32::from_rgb(240, 243, 246)).inner_margin(Margin::symmetric(8.0, 5.0)))
+                .frame(egui::Frame::default().fill(crate::ui::theme::rgb(240, 243, 246)).inner_margin(Margin::symmetric(8.0, 5.0)))
                 .show(ctx, |ui| {
                     let action = ui::toolbar::render_toolbar(ui, &self.state, &self.selected, self.multi_vms.many(self.active_slot_id));
 
@@ -2078,7 +2066,7 @@ impl eframe::App for XcpCenterApp {
 
         // 3. BOTTOM STATUS BAR
         egui::TopBottomPanel::bottom("status_bar_panel")
-            .frame(egui::Frame::default().fill(Color32::from_rgb(235, 238, 242)).inner_margin(Margin::symmetric(10.0, 4.0)))
+            .frame(egui::Frame::default().fill(crate::ui::theme::rgb(235, 238, 242)).inner_margin(Margin::symmetric(10.0, 4.0)))
             .show(ctx, |ui| {
                 ui::status_bar::render_status_bar(ui, &self.state);
             });
@@ -2100,7 +2088,7 @@ impl eframe::App for XcpCenterApp {
             .default_width(300.0)
             .min_width(tabs_min)
             .max_width(600.0)
-            .frame(egui::Frame::default().fill(Color32::WHITE).inner_margin(Margin::same(6.0)))
+            .frame(egui::Frame::default().fill(crate::ui::theme::map(Color32::WHITE)).inner_margin(Margin::same(6.0)))
             .show(ctx, |outer| {
                 // The tree is clipped to the panel instead of widening it: the
                 // separator can be dragged narrower than the longest name.
@@ -2112,10 +2100,10 @@ impl eframe::App for XcpCenterApp {
                 {
                     let (strip, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 24.0), egui::Sense::hover());
                     let band = egui::Rect::from_min_max(strip.min - egui::vec2(6.0, 6.0), egui::pos2(strip.max.x + 6.0, strip.max.y));
-                    let border = Color32::from_rgb(190, 198, 210);
+                    let border = crate::ui::theme::rgb(190, 198, 210);
                     // the band reaches into the panel margin (outside the clipped tree area)
                     let painter = egui::Painter::new(ui.ctx().clone(), ui.layer_id(), band);
-                    painter.rect_filled(band, 0.0, Color32::from_rgb(222, 226, 233));
+                    painter.rect_filled(band, 0.0, crate::ui::theme::rgb(222, 226, 233));
                     painter.hline(band.x_range(), band.max.y - 0.5, egui::Stroke::new(1.0_f32, border));
                     let mut x = strip.min.x + 2.0;
                     for (mode, text, tip) in [
@@ -2131,19 +2119,19 @@ impl eframe::App for XcpCenterApp {
                         let resp = ui.interact(r, egui::Id::new(("left_tab", text)), egui::Sense::click()).on_hover_text(tip);
                         let rounding = egui::Rounding { nw: 6.0, ne: 6.0, sw: 0.0, se: 0.0 };
                         let fill = if on {
-                            Color32::WHITE
+                            crate::ui::theme::map(Color32::WHITE)
                         } else if resp.hovered() {
-                            Color32::from_rgb(242, 244, 247)
+                            crate::ui::theme::rgb(242, 244, 247)
                         } else {
-                            Color32::from_rgb(234, 237, 241)
+                            crate::ui::theme::rgb(234, 237, 241)
                         };
                         let painter = egui::Painter::new(ui.ctx().clone(), ui.layer_id(), band);
                         painter.rect(r, rounding, fill, egui::Stroke::new(1.0_f32, border));
                         if on {
                             // open bottom edge: the tab continues into the panel
-                            painter.hline(r.x_range().shrink(1.0), r.max.y - 0.5, egui::Stroke::new(2.0_f32, Color32::WHITE));
+                            painter.hline(r.x_range().shrink(1.0), r.max.y - 0.5, egui::Stroke::new(2.0_f32, crate::ui::theme::map(Color32::WHITE)));
                         }
-                        let col = if on { Color32::from_rgb(0, 90, 180) } else { Color32::from_rgb(70, 80, 95) };
+                        let col = if on { crate::ui::theme::rgb(0, 90, 180) } else { crate::ui::theme::rgb(70, 80, 95) };
                         painter.text(r.center(), egui::Align2::CENTER_CENTER, text, font, col);
                         if resp.clicked() {
                             self.left_mode = mode;
@@ -2378,7 +2366,7 @@ impl eframe::App for XcpCenterApp {
 
         // 5. CENTRAL DETAIL TABS
         egui::CentralPanel::default()
-            .frame(egui::Frame::default().fill(Color32::from_rgb(250, 251, 253)).inner_margin(Margin::same(10.0)))
+            .frame(egui::Frame::default().fill(crate::ui::theme::rgb(250, 251, 253)).inner_margin(Margin::same(10.0)))
             .show(ctx, |ui| {
                 if self.left_mode == LeftMode::Remote {
                     let act = ui::remote::render_view(ui, &self.app_config.remotes, &mut self.remote);
@@ -2389,7 +2377,7 @@ impl eframe::App for XcpCenterApp {
                 if self.state.is_placeholder() && self.other_slots.is_empty() {
                     ui.add_space(120.0);
                     ui.vertical_centered(|ui| {
-                        ui.label(RichText::new("🔴 Disconnected").strong().size(20.0).color(Color32::from_rgb(210, 40, 40)));
+                        ui.label(RichText::new("🔴 Disconnected").strong().size(20.0).color(crate::ui::theme::rgb(210, 40, 40)));
                         ui.add_space(14.0);
                         if ui.button(RichText::new("🔌 Connect...").strong().size(15.0)).clicked() {
                             self.add_server_dialog.reset_new();
@@ -2418,15 +2406,15 @@ impl eframe::App for XcpCenterApp {
                         let is_active = self.active_tab == tab;
                         let (bg_color, text_color, border_stroke) = if is_active {
                             (
-                                Color32::WHITE,
-                                Color32::from_rgb(0, 102, 204),
-                                Stroke::new(1.0_f32, Color32::from_rgb(180, 195, 210)),
+                                crate::ui::theme::map(Color32::WHITE),
+                                crate::ui::theme::rgb(0, 102, 204),
+                                Stroke::new(1.0_f32, crate::ui::theme::rgb(180, 195, 210)),
                             )
                         } else {
                             (
-                                Color32::from_rgb(238, 241, 245),
-                                Color32::from_rgb(60, 70, 85),
-                                Stroke::new(1.0_f32, Color32::from_rgb(215, 222, 230)),
+                                crate::ui::theme::rgb(238, 241, 245),
+                                crate::ui::theme::rgb(60, 70, 85),
+                                Stroke::new(1.0_f32, crate::ui::theme::rgb(215, 222, 230)),
                             )
                         };
 
@@ -2451,7 +2439,7 @@ impl eframe::App for XcpCenterApp {
                 // Blue active tab indicator strip
                 ui.add_space(-1.0);
                 let (rect, _response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 2.0), egui::Sense::hover());
-                ui.painter().rect_filled(rect, 0.0, Color32::from_rgb(0, 120, 215));
+                ui.painter().rect_filled(rect, 0.0, crate::ui::theme::rgb(0, 120, 215));
                 ui.add_space(8.0);
 
                 // Render selected tab content
@@ -3736,7 +3724,7 @@ impl eframe::App for XcpCenterApp {
                     } else {
                         ui.label(RichText::new(format!("{} these {} VMs?", bp.title(), bp.vm_refs.len())).strong());
                         if bp.op.starts_with("force_") {
-                            ui.label(RichText::new("Forced: like pulling the power cord, unsaved data in the guests is lost.").color(Color32::from_rgb(190, 40, 40)));
+                            ui.label(RichText::new("Forced: like pulling the power cord, unsaved data in the guests is lost.").color(crate::ui::theme::rgb(190, 40, 40)));
                         }
                         egui::ScrollArea::vertical().max_height(180.0).show(ui, |ui| {
                             for n in &bp.names {
@@ -3744,7 +3732,7 @@ impl eframe::App for XcpCenterApp {
                             }
                         });
                         if bp.skipped > 0 {
-                            ui.label(RichText::new(format!("{} selected VMs are skipped: '{}' does not apply to their current state.", bp.skipped, bp.title())).size(11.0).color(Color32::GRAY));
+                            ui.label(RichText::new(format!("{} selected VMs are skipped: '{}' does not apply to their current state.", bp.skipped, bp.title())).size(11.0).color(crate::ui::theme::map(Color32::GRAY)));
                         }
                     }
                     ui.add_space(8.0);
@@ -3776,7 +3764,7 @@ impl eframe::App for XcpCenterApp {
                 .show(ctx, |ui| {
                     ui.label(RichText::new(format!("Move '{}' from {} to {}?", mv.vm_name, mv.from_name, mv.to_name)).strong());
                     ui.add_space(4.0);
-                    ui.label(RichText::new(mv.explanation()).size(11.5).color(Color32::from_rgb(80, 90, 100)));
+                    ui.label(RichText::new(mv.explanation()).size(11.5).color(crate::ui::theme::rgb(80, 90, 100)));
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
                         if ui.button(RichText::new("🚚 Move").strong()).clicked() {
@@ -3961,10 +3949,10 @@ impl eframe::App for XcpCenterApp {
                         ui.heading(branding::PRODUCT_NAME);
                         ui.label(RichText::new("XCP-ng / XenServer and Proxmox VE management console — Windows, Linux, macOS").strong().color(branding::BLUE));
                         ui.label(format!("Version {} (Rust / egui)", branding::VERSION));
-                        ui.label(RichText::new(format!("© {} — inspired by XCP-ng Center (BSD-2-Clause)", branding::COMPANY)).size(11.0).color(Color32::GRAY));
+                        ui.label(RichText::new(format!("© {} — inspired by XCP-ng Center (BSD-2-Clause)", branding::COMPANY)).size(11.0).color(crate::ui::theme::map(Color32::GRAY)));
                         ui.hyperlink_to("www.inxpire.it", branding::WEBSITE);
                         ui.add_space(6.0);
-                        ui.label(RichText::new("Thanks to").size(11.0).color(Color32::GRAY));
+                        ui.label(RichText::new("Thanks to").size(11.0).color(crate::ui::theme::map(Color32::GRAY)));
                         ui.horizontal_wrapped(|ui| {
                             ui.hyperlink_to("XCP-ng Center", "https://github.com/xcp-ng/xenadmin");
                             ui.label("·");
@@ -4001,9 +3989,9 @@ impl eframe::App for XcpCenterApp {
 
                         ui.label(RichText::new("Connection Status:").strong());
                         if self.state.connected {
-                            ui.colored_label(Color32::from_rgb(0, 150, 0), "Connected (Live XenAPI)");
+                            ui.colored_label(crate::ui::theme::rgb(0, 150, 0), "Connected (Live XenAPI)");
                         } else {
-                            ui.colored_label(Color32::from_rgb(200, 100, 0), "Disconnected");
+                            ui.colored_label(crate::ui::theme::rgb(200, 100, 0), "Disconnected");
                         }
                         ui.end_row();
 
@@ -4704,7 +4692,7 @@ mod screenshot_tests {
             .unwrap()
             .clone();
         assert_eq!(state.vm_badge_status(&vm_running), crate::model::VmBadgeStatus::OkRunning);
-        assert_eq!(state.vm_badge_status(&vm_running).color(), egui::Color32::from_rgb(46, 204, 113));
+        assert_eq!(state.vm_badge_status(&vm_running).color(), crate::ui::theme::rgb(46, 204, 113));
 
         // 2. Add an active snapshot task for this VM -> Turns Giallo (Transitioning)
         state.tasks.insert(0, crate::model::TaskRecord {
@@ -4718,18 +4706,18 @@ mod screenshot_tests {
         });
         assert!(state.is_vm_in_snapshot_or_migrating(&vm_running.opaque_ref, &vm_running.name_label));
         assert_eq!(state.vm_badge_status(&vm_running), crate::model::VmBadgeStatus::Transitioning);
-        assert_eq!(state.vm_badge_status(&vm_running).color(), egui::Color32::from_rgb(243, 156, 18));
+        assert_eq!(state.vm_badge_status(&vm_running).color(), crate::ui::theme::rgb(243, 156, 18));
 
         // 3. Halted VM -> Rosso (Halted)
         let vm_halted = state.vms.iter().find(|v| v.power_state == VmPowerState::Halted).unwrap().clone();
         assert_eq!(state.vm_badge_status(&vm_halted), crate::model::VmBadgeStatus::Halted);
-        assert_eq!(state.vm_badge_status(&vm_halted).color(), egui::Color32::from_rgb(231, 76, 60));
+        assert_eq!(state.vm_badge_status(&vm_halted).color(), crate::ui::theme::rgb(231, 76, 60));
 
         // 4. Suspended VM -> Giallo (Transitioning)
         let mut vm_suspended = vm_running.clone();
         vm_suspended.power_state = VmPowerState::Suspended;
         assert_eq!(state.vm_badge_status(&vm_suspended), crate::model::VmBadgeStatus::Transitioning);
-        assert_eq!(state.vm_badge_status(&vm_suspended).color(), egui::Color32::from_rgb(243, 156, 18));
+        assert_eq!(state.vm_badge_status(&vm_suspended).color(), crate::ui::theme::rgb(243, 156, 18));
 
         // 5. Add a live migration task -> Giallo (Transitioning)
         state.tasks.insert(0, crate::model::TaskRecord {

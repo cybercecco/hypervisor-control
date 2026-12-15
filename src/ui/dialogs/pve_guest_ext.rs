@@ -44,7 +44,7 @@ pub fn queries(d: &PveGuestDialog, running: bool) -> Vec<Query> {
 }
 
 fn hint(ui: &mut egui::Ui, t: &str) {
-    ui.label(RichText::new(t).small().color(Color32::GRAY));
+    ui.label(RichText::new(t).small().color(crate::ui::theme::map(Color32::GRAY)));
 }
 
 fn cfg_of<'a>(cache: &'a PveDataCache, d: &PveGuestDialog) -> Option<&'a Value> {
@@ -413,7 +413,7 @@ pub fn agent(ui: &mut egui::Ui, d: &mut PveGuestDialog, running: bool, cache: &m
                 ui.label(RichText::new(&s.out).monospace().size(11.0));
             }
             if !s.err.is_empty() {
-                ui.label(RichText::new(&s.err).monospace().size(11.0).color(Color32::from_rgb(200, 40, 40)));
+                ui.label(RichText::new(&s.err).monospace().size(11.0).color(crate::ui::theme::rgb(200, 40, 40)));
             }
         });
     }

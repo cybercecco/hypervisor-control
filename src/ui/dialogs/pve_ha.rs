@@ -37,7 +37,7 @@ pub fn render_pve_ha(ctx: &egui::Context, d: &mut PveHaDialog, state: &ClusterSt
     Window::new("🛡 Proxmox High Availability").open(&mut open).default_width(720.0).default_height(460.0).show(ctx, |ui| {
         ui.label("Guests managed by the Proxmox HA manager are restarted on another node if theirs fails (needs shared storage and a quorate cluster).");
         if state.pve.ha_groups.is_empty() {
-            ui.label(RichText::new("No HA groups defined: resources may run on any node.").small().color(Color32::GRAY));
+            ui.label(RichText::new("No HA groups defined: resources may run on any node.").small().color(crate::ui::theme::map(Color32::GRAY)));
         }
         ui.add_space(6.0);
         ScrollArea::vertical().max_height(380.0).show(ui, |ui| {

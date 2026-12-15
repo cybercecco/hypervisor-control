@@ -145,7 +145,7 @@ pub fn render_pve_job(ctx: &egui::Context, d: &mut PveJobDialog, state: &Cluster
             let pbs = is_pbs(state, &d.spec.storage);
             ui.label("Compression:");
             if pbs {
-                ui.label(RichText::new("handled by Proxmox Backup Server (zstd, deduplicated)").color(Color32::GRAY));
+                ui.label(RichText::new("handled by Proxmox Backup Server (zstd, deduplicated)").color(crate::ui::theme::map(Color32::GRAY)));
             } else {
                 ComboBox::from_id_salt("pve_job_comp").selected_text(&d.spec.compress).show_ui(ui, |ui| {
                     for (v, l) in [("zstd", "zstd (fast, good)"), ("lzo", "lzo (fastest)"), ("gzip", "gzip"), ("0", "none")] {
@@ -205,19 +205,19 @@ pub fn render_pve_job(ctx: &egui::Context, d: &mut PveJobDialog, state: &Cluster
             ui.label(
                 RichText::new("After each run Proxmox deletes the backups of these guests on this storage that fall outside the rule (0 = not used).")
                     .small()
-                    .color(Color32::from_rgb(190, 110, 0)),
+                    .color(crate::ui::theme::rgb(190, 110, 0)),
             );
             if is_pbs(state, &d.spec.storage) {
                 ui.label(
                     RichText::new("On Proxmox Backup Server a prune job of the datastore may also apply its own rule: the stricter one wins.")
                         .small()
-                        .color(Color32::GRAY),
+                        .color(crate::ui::theme::map(Color32::GRAY)),
                 );
             }
         }
 
         if let Some(e) = &d.error {
-            ui.colored_label(Color32::from_rgb(200, 40, 40), e);
+            ui.colored_label(crate::ui::theme::rgb(200, 40, 40), e);
         }
         ui.separator();
         ui.horizontal(|ui| {

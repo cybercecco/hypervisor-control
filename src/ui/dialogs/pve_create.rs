@@ -177,10 +177,10 @@ pub fn render_pve_create(ctx: &egui::Context, d: &mut PveCreateDialog, state: &C
         });
         ui.checkbox(&mut d.spec.start, "Start after creation");
         if d.spec.container {
-            ui.label(RichText::new("Unprivileged container, IPv4 by DHCP.").small().color(Color32::GRAY));
+            ui.label(RichText::new("Unprivileged container, IPv4 by DHCP.").small().color(crate::ui::theme::map(Color32::GRAY)));
         }
         if let Some(e) = &d.error {
-            ui.colored_label(Color32::from_rgb(200, 40, 40), e);
+            ui.colored_label(crate::ui::theme::rgb(200, 40, 40), e);
         }
         ui.separator();
         ui.horizontal(|ui| {

@@ -27,7 +27,7 @@ pub fn render_general_tab(ui: &mut Ui, state: &ClusterState, selected: &Selected
                     &state.pool.name_label,
                     &state.pool.name_description,
                     "Connected Pool",
-                    Color32::from_rgb(0, 102, 204),
+                    crate::ui::theme::rgb(0, 102, 204),
                     &pool_item,
                     &mut action,
                 );
@@ -53,9 +53,9 @@ pub fn render_general_tab(ui: &mut Ui, state: &ClusterState, selected: &Selected
                         };
                         prop_row(ui, "Managed Virtual Machines:", &total);
                         let in_remote = guests.iter().filter(|v| remotes.iter().any(|r| r.vm_uuid == state.vm_key(v))).count();
-                        ui.label(RichText::new("Remote:").strong().size(12.0).color(Color32::from_rgb(50, 60, 75)));
+                        ui.label(RichText::new("Remote:").strong().size(12.0).color(crate::ui::theme::rgb(50, 60, 75)));
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new(format!("{} of {} VMs in the Remote tab", in_remote, guests.len())).size(12.0).color(Color32::from_rgb(20, 25, 35)));
+                            ui.label(RichText::new(format!("{} of {} VMs in the Remote tab", in_remote, guests.len())).size(12.0).color(crate::ui::theme::rgb(20, 25, 35)));
                             ui.add_space(8.0);
                             let btn = ui
                                 .add_enabled(in_remote < guests.len(), egui::Button::new(RichText::new("⇄ Add all VMs to Remote").size(11.0)))
@@ -98,7 +98,7 @@ pub fn render_general_tab(ui: &mut Ui, state: &ClusterState, selected: &Selected
                         &host.name_label,
                         &host.name_description,
                         badge,
-                        Color32::from_rgb(0, 102, 204),
+                        crate::ui::theme::rgb(0, 102, 204),
                         &host_item,
                         &mut action,
                     );
@@ -125,10 +125,10 @@ pub fn render_general_tab(ui: &mut Ui, state: &ClusterState, selected: &Selected
             SelectedItem::Vm(vm_ref) => {
                 if let Some(vm) = state.vms.iter().find(|v| &v.opaque_ref == vm_ref) {
                     let (badge, badge_color) = match vm.power_state {
-                        VmPowerState::Running => ("Running", Color32::from_rgb(20, 160, 60)),
-                        VmPowerState::Halted => ("Halted", Color32::from_rgb(210, 45, 45)),
-                        VmPowerState::Suspended => ("Suspended", Color32::from_rgb(215, 155, 10)),
-                        VmPowerState::Paused => ("Paused", Color32::from_rgb(80, 130, 210)),
+                        VmPowerState::Running => ("Running", crate::ui::theme::rgb(20, 160, 60)),
+                        VmPowerState::Halted => ("Halted", crate::ui::theme::rgb(210, 45, 45)),
+                        VmPowerState::Suspended => ("Suspended", crate::ui::theme::rgb(215, 155, 10)),
+                        VmPowerState::Paused => ("Paused", crate::ui::theme::rgb(80, 130, 210)),
                     };
                     let vm_item = SelectedItem::Vm(vm.opaque_ref.clone());
                     render_header_card_with_color(
@@ -157,11 +157,11 @@ pub fn render_general_tab(ui: &mut Ui, state: &ClusterState, selected: &Selected
 
                             // Remote tab: where this VM is, or a button to add it
                             if !vm.is_template {
-                                ui.label(RichText::new("Remote:").strong().size(12.0).color(Color32::from_rgb(50, 60, 75)));
+                                ui.label(RichText::new("Remote:").strong().size(12.0).color(crate::ui::theme::rgb(50, 60, 75)));
                                 ui.horizontal(|ui| {
                                     match remotes.iter().find(|r| r.vm_uuid == state.vm_key(vm)) {
                                         Some(r) => {
-                                            ui.label(RichText::new(format!("{}  ({})", r.path_label(), r.protocol.label())).size(12.0).color(Color32::from_rgb(20, 25, 35)));
+                                            ui.label(RichText::new(format!("{}  ({})", r.path_label(), r.protocol.label())).size(12.0).color(crate::ui::theme::rgb(20, 25, 35)));
                                             ui.add_space(8.0);
                                             if ui.button(RichText::new("🖧 Open in Remote").size(11.0)).clicked() {
                                                 action = GeneralAction::OpenInRemote { remote_id: r.id.clone() };
@@ -181,13 +181,13 @@ pub fn render_general_tab(ui: &mut Ui, state: &ClusterState, selected: &Selected
                             }
 
                             // vCPU row with inline edit button
-                            ui.label(RichText::new("vCPU Count:").strong().size(12.0).color(Color32::from_rgb(50, 60, 75)));
+                            ui.label(RichText::new("vCPU Count:").strong().size(12.0).color(crate::ui::theme::rgb(50, 60, 75)));
                             ui.horizontal(|ui| {
-                                ui.label(RichText::new(format!("{} vCPUs", vm.vcpus)).strong().size(12.0).color(Color32::from_rgb(20, 25, 35)));
+                                ui.label(RichText::new(format!("{} vCPUs", vm.vcpus)).strong().size(12.0).color(crate::ui::theme::rgb(20, 25, 35)));
                                 ui.add_space(8.0);
-                                let edit_btn = egui::Button::new(RichText::new("✏ Modify vCPUs...").size(11.0).color(Color32::from_rgb(0, 102, 204)))
-                                    .fill(Color32::from_rgb(240, 245, 255))
-                                    .stroke(Stroke::new(1.0_f32, Color32::from_rgb(180, 210, 245)))
+                                let edit_btn = egui::Button::new(RichText::new("✏ Modify vCPUs...").size(11.0).color(crate::ui::theme::rgb(0, 102, 204)))
+                                    .fill(crate::ui::theme::rgb(240, 245, 255))
+                                    .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(180, 210, 245)))
                                     .rounding(Rounding::same(2.0));
                                 if ui.add(edit_btn).clicked() {
                                     action = GeneralAction::OpenProperties { target: vm_item.clone(), category: "CPU" };
@@ -227,7 +227,7 @@ pub fn render_general_tab(ui: &mut Ui, state: &ClusterState, selected: &Selected
                         &sr.name_label,
                         &sr.name_description,
                         &sr.sr_type,
-                        Color32::from_rgb(0, 102, 204),
+                        crate::ui::theme::rgb(0, 102, 204),
                         &sr_item,
                         &mut action,
                     );
@@ -257,7 +257,7 @@ pub fn render_general_tab(ui: &mut Ui, state: &ClusterState, selected: &Selected
                         &net.name_label,
                         &net.name_description,
                         &format!("Bridge: {}", net.bridge),
-                        Color32::from_rgb(0, 102, 204),
+                        crate::ui::theme::rgb(0, 102, 204),
                         &net_item,
                         &mut action,
                     );
@@ -296,28 +296,28 @@ fn render_header_card_with_color(
         ui.add_space(4.0);
         ui.vertical(|ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new(title).strong().size(18.0).color(Color32::from_rgb(20, 30, 45)));
+                ui.label(RichText::new(title).strong().size(18.0).color(crate::ui::theme::rgb(20, 30, 45)));
                 ui.add_space(8.0);
                 ui.label(
                     RichText::new(format!(" {} ", badge_text))
                         .size(11.0)
                         .strong()
-                        .color(Color32::WHITE)
+                        .color(crate::ui::theme::map(Color32::WHITE))
                         .background_color(badge_color),
                 );
             });
             if !desc.is_empty() {
-                ui.label(RichText::new(desc).size(12.0).color(Color32::from_rgb(90, 100, 115)));
+                ui.label(RichText::new(desc).size(12.0).color(crate::ui::theme::rgb(90, 100, 115)));
             }
         });
 
         // Top-right Properties button (as in XCP-ng Center and picture-5.png)
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let prop_btn = egui::Button::new(
-                RichText::new("⚙ Properties...").strong().color(Color32::from_rgb(20, 30, 45)),
+                RichText::new("⚙ Properties...").strong().color(crate::ui::theme::rgb(20, 30, 45)),
             )
-            .fill(Color32::from_rgb(238, 243, 250))
-            .stroke(Stroke::new(1.0_f32, Color32::from_rgb(175, 195, 220)))
+            .fill(crate::ui::theme::rgb(238, 243, 250))
+            .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(175, 195, 220)))
             .rounding(Rounding::same(3.0));
 
             if ui.add_sized([115.0, 26.0], prop_btn).on_hover_text("Open properties dialog to modify CPU, memory, name, description and settings").clicked() {
@@ -337,9 +337,9 @@ fn render_section_title(
     ui.add_space(6.0);
     ui.horizontal(|ui| {
         let (rect, _) = ui.allocate_exact_size(egui::vec2(4.0, 16.0), egui::Sense::hover());
-        ui.painter().rect_filled(rect, 1.0, Color32::from_rgb(0, 120, 215));
+        ui.painter().rect_filled(rect, 1.0, crate::ui::theme::rgb(0, 120, 215));
         ui.add_space(4.0);
-        ui.label(RichText::new(title).strong().size(13.5).color(Color32::from_rgb(30, 45, 65)));
+        ui.label(RichText::new(title).strong().size(13.5).color(crate::ui::theme::rgb(30, 45, 65)));
 
         if let Some((btn_label, item, cat)) = action_btn {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -355,26 +355,26 @@ fn render_section_title(
 }
 
 fn prop_row(ui: &mut Ui, label: &str, val: &str) {
-    ui.label(RichText::new(label).strong().size(12.0).color(Color32::from_rgb(50, 60, 75)));
-    ui.label(RichText::new(val).size(12.0).color(Color32::from_rgb(20, 25, 35)));
+    ui.label(RichText::new(label).strong().size(12.0).color(crate::ui::theme::rgb(50, 60, 75)));
+    ui.label(RichText::new(val).size(12.0).color(crate::ui::theme::rgb(20, 25, 35)));
     ui.end_row();
 }
 
 /// "Tags:" grid row: one chip per tag (✕ removes it) and a field to add one.
 /// Not `editable` (Proxmox objects other than guests): the tags, or "—".
 fn tags_row(ui: &mut Ui, item: &SelectedItem, tags: &[String], editable: bool, action: &mut GeneralAction) {
-    ui.label(RichText::new("Tags:").strong().size(12.0).color(Color32::from_rgb(50, 60, 75)));
+    ui.label(RichText::new("Tags:").strong().size(12.0).color(crate::ui::theme::rgb(50, 60, 75)));
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         if tags.is_empty() && !editable {
-            ui.label(RichText::new("—").size(12.0).color(Color32::GRAY));
+            ui.label(RichText::new("—").size(12.0).color(crate::ui::theme::map(Color32::GRAY)));
         }
         for t in tags {
             ui.label(
                 RichText::new(format!(" 🏷 {} ", t))
                     .size(11.5)
-                    .color(Color32::from_rgb(0, 80, 160))
-                    .background_color(Color32::from_rgb(225, 238, 252)),
+                    .color(crate::ui::theme::rgb(0, 80, 160))
+                    .background_color(crate::ui::theme::rgb(225, 238, 252)),
             );
             if editable && ui.small_button("✕").on_hover_text(format!("Remove tag '{}'", t)).clicked() {
                 *action = GeneralAction::Tag { target: item.clone(), tag: t.clone(), add: false };

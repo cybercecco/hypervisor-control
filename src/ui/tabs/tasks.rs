@@ -11,7 +11,7 @@ pub fn render_tasks_tab(ui: &mut Ui, state: &ClusterState) -> TasksAction {
     let mut action = TasksAction::None;
 
     ScrollArea::vertical().show(ui, |ui| {
-        ui.heading(RichText::new("XenAPI Active & Recent Tasks").size(15.0).color(Color32::from_rgb(25, 35, 50)));
+        ui.heading(RichText::new("XenAPI Active & Recent Tasks").size(15.0).color(crate::ui::theme::rgb(25, 35, 50)));
         ui.add_space(4.0);
         ui.separator();
         ui.add_space(8.0);
@@ -21,13 +21,13 @@ pub fn render_tasks_tab(ui: &mut Ui, state: &ClusterState) -> TasksAction {
             .spacing([18.0, 8.0])
             .striped(true)
             .show(ui, |ui| {
-                ui.label(RichText::new("Task Name").strong().color(Color32::from_rgb(40, 50, 65)));
-                ui.label(RichText::new("Description").strong().color(Color32::from_rgb(40, 50, 65)));
-                ui.label(RichText::new("Status").strong().color(Color32::from_rgb(40, 50, 65)));
-                ui.label(RichText::new("Progress").strong().color(Color32::from_rgb(40, 50, 65)));
-                ui.label(RichText::new("Started").strong().color(Color32::from_rgb(40, 50, 65)));
-                ui.label(RichText::new("Estimated end").strong().color(Color32::from_rgb(40, 50, 65)));
-                ui.label(RichText::new("Action").strong().color(Color32::from_rgb(40, 50, 65)));
+                ui.label(RichText::new("Task Name").strong().color(crate::ui::theme::rgb(40, 50, 65)));
+                ui.label(RichText::new("Description").strong().color(crate::ui::theme::rgb(40, 50, 65)));
+                ui.label(RichText::new("Status").strong().color(crate::ui::theme::rgb(40, 50, 65)));
+                ui.label(RichText::new("Progress").strong().color(crate::ui::theme::rgb(40, 50, 65)));
+                ui.label(RichText::new("Started").strong().color(crate::ui::theme::rgb(40, 50, 65)));
+                ui.label(RichText::new("Estimated end").strong().color(crate::ui::theme::rgb(40, 50, 65)));
+                ui.label(RichText::new("Action").strong().color(crate::ui::theme::rgb(40, 50, 65)));
                 ui.end_row();
 
                 for task in &state.tasks {
@@ -35,10 +35,10 @@ pub fn render_tasks_tab(ui: &mut Ui, state: &ClusterState) -> TasksAction {
                     ui.label(&task.name_description);
 
                     let (status_text, status_color) = match task.status {
-                        TaskStatus::Success => ("Success", Color32::from_rgb(20, 160, 60)),
-                        TaskStatus::Failure => ("Failure", Color32::from_rgb(210, 45, 45)),
-                        TaskStatus::Pending => ("Running", Color32::from_rgb(0, 102, 204)),
-                        TaskStatus::Cancelled => ("Cancelled", Color32::GRAY),
+                        TaskStatus::Success => ("Success", crate::ui::theme::rgb(20, 160, 60)),
+                        TaskStatus::Failure => ("Failure", crate::ui::theme::rgb(210, 45, 45)),
+                        TaskStatus::Pending => ("Running", crate::ui::theme::rgb(0, 102, 204)),
+                        TaskStatus::Cancelled => ("Cancelled", crate::ui::theme::map(Color32::GRAY)),
                     };
                     ui.colored_label(status_color, status_text);
 
@@ -56,7 +56,7 @@ pub fn render_tasks_tab(ui: &mut Ui, state: &ClusterState) -> TasksAction {
                         // Estimated from elapsed time and progress, like Xen Orchestra
                         match task.eta_from(now) {
                             Some(s) => ui.label(format!("in {}", crate::model::human_duration(s))),
-                            None => ui.label(RichText::new("—").color(Color32::GRAY)),
+                            None => ui.label(RichText::new("—").color(crate::ui::theme::map(Color32::GRAY))),
                         };
                         if ui.button("❌ Cancel").clicked() {
                             action = TasksAction::CancelTask(task.opaque_ref.clone());
