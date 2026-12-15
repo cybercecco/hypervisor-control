@@ -926,11 +926,15 @@ fn render_vm_row(
                                             }
                                         } else if let Some((_, vmid)) = crate::pve::map::parse_vm_ref(&vm.opaque_ref).filter(|_| !vm.is_template) {
                                             // Proxmox: last vzdump task of the guest
-                                            let (col, tip) = match state.pve.last_backup_of(vmid) {
-                                                Some(r) if r.running => (Color32::from_rgb(0, 110, 200), format!("Backup running since {}", crate::pve::map::fmt_unix(r.starttime))),
-                                                Some(r) if r.status == "OK" => (Color32::from_rgb(30, 150, 60), format!("Backup OK — {}", crate::pve::map::fmt_unix(r.starttime))),
-                                                Some(r) => (Color32::from_rgb(200, 40, 40), format!("Backup failed — {}\n{}", crate::pve::map::fmt_unix(r.starttime), r.status)),
-                                                None => (Color32::from_gray(190), "No backup task in the recent cluster log".to_string()),
+                                            use crate::pve::extra::BackupShield as B;
+                                            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+                                            let on = |s: &Option<String>| s.as_ref().map(|s| format!(" on {}", s)).unwrap_or_default();
+                                            let (col, tip) = match state.pve.backup_shield(vmid, now) {
+                                                B::Running(t) => (Color32::from_rgb(0, 110, 200), format!("Backup running since {}", crate::pve::map::fmt_unix(t))),
+                                                B::Ok(t, s) => (Color32::from_rgb(30, 150, 60), format!("Backup OK — {}{}", crate::pve::map::fmt_unix(t), on(&s))),
+                                                B::Stale(t, s) => (Color32::from_rgb(230, 140, 0), format!("Last backup {}{} — older than {} hours", crate::pve::map::fmt_unix(t), on(&s), crate::pve::extra::STALE_BACKUP_SECS / 3600)),
+                                                B::Failed(t, why) => (Color32::from_rgb(200, 40, 40), format!("Backup failed — {}\n{}", crate::pve::map::fmt_unix(t), why)),
+                                                B::None => (Color32::from_gray(190), "No backup found (tasks and archives)".to_string()),
                                             };
                                             ui.label(RichText::new("🛡").size(11.0).color(col)).on_hover_text(tip);
                                         }

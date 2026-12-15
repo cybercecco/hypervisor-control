@@ -129,6 +129,11 @@ fn known_hosts_path() -> PathBuf {
 #[cfg(test)]
 static TEST_KNOWN_HOSTS: Mutex<Option<PathBuf>> = Mutex::new(None);
 
+#[cfg(test)]
+pub(crate) fn set_test_known_hosts(p: Option<PathBuf>) {
+    *TEST_KNOWN_HOSTS.lock().unwrap_or_else(|e| e.into_inner()) = p;
+}
+
 /// Pinned fingerprints. A missing file is an empty list; an unreadable or
 /// corrupted one is an error (and is kept aside), never silently replaced:
 /// losing the pins would make every host "new" and trusted again.
@@ -163,7 +168,7 @@ fn fingerprint(der: &[u8]) -> String {
 }
 
 /// Check (or record on first use) the certificate fingerprint for `host:port`.
-fn verify_pin(host: &str, port: u16, der: &[u8]) -> Result<(), String> {
+pub(crate) fn verify_pin(host: &str, port: u16, der: &[u8]) -> Result<(), String> {
     let _guard = PIN_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let key = format!("{}:{}", host.to_ascii_lowercase(), port);
     let fp = fingerprint(der);

@@ -1,6 +1,6 @@
 [package]
 name = "inxpire_xcp_control"
-version = "0.9.28"
+version = "0.9.29"
 edition = "2021"
 license = "BSD-2-Clause"
 description = "inXpire Hypervisor Control - management console for XCP-ng / XenServer pools and Proxmox VE clusters"
@@ -32,6 +32,15 @@ tungstenite = { version = "0.24", default-features = false, features = ["handsha
 keyring = { version = "3", features = ["apple-native", "windows-native", "async-secret-service", "tokio", "crypto-rust"] }
 des = "0.8"
 argon2 = "0.5"
+# Remote Desktop inside the console tab (src/rdp). TLS for RDP is rustls with
+# the ring provider (no C toolchain like aws-lc), so a self-signed certificate
+# can be pinned; tokio-tungstenite only needs a TLS feature to compile the
+# client's (unused) websocket gateway path.
+ironrdp-client = { version = "0.2", default-features = false }
+ironrdp-tls = { version = "0.3", features = ["rustls-ring"] }
+ironrdp = { version = "0.18", features = ["pdu", "connector"] }
+tokio = { version = "1", features = ["rt", "sync", "time"] }
+tokio-tungstenite = { version = "0.29", default-features = false, features = ["native-tls"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.52", features = [

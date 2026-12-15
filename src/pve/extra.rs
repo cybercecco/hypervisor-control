@@ -230,6 +230,47 @@ impl Extra {
     pub fn last_backup_of(&self, vmid: u64) -> Option<&BackupRun> {
         self.last_backup.iter().filter(|r| r.vmid == vmid).max_by_key(|r| r.starttime)
     }
+
+    /// Backup state of a guest for the tree shield. A job that covers several
+    /// guests logs one task without guest id, so the newest archive of the guest
+    /// counts too (what the Backups tab lists).
+    pub fn backup_shield(&self, vmid: u64, now: u64) -> BackupShield {
+        let task = self.last_backup_of(vmid);
+        let archive = self.backups_of(vmid).into_iter().next();
+        if let Some(t) = task.filter(|t| t.running) {
+            return BackupShield::Running(t.starttime);
+        }
+        let archive_time = archive.map(|a| a.ctime).unwrap_or(0);
+        if let Some(t) = task.filter(|t| t.status != "OK" && t.starttime >= archive_time) {
+            return BackupShield::Failed(t.starttime, t.status.clone());
+        }
+        let task_ok = task.filter(|t| t.status == "OK").map(|t| t.starttime).unwrap_or(0);
+        let (when, storage) = if archive_time >= task_ok {
+            (archive_time, archive.map(|a| a.storage.clone()))
+        } else {
+            (task_ok, None)
+        };
+        if when == 0 {
+            BackupShield::None
+        } else if now.saturating_sub(when) <= STALE_BACKUP_SECS {
+            BackupShield::Ok(when, storage)
+        } else {
+            BackupShield::Stale(when, storage)
+        }
+    }
+}
+
+/// A last backup older than this shows as stale (orange).
+pub const STALE_BACKUP_SECS: u64 = 48 * 3600;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BackupShield {
+    Running(u64),
+    /// Time of the newest backup, storage of its archive when known
+    Ok(u64, Option<String>),
+    Stale(u64, Option<String>),
+    Failed(u64, String),
+    None,
 }
 
 /// New guest settings (New VM dialog on a Proxmox cluster).
@@ -272,5 +313,35 @@ mod tests {
         assert!(e[0].is_dir() && e[1].is_dir());
         assert_eq!(e[2].name, "z.txt");
         assert!(!e[2].is_dir());
+    }
+}
+
+#[cfg(test)]
+mod shield_tests {
+    use super::*;
+
+    fn arch(vmid: u64, ctime: u64) -> Volume {
+        Volume { vmid, ctime, storage: "PBS".into(), ..Default::default() }
+    }
+    fn run(vmid: u64, starttime: u64, status: &str, running: bool) -> BackupRun {
+        BackupRun { vmid, starttime, status: status.into(), running }
+    }
+
+    #[test]
+    fn shield_uses_archives_when_the_job_task_has_no_guest_id() {
+        let now = 1_000_000;
+        let mut x = Extra::default();
+        assert_eq!(x.backup_shield(100, now), BackupShield::None);
+        x.backups.push(arch(100, now - 3600));
+        assert_eq!(x.backup_shield(100, now), BackupShield::Ok(now - 3600, Some("PBS".into())));
+        x.backups = vec![arch(100, now - 5 * 86400)];
+        assert!(matches!(x.backup_shield(100, now), BackupShield::Stale(..)));
+        // a failed task newer than the last archive wins; an older one does not
+        x.last_backup = vec![run(100, now - 60, "ERROR: boom", false)];
+        assert!(matches!(x.backup_shield(100, now), BackupShield::Failed(..)));
+        x.backups = vec![arch(100, now - 30)];
+        assert!(matches!(x.backup_shield(100, now), BackupShield::Ok(..)));
+        x.last_backup = vec![run(100, now - 10, "", true)];
+        assert_eq!(x.backup_shield(100, now), BackupShield::Running(now - 10));
     }
 }

@@ -15,6 +15,7 @@ mod sync;
 mod cloud;
 mod sync_ui;
 pub mod vnc;
+mod rdp;
 
 use std::path::PathBuf;
 use config::{AppConfig, ServerConnectionConfig};
@@ -233,6 +234,8 @@ struct XcpCenterApp {
     screenshot_path: Option<PathBuf>,
     frame_count: u32,
     console_manager: ui::tabs::console::ConsoleManager,
+    /// The window is fullscreen for a console (to restore it when that ends)
+    console_fullscreen: bool,
     app_config: AppConfig,
     // Dialogs
     add_server_dialog: AddServerDialog,
@@ -325,6 +328,7 @@ impl XcpCenterApp {
             screenshot_path,
             frame_count: 0,
             console_manager: ui::tabs::console::ConsoleManager::default(),
+            console_fullscreen: false,
             app_config,
             add_server_dialog,
             new_vm_dialog: NewVmDialog::default(),
@@ -347,6 +351,8 @@ impl XcpCenterApp {
             sync_rt: Default::default(),
             sync_dialog: Default::default(),
         };
+
+        app.console_manager.rdp_logins = app.app_config.rdp_logins.iter().map(|l| (l.vm_uuid.clone(), l.clone())).collect();
 
         // New installation: nothing saved yet, ask for the first pool right away.
         if app.app_config.servers.is_empty() && !cfg!(test) {
@@ -627,6 +633,115 @@ impl XcpCenterApp {
     }
 
     /// Banner with the self-update state (only when there is something to say).
+    /// Act on what the console tab asked for (normal layout and fullscreen).
+    fn handle_console_action(&mut self, ctx: &egui::Context, con_act: ui::tabs::console::ConsoleAction) {
+        match con_act {
+            ui::tabs::console::ConsoleAction::SendCad(vm_ref) => {
+                self.state.events.insert(0, SystemEvent {
+                    timestamp: chrono_now_string(),
+                    level: "INFO",
+                    source: "VM.send_sysrq".into(),
+                    description: format!("Sending Ctrl+Alt+Del to VM {}", vm_ref),
+                });
+                self.xen_client.send(XenCommand::SendCad { vm_ref });
+            }
+            ui::tabs::console::ConsoleAction::EjectCd(vm_ref) => {
+                self.state.events.insert(0, SystemEvent {
+                    timestamp: chrono_now_string(),
+                    level: "INFO",
+                    source: "VBD.eject".into(),
+                    description: format!("Ejected virtual CD/DVD from VM {}", vm_ref),
+                });
+            }
+            ui::tabs::console::ConsoleAction::OpenWebConsole(url) => {
+                self.state.events.insert(0, SystemEvent {
+                    timestamp: chrono_now_string(),
+                    level: "INFO",
+                    source: "Console.open".into(),
+                    description: format!("Opening console: {}", url),
+                });
+                if let Err(e) = launch::open_url(&url) {
+                    self.state.events.insert(0, SystemEvent {
+                        timestamp: chrono_now_string(),
+                        level: "ERROR",
+                        source: "Console.open".into(),
+                        description: e,
+                    });
+                }
+            }
+            ui::tabs::console::ConsoleAction::LaunchRdp(ip) => {
+                self.state.events.insert(0, SystemEvent {
+                    timestamp: chrono_now_string(),
+                    level: "INFO",
+                    source: "RDP.launch".into(),
+                    description: format!("Launching Remote Desktop to {}", ip),
+                });
+                if let Err(e) = launch::rdp(&ip) {
+                    self.state.events.insert(0, SystemEvent {
+                        timestamp: chrono_now_string(),
+                        level: "ERROR",
+                        source: "RDP.launch".into(),
+                        description: e,
+                    });
+                }
+            }
+            ui::tabs::console::ConsoleAction::LaunchSsh(ip) => {
+                self.state.events.insert(0, SystemEvent {
+                    timestamp: chrono_now_string(),
+                    level: "INFO",
+                    source: "SSH.launch".into(),
+                    description: format!("Launching SSH terminal to {}", ip),
+                });
+                if let Err(e) = launch::ssh("root", &ip) {
+                    self.state.events.insert(0, SystemEvent {
+                        timestamp: chrono_now_string(),
+                        level: "ERROR",
+                        source: "SSH.launch".into(),
+                        description: e,
+                    });
+                }
+            }
+            ui::tabs::console::ConsoleAction::StartVm(vm_ref) => {
+                self.state.events.insert(0, SystemEvent {
+                    timestamp: chrono_now_string(),
+                    level: "INFO",
+                    source: "VM.start".into(),
+                    description: format!("Starting VM {}", vm_ref),
+                });
+                self.xen_client.send(XenCommand::VmPower {
+                    vm_ref,
+                    action: "start".into(),
+                });
+            }
+            ui::tabs::console::ConsoleAction::CopyText(txt) => {
+                ctx.output_mut(|o| o.copied_text = txt);
+            }
+            ui::tabs::console::ConsoleAction::TrustCert { key, fingerprint } => {
+                // The dialog is part of the normal window: leave fullscreen first.
+                self.console_manager.clear_fullscreen();
+                self.trust_dialog.open(CONSOLE_TRUST_SLOT, key, fingerprint);
+            }
+            ui::tabs::console::ConsoleAction::SaveRdpLogin(login) => {
+                self.console_manager.rdp_logins.insert(login.vm_uuid.clone(), login.clone());
+                let who = if login.domain.is_empty() { login.username.clone() } else { format!("{}\\{}", login.domain, login.username) };
+                self.app_config.rdp_logins.retain(|l| l.vm_uuid != login.vm_uuid);
+                self.app_config.rdp_logins.push(login);
+                match self.app_config.save() {
+                    Ok(_) => self.state.push_event(&chrono_now_string(), "INFO", "RDP", format!("Remote Desktop login '{}' remembered on this PC (encrypted)", who)),
+                    Err(e) => self.state.push_event(&chrono_now_string(), "ERROR", "RDP", format!("Remote Desktop login not saved: {}", e)),
+                }
+            }
+            ui::tabs::console::ConsoleAction::ForgetRdpLogin(vm_uuid) => {
+                self.console_manager.rdp_logins.remove(&vm_uuid);
+                self.app_config.rdp_logins.retain(|l| l.vm_uuid != vm_uuid);
+                if let Err(e) = self.app_config.save() {
+                    self.state.push_event(&chrono_now_string(), "ERROR", "RDP", format!("Cannot update the configuration: {}", e));
+                }
+            }
+            ui::tabs::console::ConsoleAction::None => {}
+        }
+    }
+
     fn render_update_banner(&mut self, ctx: &egui::Context) {
         let st = self.update.lock().map(|s| s.clone()).unwrap_or(updater::UpdateState::Idle);
         use updater::UpdateState as U;
@@ -956,6 +1071,22 @@ impl eframe::App for XcpCenterApp {
         // Ensure continuous repainting when taking a screenshot
         if self.screenshot_path.is_some() {
             ctx.request_repaint();
+        }
+
+        // Console fullscreen: the window shows only the console screen.
+        let console_full = self.active_tab == DetailTab::Console && self.console_manager.fullscreen_active();
+        if console_full != self.console_fullscreen {
+            self.console_fullscreen = console_full;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(console_full));
+        }
+        if console_full {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::default().fill(Color32::BLACK).inner_margin(Margin::same(0.0)))
+                .show(ctx, |ui| {
+                    let act = ui::tabs::console::render_console_tab(ui, &self.state, &self.selected, &mut self.console_manager);
+                    self.handle_console_action(ui.ctx(), act);
+                });
+            return;
         }
 
         // 1. TOP MENU BAR
@@ -2787,92 +2918,7 @@ impl eframe::App for XcpCenterApp {
                     }
                     DetailTab::Console => {
                         let con_act = ui::tabs::console::render_console_tab(ui, &self.state, &self.selected, &mut self.console_manager);
-                        match con_act {
-                            ui::tabs::console::ConsoleAction::SendCad(vm_ref) => {
-                                self.state.events.insert(0, SystemEvent {
-                                    timestamp: chrono_now_string(),
-                                    level: "INFO",
-                                    source: "VM.send_sysrq".into(),
-                                    description: format!("Sending Ctrl+Alt+Del to VM {}", vm_ref),
-                                });
-                                self.xen_client.send(XenCommand::SendCad { vm_ref });
-                            }
-                            ui::tabs::console::ConsoleAction::EjectCd(vm_ref) => {
-                                self.state.events.insert(0, SystemEvent {
-                                    timestamp: chrono_now_string(),
-                                    level: "INFO",
-                                    source: "VBD.eject".into(),
-                                    description: format!("Ejected virtual CD/DVD from VM {}", vm_ref),
-                                });
-                            }
-                            ui::tabs::console::ConsoleAction::OpenWebConsole(url) => {
-                                self.state.events.insert(0, SystemEvent {
-                                    timestamp: chrono_now_string(),
-                                    level: "INFO",
-                                    source: "Console.open".into(),
-                                    description: format!("Opening console: {}", url),
-                                });
-                                if let Err(e) = launch::open_url(&url) {
-                                    self.state.events.insert(0, SystemEvent {
-                                        timestamp: chrono_now_string(),
-                                        level: "ERROR",
-                                        source: "Console.open".into(),
-                                        description: e,
-                                    });
-                                }
-                            }
-                            ui::tabs::console::ConsoleAction::LaunchRdp(ip) => {
-                                self.state.events.insert(0, SystemEvent {
-                                    timestamp: chrono_now_string(),
-                                    level: "INFO",
-                                    source: "RDP.launch".into(),
-                                    description: format!("Launching Remote Desktop to {}", ip),
-                                });
-                                if let Err(e) = launch::rdp(&ip) {
-                                    self.state.events.insert(0, SystemEvent {
-                                        timestamp: chrono_now_string(),
-                                        level: "ERROR",
-                                        source: "RDP.launch".into(),
-                                        description: e,
-                                    });
-                                }
-                            }
-                            ui::tabs::console::ConsoleAction::LaunchSsh(ip) => {
-                                self.state.events.insert(0, SystemEvent {
-                                    timestamp: chrono_now_string(),
-                                    level: "INFO",
-                                    source: "SSH.launch".into(),
-                                    description: format!("Launching SSH terminal to {}", ip),
-                                });
-                                if let Err(e) = launch::ssh("root", &ip) {
-                                    self.state.events.insert(0, SystemEvent {
-                                        timestamp: chrono_now_string(),
-                                        level: "ERROR",
-                                        source: "SSH.launch".into(),
-                                        description: e,
-                                    });
-                                }
-                            }
-                            ui::tabs::console::ConsoleAction::StartVm(vm_ref) => {
-                                self.state.events.insert(0, SystemEvent {
-                                    timestamp: chrono_now_string(),
-                                    level: "INFO",
-                                    source: "VM.start".into(),
-                                    description: format!("Starting VM {}", vm_ref),
-                                });
-                                self.xen_client.send(XenCommand::VmPower {
-                                    vm_ref,
-                                    action: "start".into(),
-                                });
-                            }
-                            ui::tabs::console::ConsoleAction::CopyText(txt) => {
-                                ui.output_mut(|o| o.copied_text = txt);
-                            }
-                            ui::tabs::console::ConsoleAction::TrustCert { key, fingerprint } => {
-                                self.trust_dialog.open(CONSOLE_TRUST_SLOT, key, fingerprint);
-                            }
-                            ui::tabs::console::ConsoleAction::None => {}
-                        }
+                        self.handle_console_action(ui.ctx(), con_act);
                     }
                     DetailTab::Performance => {
                         if let Some(cmd) = ui::tabs::performance::render_performance_tab(ui, &self.state, &self.selected, &mut self.performance_state) {
@@ -3247,6 +3293,13 @@ impl eframe::App for XcpCenterApp {
                             });
                             if stuck {
                                 sess.vnc_session = None;
+                            }
+                            let rdp_stuck = sess.rdp_session.as_ref().is_some_and(|v| {
+                                matches!(&*v.status.lock().unwrap_or_else(|p| p.into_inner()),
+                                    vnc::VncStatus::Disconnected { error: Some(e) } if net::parse_untrusted(e).is_some_and(|(k, _)| k == key))
+                            });
+                            if rdp_stuck {
+                                sess.rdp_session = None;
                             }
                         }
                     }
@@ -3903,6 +3956,7 @@ impl XcpCenterApp {
             uptime_seconds: 0,
             is_template: false,
             is_default_template: false,
+            ip_addresses: Vec::new(),
             console_url: String::new(),
             console_protocol: "rfb".into(),
             ha_restart_priority: String::new(),

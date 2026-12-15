@@ -58,6 +58,35 @@ pub struct AppConfig {
     /// Shared configuration file (cloud / network folder), see `sync.rs`
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sync: Option<SyncConfig>,
+    /// Remote Desktop logins remembered per VM (console "Switch to Remote
+    /// Desktop"). Kept on this PC only, password encrypted like the others.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rdp_logins: Vec<RdpLogin>,
+}
+
+/// A Remote Desktop login for one VM (by uuid).
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RdpLogin {
+    pub vm_uuid: String,
+    pub username: String,
+    #[serde(default)]
+    pub domain: String,
+    #[serde(default)]
+    pub password: String,
+}
+
+impl RdpLogin {
+    /// Key of the password in the vault.
+    pub fn vault_id(&self) -> String {
+        format!("rdp:{}", self.vm_uuid)
+    }
+}
+
+impl std::fmt::Debug for RdpLogin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Never print the password (events, logs, panics).
+        f.debug_struct("RdpLogin").field("vm_uuid", &self.vm_uuid).field("username", &self.username).field("domain", &self.domain).finish()
+    }
 }
 
 /// Link of this PC to a shared, master-password protected configuration file.
@@ -127,6 +156,7 @@ impl Default for AppConfig {
             xo_servers: Vec::new(),
             check_updates: true,
             sync: None,
+            rdp_logins: Vec::new(),
         }
     }
 }
@@ -218,6 +248,22 @@ impl AppConfig {
                         }
                     }
                 }
+                for login in &mut config.rdp_logins {
+                    if login.password.is_empty() {
+                        continue;
+                    }
+                    if vault::is_encrypted(&login.password) {
+                        match vault::decrypt(&login.vault_id(), &login.password) {
+                            Ok(pw) => login.password = pw,
+                            Err(e) => {
+                                eprintln!("WARNING: cannot decrypt saved Remote Desktop login for VM {}: {}", login.vm_uuid, e);
+                                login.password.clear();
+                            }
+                        }
+                    } else {
+                        legacy_plaintext = true;
+                    }
+                }
                 if legacy_plaintext {
                     let _ = config.save();
                 }
@@ -276,6 +322,23 @@ impl AppConfig {
                 }
             }
         }
+
+        // A Remote Desktop login whose password cannot be encrypted is not kept at all.
+        on_disk.rdp_logins.retain_mut(|login| {
+            if login.password.is_empty() {
+                return true;
+            }
+            match vault::encrypt(&login.vault_id(), &login.password) {
+                Ok(enc) => {
+                    login.password = enc;
+                    true
+                }
+                Err(e) => {
+                    eprintln!("WARNING: Remote Desktop login for VM {} not saved (encryption unavailable: {})", login.vm_uuid, e);
+                    false
+                }
+            }
+        });
 
         let json = serde_json::to_string_pretty(&on_disk)
             .map_err(|e| format!("Failed to serialize connection config: {}", e))?;
@@ -377,6 +440,23 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn rdp_login_password_is_encrypted() {
+        let _guard = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("inxpire_rdp_test_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        std::env::set_var("INXPIRE_XCP_CONFIG", dir.join("connections.json"));
+        let mut cfg = AppConfig::default();
+        cfg.rdp_logins.push(RdpLogin { vm_uuid: "u-1".into(), username: "Administrator".into(), domain: "LAB".into(), password: "Rdp-s3cret".into() });
+        cfg.save().unwrap();
+        let on_disk = std::fs::read_to_string(AppConfig::config_file_path()).unwrap();
+        assert!(!on_disk.contains("Rdp-s3cret"));
+        assert!(!format!("{:?}", cfg.rdp_logins[0]).contains("Rdp-s3cret"));
+        assert_eq!(AppConfig::load().rdp_logins[0].password, "Rdp-s3cret");
+        std::env::remove_var("INXPIRE_XCP_CONFIG");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn cfg_password_field(json: &str) -> String {
         let v: serde_json::Value = serde_json::from_str(json).unwrap();
         v["servers"][0]["password"].as_str().unwrap().to_string()
@@ -428,6 +508,7 @@ mod tests {
             xo_servers: Vec::new(),
             check_updates: true,
             sync: None,
+            rdp_logins: Vec::new(),
         };
 
         let srv1 = ServerConnectionConfig {

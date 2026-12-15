@@ -1,7 +1,10 @@
 use std::sync::Arc;
 use egui::{Color32, FontId, Key, Pos2, Rect, RichText, Rounding, Stroke, Ui, Vec2};
 use crate::model::{ClusterState, SelectedItem, VmPowerState, VmRecord};
-use crate::vnc::{VncSession, VncStatus};
+use crate::config::RdpLogin;
+use crate::rdp::{RdpSession, RdpTarget, RDP_PORT};
+use crate::vnc::{VncFramebuffer, VncSession, VncStatus};
+use std::sync::Mutex;
 use egui_winit::winit::keyboard::KeyCode;
 
 /// Physical key events captured this frame (see vendor/egui-winit raw_keys patch).
@@ -33,6 +36,169 @@ pub enum ConsoleAction {
     EjectCd(String),
     /// The console host offered a certificate not pinned yet: ask the user.
     TrustCert { key: String, fingerprint: String },
+    /// Remember (encrypted) / forget the Remote Desktop login of a VM.
+    SaveRdpLogin(RdpLogin),
+    ForgetRdpLogin(String),
+}
+
+/// What the console screen shows: the VM's own console (VNC) or Remote Desktop.
+#[derive(Clone)]
+enum Live {
+    Vnc(Arc<VncSession>),
+    Rdp(Arc<RdpSession>),
+}
+
+impl Live {
+    fn status(&self) -> VncStatus {
+        let s = match self {
+            Live::Vnc(v) => &v.status,
+            Live::Rdp(r) => &r.status,
+        };
+        s.lock().map(|g| g.clone()).unwrap_or(VncStatus::Disconnected { error: None })
+    }
+    fn framebuffer(&self) -> &Arc<Mutex<VncFramebuffer>> {
+        match self {
+            Live::Vnc(v) => &v.framebuffer,
+            Live::Rdp(r) => &r.framebuffer,
+        }
+    }
+    fn is_rdp(&self) -> bool {
+        matches!(self, Live::Rdp(_))
+    }
+    fn supports_scancodes(&self) -> bool {
+        match self {
+            Live::Vnc(v) => v.supports_scancodes(),
+            Live::Rdp(_) => true,
+        }
+    }
+    fn send_scancode(&self, down: bool, xt: u32) {
+        match self {
+            Live::Vnc(v) => v.send_scancode(down, xt),
+            Live::Rdp(r) => r.send_scancode(down, xt),
+        }
+    }
+    fn send_key(&self, down: bool, keysym: u32) {
+        if let Live::Vnc(v) = self {
+            v.send_key(down, keysym);
+        }
+    }
+    fn send_pointer(&self, mask: u8, x: u16, y: u16) {
+        match self {
+            Live::Vnc(v) => v.send_pointer(mask, x, y),
+            Live::Rdp(r) => r.send_pointer(mask, x, y),
+        }
+    }
+    /// Mouse wheel, in notches (positive = up).
+    fn send_wheel(&self, notches: i32, mask: u8, x: u16, y: u16) {
+        match self {
+            Live::Vnc(v) => {
+                // RFB: buttons 4 (up) and 5 (down), pressed and released per notch
+                let bit = if notches > 0 { 8 } else { 16 };
+                for _ in 0..notches.unsigned_abs().min(10) {
+                    v.send_pointer(mask | bit, x, y);
+                    v.send_pointer(mask, x, y);
+                }
+            }
+            Live::Rdp(r) => r.send_wheel((notches * 120).clamp(-256, 255) as i16),
+        }
+    }
+}
+
+/// The Remote Desktop login form shown over the console screen.
+#[derive(Clone, Default)]
+pub struct RdpPrompt {
+    pub username: String,
+    pub password: String,
+    pub domain: String,
+    pub remember: bool,
+    pub error: Option<String>,
+}
+
+impl RdpPrompt {
+    fn from_login(login: Option<&RdpLogin>, remembered: bool, error: Option<String>) -> Self {
+        Self {
+            username: login.map(|l| l.username.clone()).filter(|u| !u.is_empty()).unwrap_or_else(|| "Administrator".into()),
+            password: String::new(),
+            domain: login.map(|l| l.domain.clone()).unwrap_or_default(),
+            remember: remembered,
+            error,
+        }
+    }
+}
+
+/// Guest addresses that could take Remote Desktop, NIC order.
+fn rdp_candidates(vm: &VmRecord) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let first = vm.ip_address.split([',', ' ', ';']).map(str::trim).map(String::from).collect::<Vec<_>>();
+    for ip in vm.ip_addresses.iter().cloned().chain(first) {
+        if !ip.is_empty() && ip != "---" && crate::net::is_safe_host(&ip) && !out.contains(&ip) {
+            out.push(ip);
+        }
+    }
+    out
+}
+
+/// Background check of TCP 3389 on the guest addresses, from this PC: Remote
+/// Desktop is offered only on an address that answers (the NIC that exposes it).
+pub struct RdpProbe {
+    /// Addresses checked (to check again when they change)
+    pub ips: Vec<String>,
+    pub started: f64,
+    /// None while running; Some(first address answering, in NIC order)
+    pub result: Arc<Mutex<Option<Option<String>>>>,
+    /// Outcome of the previous check, shown while a new one runs
+    pub last: Option<Option<String>>,
+}
+
+impl RdpProbe {
+    fn start(ips: Vec<String>, now: f64, last: Option<Option<String>>) -> Self {
+        let result = Arc::new(Mutex::new(None));
+        let (out, list) = (result.clone(), ips.clone());
+        std::thread::spawn(move || {
+            let handles: Vec<_> = list
+                .iter()
+                .cloned()
+                .map(|ip| {
+                    std::thread::spawn(move || crate::net::tcp_connect(&ip, RDP_PORT, std::time::Duration::from_secs(3)).is_ok())
+                })
+                .collect();
+            let open: Vec<bool> = handles.into_iter().map(|h| h.join().unwrap_or(false)).collect();
+            let found = list.iter().zip(open).find(|(_, ok)| *ok).map(|(ip, _)| ip.clone());
+            if let Ok(mut g) = out.lock() {
+                *g = Some(found);
+            }
+        });
+        Self { ips, started: now, result, last }
+    }
+
+    /// Current answer: Some(Some(ip)) reachable, Some(None) none, None not known yet.
+    fn outcome(&mut self) -> Option<Option<String>> {
+        if let Some(r) = self.result.lock().ok().and_then(|g| g.clone()) {
+            self.last = Some(r);
+        }
+        self.last.clone()
+    }
+
+    fn running(&self) -> bool {
+        self.result.lock().map(|g| g.is_none()).unwrap_or(false)
+    }
+}
+
+/// "DOMAIN\user" typed in the user field: split it.
+fn split_domain(user: &str, domain: &str) -> (String, String) {
+    let user = user.trim();
+    match user.split_once('\\') {
+        Some((d, u)) if domain.trim().is_empty() && !d.is_empty() && !u.is_empty() => (u.to_string(), d.to_string()),
+        _ => (user.to_string(), domain.trim().to_string()),
+    }
+}
+
+fn live_of(session: &VmConsoleSession) -> Option<Live> {
+    if session.rdp_mode {
+        session.rdp_session.clone().map(Live::Rdp)
+    } else {
+        session.vnc_session.clone().map(Live::Vnc)
+    }
 }
 
 pub struct VmConsoleSession {
@@ -61,6 +227,27 @@ pub struct VmConsoleSession {
     /// (guest reboots, Windows updates): when to retry, and how many tries.
     pub reconnect_at: Option<f64>,
     pub reconnect_tries: u32,
+
+    /// Remote Desktop shown in place of the VM console ("Switch to Remote Desktop").
+    /// The VM console session stays open behind it, so switching back is instant.
+    pub rdp_mode: bool,
+    pub rdp_session: Option<Arc<RdpSession>>,
+    /// Login used for this VM in this run (kept in memory for reconnections)
+    pub rdp_login: Option<RdpLogin>,
+    pub rdp_prompt: Option<RdpPrompt>,
+    /// The RDP session reached the desktop: a later drop falls back to the VM console
+    pub rdp_was_connected: bool,
+    /// Size wanted for the remote desktop and since when (window resized)
+    pub rdp_pending: Option<((u16, u16), f64)>,
+    /// Message shown for a few seconds over the screen, and when it appeared
+    pub notice: Option<(String, f64)>,
+    pub wheel_acc: f32,
+    /// Fullscreen toolbar visible until this time (shown on entering, and at the top edge)
+    pub fs_bar_until: f64,
+    /// Which guest address answers on the Remote Desktop port
+    pub rdp_probe: Option<RdpProbe>,
+    /// Address the current Remote Desktop session was opened to
+    pub rdp_host: Option<String>,
 }
 
 impl VmConsoleSession {
@@ -82,12 +269,40 @@ impl VmConsoleSession {
             opened_url: String::new(),
             reconnect_at: None,
             reconnect_tries: 0,
+            rdp_mode: false,
+            rdp_session: None,
+            rdp_login: None,
+            rdp_prompt: None,
+            rdp_was_connected: false,
+            rdp_pending: None,
+            notice: None,
+            wheel_acc: 0.0,
+            fs_bar_until: 0.0,
+            rdp_probe: None,
+            rdp_host: None,
         }
     }
 
     pub fn trigger_cad(&mut self, _vm: &VmRecord) {
-        if let Some(vnc) = &self.vnc_session {
+        if self.rdp_mode {
+            // Ctrl+Alt+Del cannot cross RDP: Ctrl+Alt+End is its equivalent.
+            if let Some(r) = &self.rdp_session {
+                for (down, xt) in [(true, 0x1D), (true, 0x38), (true, 0xCF), (false, 0xCF), (false, 0x38), (false, 0x1D)] {
+                    r.send_scancode(down, xt);
+                }
+            }
+        } else if let Some(vnc) = &self.vnc_session {
             vnc.send_cad();
+        }
+    }
+
+    /// Show the VM console or Remote Desktop; the screen texture is refreshed.
+    fn set_rdp_mode(&mut self, on: bool) {
+        self.rdp_mode = on;
+        self.last_texture_version = 0;
+        self.rdp_pending = None;
+        if !on {
+            self.rdp_prompt = None;
         }
     }
 }
@@ -95,9 +310,22 @@ impl VmConsoleSession {
 #[derive(Default)]
 pub struct ConsoleManager {
     pub sessions: std::collections::HashMap<String, VmConsoleSession>,
+    /// Remote Desktop logins remembered on this PC, by VM uuid (from the config)
+    pub rdp_logins: std::collections::HashMap<String, RdpLogin>,
 }
 
 impl ConsoleManager {
+    /// A console is shown fullscreen (the window shows only its screen).
+    pub fn fullscreen_active(&self) -> bool {
+        self.sessions.values().any(|s| s.fullscreen)
+    }
+
+    pub fn clear_fullscreen(&mut self) {
+        for s in self.sessions.values_mut() {
+            s.fullscreen = false;
+        }
+    }
+
     pub fn get_or_create(&mut self, vm: &VmRecord, host_name: &str) -> &mut VmConsoleSession {
         self.sessions
             .entry(vm.opaque_ref.clone())
@@ -124,6 +352,9 @@ pub fn render_console_tab(
         _ => None,
     };
     let is_dom0 = matches!(selected, SelectedItem::Host(_));
+    if console_vm.is_none() {
+        console_manager.clear_fullscreen();
+    }
 
     match selected {
         SelectedItem::Vm(_) | SelectedItem::Host(_) if console_vm.is_some() => {
@@ -138,6 +369,7 @@ pub fn render_console_tab(
                     .map(|h| h.name_label.as_str())
                     .unwrap_or("Pool Host");
 
+                let saved_login = console_manager.rdp_logins.get(&vm.uuid).cloned();
                 let session = console_manager.get_or_create(vm, host_name);
 
                 // Update cursor blinking
@@ -180,6 +412,58 @@ pub fn render_console_tab(
                     }
                 }
 
+                // Remote Desktop: a session that reached the desktop and then dropped (guest
+                // reboot, logoff) falls back to the VM console, like XenCenter does.
+                if let Some(r) = session.rdp_session.clone() {
+                    let st = r.status.lock().map(|s| s.clone()).ok();
+                    match st {
+                        Some(VncStatus::Connected { .. }) => session.rdp_was_connected = true,
+                        Some(VncStatus::Disconnected { error }) if session.rdp_was_connected => {
+                            session.rdp_was_connected = false;
+                            session.rdp_session = None;
+                            if session.rdp_mode {
+                                session.set_rdp_mode(false);
+                                let why = error.unwrap_or_else(|| "closed".into());
+                                session.notice = Some((format!("Remote Desktop closed ({}): back to the VM console", why), now));
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                if !is_running && (session.rdp_mode || session.rdp_session.is_some()) {
+                    session.rdp_session = None;
+                    session.set_rdp_mode(false);
+                }
+                if !is_running {
+                    // Nothing to show fullscreen (and no way out of it without the toolbar)
+                    session.fullscreen = false;
+                }
+                // Remote Desktop only on the address that answers on port 3389, checked
+                // from this PC (again every minute, and when the addresses change).
+                let candidates = if is_windows && is_running { rdp_candidates(vm) } else { Vec::new() };
+                let restart = match &session.rdp_probe {
+                    _ if candidates.is_empty() => false,
+                    None => true,
+                    Some(p) => p.ips != candidates || (!p.running() && now - p.started > 60.0),
+                };
+                if candidates.is_empty() {
+                    session.rdp_probe = None;
+                } else if restart {
+                    let last = session.rdp_probe.as_mut().filter(|p| p.ips == candidates).and_then(|p| p.outcome());
+                    session.rdp_probe = Some(RdpProbe::start(candidates.clone(), now, last));
+                }
+                let probe_outcome = session.rdp_probe.as_mut().and_then(|p| p.outcome());
+                let probing = session.rdp_probe.as_ref().is_some_and(|p| p.running());
+                if probing {
+                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
+                }
+                // A live session keeps its address even if a later check misses it
+                let rdp_target: Option<String> = match &probe_outcome {
+                    Some(Some(ip)) => Some(ip.clone()),
+                    _ if session.rdp_mode && session.rdp_session.is_some() => session.rdp_host.clone(),
+                    _ => None,
+                };
+
                 // If running and connected to live XenServer, establish real VNC session if not already active
                 if is_running && state.connected && session.vnc_session.is_none() && vm.console_protocol == "pve" {
                     // Proxmox: ticket from the live API session, RFB over websocket
@@ -210,6 +494,7 @@ pub fn render_console_tab(
                     session.opened_url = vm.console_url.clone();
                 }
 
+                if !session.fullscreen {
                 // =========================================================================
                 // 1. ORIGINAL XCP-NG CENTER TOP CONSOLE TOOLBAR (matching picture-4.png!)
                 // =========================================================================
@@ -280,18 +565,45 @@ pub fn render_console_tab(
                     // Switch to Remote Desktop / Open SSH Console
                     if is_windows {
                         let btn_rdp = egui::Button::new(
-                            RichText::new("Switch to Remote Desktop").size(12.0).color(Color32::from_rgb(20, 30, 45)),
+                            RichText::new(if session.rdp_mode { "Switch to Default Console" } else { "Switch to Remote Desktop" }).size(12.0).color(Color32::from_rgb(20, 30, 45)),
                         )
                         .fill(Color32::from_rgb(238, 241, 246))
                         .stroke(Stroke::new(1.0_f32, Color32::from_rgb(205, 212, 222)))
                         .rounding(Rounding::same(3.0));
 
-                        let target_ip = if has_ip { vm.ip_address.clone() } else { "127.0.0.1".into() };
-                        if ui.add_enabled(is_running && has_ip, btn_rdp)
-                            .on_hover_text("Connect via Windows Remote Desktop Protocol (mstsc)")
-                            .clicked()
-                        {
-                            action = ConsoleAction::LaunchRdp(target_ip);
+                        let can_rdp = is_running && rdp_target.is_some();
+                        let resp = ui.add_enabled(session.rdp_mode || can_rdp, btn_rdp)
+                            .on_hover_text(if session.rdp_mode {
+                                "Back to the VM console (the Remote Desktop session stays open)".to_string()
+                            } else {
+                                format!("Remote Desktop to {} in this window (right click: external client)", rdp_target.as_deref().unwrap_or("-"))
+                            })
+                            .on_disabled_hover_text(if !is_running || candidates.is_empty() {
+                                "Needs the VM running with an IP address from the guest tools".to_string()
+                            } else if probing && probe_outcome.is_none() {
+                                format!("Checking Remote Desktop (port {}) on {}...", RDP_PORT, candidates.join(", "))
+                            } else {
+                                format!("Remote Desktop (port {}) does not answer from this PC on {}: VPN/routing to the VM network, firewall, or RDP disabled in the guest", RDP_PORT, candidates.join(", "))
+                            });
+                        if resp.clicked() {
+                            if session.rdp_mode {
+                                session.set_rdp_mode(false);
+                            } else {
+                                // A failed session is opened again; a live one is shown at once
+                                let dead = session.rdp_session.as_ref().is_some_and(|r| matches!(&*r.status.lock().unwrap_or_else(|p| p.into_inner()), VncStatus::Disconnected { .. }));
+                                if dead {
+                                    session.rdp_session = None;
+                                }
+                                session.set_rdp_mode(true);
+                            }
+                        }
+                        if let Some(ip) = rdp_target.clone().filter(|_| can_rdp) {
+                            resp.context_menu(|ui| {
+                                if ui.button("Open in the external Remote Desktop client").clicked() {
+                                    action = ConsoleAction::LaunchRdp(ip.clone());
+                                    ui.close_menu();
+                                }
+                            });
                         }
                     } else {
                         let btn_ssh = egui::Button::new(
@@ -320,6 +632,7 @@ pub fn render_console_tab(
 
                     if ui.add_enabled(is_running, btn_full).clicked() {
                         session.fullscreen = !session.fullscreen;
+                        session.fs_bar_until = now + 4.0;
                     }
 
                 });
@@ -328,7 +641,22 @@ pub fn render_console_tab(
                 // overlap the toolbar buttons.
                 ui.horizontal(|ui| {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if is_running {
+                        if is_running && session.rdp_mode {
+                            let st = session.rdp_session.as_ref().map(|r| r.status.lock().map(|s| s.clone()).unwrap_or(VncStatus::Disconnected { error: None }));
+                            match st {
+                                Some(VncStatus::Connected { width, height, .. }) => {
+                                    ui.label(RichText::new(format!("⏺ Remote Desktop ({}x{})", width, height)).size(11.5).color(Color32::from_rgb(30, 150, 60)).strong());
+                                    ui.separator();
+                                    keyboard_mode_badge(ui, true, session.is_focused);
+                                }
+                                Some(VncStatus::Disconnected { .. }) => {
+                                    ui.label(RichText::new("🔴 Remote Desktop not connected").size(11.5).color(Color32::from_rgb(210, 40, 40)));
+                                }
+                                _ => {
+                                    ui.label(RichText::new("⏺ Connecting Remote Desktop...").size(11.5).color(Color32::from_rgb(200, 140, 20)).strong());
+                                }
+                            }
+                        } else if is_running {
                             if let Some(vnc) = &session.vnc_session {
                                 let st = vnc.status.lock().unwrap().clone();
                                 match st {
@@ -370,13 +698,17 @@ pub fn render_console_tab(
                 });
 
                 ui.add_space(4.0);
+                }
 
                 // =========================================================================
                 // 2. VIRTUAL HARDWARE MONITOR CANVAS (Virtual VGA connected to VM)
                 // =========================================================================
                 let available_size = ui.available_size();
-                let width = available_size.x.max(640.0);
-                let height = (available_size.y - 12.0).clamp(380.0, 850.0);
+                let (width, height) = if session.fullscreen {
+                    (available_size.x.max(320.0), available_size.y.max(240.0))
+                } else {
+                    (available_size.x.max(640.0), (available_size.y - 12.0).clamp(380.0, 850.0))
+                };
 
                 let (screen_rect, response) = ui.allocate_exact_size(Vec2::new(width, height), egui::Sense::click_and_drag());
 
@@ -415,10 +747,154 @@ pub fn render_console_tab(
                     return action;
                 }
 
-                // Check if we have live VNC connected
+                // Ctrl+Enter: fullscreen on/off (the key is not passed to the guest)
+                let fs_key = ui.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, Key::Enter));
+                if fs_key {
+                    session.fullscreen = !session.fullscreen;
+                    session.fs_bar_until = now + 4.0;
+                }
+
+                // Fullscreen: a small bar at the top edge to leave or switch
+                if session.fullscreen {
+                    let at_top = ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| p.y <= screen_rect.min.y + 6.0);
+                    if at_top {
+                        session.fs_bar_until = session.fs_bar_until.max(now + 2.5);
+                    }
+                    if now < session.fs_bar_until {
+                        egui::Area::new(egui::Id::new(("console_fs_bar", vm.uuid.as_str())))
+                            .anchor(egui::Align2::CENTER_TOP, Vec2::new(0.0, 4.0))
+                            .order(egui::Order::Foreground)
+                            .show(ui.ctx(), |ui| {
+                                let fr = egui::Frame::popup(ui.style()).inner_margin(egui::Margin::symmetric(10.0, 6.0)).show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.label(RichText::new(&vm.name_label).strong());
+                                        ui.separator();
+                                        if ui.button("Exit fullscreen (Ctrl+Enter)").clicked() {
+                                            session.fullscreen = false;
+                                        }
+                                        if is_windows && (session.rdp_mode || rdp_target.is_some()) {
+                                            let label = if session.rdp_mode { "Default Console" } else { "Remote Desktop" };
+                                            if ui.button(label).clicked() {
+                                                let on = !session.rdp_mode;
+                                                session.set_rdp_mode(on);
+                                            }
+                                        }
+                                        if !vm.is_container() && ui.button(if session.rdp_mode { "Ctrl+Alt+End" } else { "Ctrl+Alt+Del" }).clicked() {
+                                            session.trigger_cad(vm);
+                                            if !session.rdp_mode {
+                                                action = ConsoleAction::SendCad(vm.opaque_ref.clone());
+                                            }
+                                        }
+                                    });
+                                });
+                                if fr.response.hovered() {
+                                    session.fs_bar_until = session.fs_bar_until.max(now + 1.0);
+                                }
+                            });
+                        ui.ctx().request_repaint_after(std::time::Duration::from_millis(300));
+                    }
+                }
+
+                // Remote Desktop: open the session with the login of this run, the
+                // remembered one, or ask for it.
+                if session.rdp_mode && session.rdp_session.is_none() && session.rdp_prompt.is_none() {
+                    let remembered = saved_login.is_some();
+                    match (session.rdp_login.clone().or_else(|| saved_login.clone()), rdp_target.clone()) {
+                        (Some(login), Some(host)) => {
+                            let (w, h) = crate::rdp::rdp_size(screen_rect.width(), screen_rect.height());
+                            session.rdp_host = Some(host.clone());
+                            let target = RdpTarget {
+                                host,
+                                port: RDP_PORT,
+                                username: login.username.clone(),
+                                password: login.password.clone(),
+                                domain: login.domain.clone(),
+                                width: w,
+                                height: h,
+                            };
+                            match RdpSession::new(target) {
+                                Ok(s) => {
+                                    session.rdp_session = Some(Arc::new(s));
+                                    session.rdp_login = Some(login);
+                                    session.rdp_was_connected = false;
+                                    session.last_texture_version = 0;
+                                }
+                                Err(e) => session.rdp_prompt = Some(RdpPrompt::from_login(Some(&login), remembered, Some(e))),
+                            }
+                        }
+                        (login, Some(_)) => session.rdp_prompt = Some(RdpPrompt::from_login(login.as_ref(), remembered, None)),
+                        (_, None) => session.set_rdp_mode(false),
+                    }
+                }
+                if session.rdp_mode && session.rdp_prompt.is_some() {
+                    painter.rect_filled(screen_rect, 4.0, Color32::from_rgb(12, 16, 23));
+                    let host = rdp_target.clone().unwrap_or_default();
+                    let mut submit = false;
+                    let mut cancel = false;
+                    if let Some(p) = session.rdp_prompt.as_mut() {
+                        egui::Area::new(egui::Id::new(("rdp_login", vm.uuid.as_str())))
+                            .fixed_pos(screen_rect.center() - Vec2::new(185.0, 130.0))
+                            .order(egui::Order::Foreground)
+                            .show(ui.ctx(), |ui| {
+                                egui::Frame::popup(ui.style()).inner_margin(egui::Margin::same(14.0)).show(ui, |ui| {
+                                    ui.set_width(370.0);
+                                    ui.label(RichText::new(format!("🖥 Remote Desktop to {}", host)).strong().size(14.0));
+                                    ui.label(RichText::new(&vm.name_label).size(12.0).color(Color32::from_rgb(100, 110, 125)));
+                                    if let Some(e) = &p.error {
+                                        ui.add_space(4.0);
+                                        ui.colored_label(Color32::from_rgb(200, 40, 40), e);
+                                    }
+                                    ui.add_space(6.0);
+                                    egui::Grid::new(("rdp_login_grid", vm.uuid.as_str())).num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
+                                        ui.label("User name:");
+                                        ui.add(egui::TextEdit::singleline(&mut p.username).desired_width(240.0));
+                                        ui.end_row();
+                                        ui.label("Password:");
+                                        let pw = ui.add(egui::TextEdit::singleline(&mut p.password).password(true).desired_width(240.0));
+                                        if pw.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                                            submit = true;
+                                        }
+                                        ui.end_row();
+                                        ui.label("Domain:");
+                                        ui.add(egui::TextEdit::singleline(&mut p.domain).hint_text("optional").desired_width(240.0));
+                                        ui.end_row();
+                                    });
+                                    ui.checkbox(&mut p.remember, "Remember on this PC (encrypted)");
+                                    ui.add_space(6.0);
+                                    ui.horizontal(|ui| {
+                                        if ui.add_enabled(!p.username.trim().is_empty(), egui::Button::new("Connect")).clicked() {
+                                            submit = true;
+                                        }
+                                        if ui.button("Cancel").clicked() {
+                                            cancel = true;
+                                        }
+                                    });
+                                });
+                            });
+                    }
+                    if submit && session.rdp_prompt.as_ref().is_some_and(|p| !p.username.trim().is_empty()) {
+                        if let Some(p) = session.rdp_prompt.take() {
+                            let (username, domain) = split_domain(&p.username, &p.domain);
+                            let login = RdpLogin { vm_uuid: vm.uuid.clone(), username, domain, password: p.password };
+                            if p.remember {
+                                action = ConsoleAction::SaveRdpLogin(login.clone());
+                            } else if saved_login.is_some() {
+                                action = ConsoleAction::ForgetRdpLogin(vm.uuid.clone());
+                            }
+                            session.rdp_login = Some(login);
+                            session.rdp_session = None;
+                        }
+                    } else if cancel {
+                        session.set_rdp_mode(false);
+                    }
+                    ui.ctx().request_repaint();
+                    return action;
+                }
+
+                // Check if we have a live screen (VM console or Remote Desktop)
                 let mut has_live_vnc = false;
-                if let Some(vnc) = &session.vnc_session {
-                    let st = vnc.status.lock().unwrap().clone();
+                if let Some(vnc) = live_of(session) {
+                    let st = vnc.status();
                     if let VncStatus::Connected { width: fb_w, height: fb_h, .. } = st {
                         // Keep the guest's aspect ratio (letterbox) so text and images are not distorted.
                         let image_rect = fit_rect(screen_rect, fb_w, fb_h, session.scale);
@@ -427,7 +903,25 @@ pub fn render_console_tab(
 
                         // Check and update texture from framebuffer
                         let mut update_texture = false;
-                        if let Ok(mut frame) = vnc.framebuffer.lock() {
+                        // Remote Desktop follows the size of the screen area (window, fullscreen)
+                        if let Live::Rdp(r) = &vnc {
+                            let want = crate::rdp::rdp_size(screen_rect.width(), screen_rect.height());
+                            if (fb_w, fb_h) != (want.0 as u32, want.1 as u32) {
+                                match session.rdp_pending {
+                                    Some((w, since)) if w == want => {
+                                        if now - since > 0.7 {
+                                            r.resize(want.0, want.1);
+                                        }
+                                    }
+                                    _ => session.rdp_pending = Some((want, now)),
+                                }
+                                ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+                            } else {
+                                session.rdp_pending = None;
+                            }
+                        }
+
+                        if let Ok(mut frame) = vnc.framebuffer().lock() {
                             if frame.dirty || session.texture.is_none() || frame.version != session.last_texture_version {
                                 let color_img = egui::ColorImage::from_rgba_unmultiplied(
                                     [frame.width as usize, frame.height as usize],
@@ -473,6 +967,18 @@ pub fn render_console_tab(
                                 });
 
                                 vnc.send_pointer(button_mask, rel_x, rel_y);
+
+                                // Mouse wheel, in notches
+                                let dy = ui.input(|i| i.raw_scroll_delta.y);
+                                if dy != 0.0 {
+                                    session.wheel_acc += dy;
+                                    // egui gives 50 points per wheel notch
+                                    let notches = (session.wheel_acc / 50.0).trunc() as i32;
+                                    if notches != 0 {
+                                        session.wheel_acc -= notches as f32 * 50.0;
+                                        vnc.send_wheel(notches, button_mask, rel_x, rel_y);
+                                    }
+                                }
                             }
                         }
 
@@ -487,6 +993,9 @@ pub fn render_console_tab(
                             // Physical scancodes: the guest OS applies its own layout,
                             // so Italian/German/... keyboards, AltGr and the ISO <> key work.
                             for (code, down) in frame_keys() {
+                                if fs_key && matches!(code, KeyCode::Enter | KeyCode::NumpadEnter) {
+                                    continue; // Ctrl+Enter toggled fullscreen
+                                }
                                 if let Some(xt) = keycode_to_xt(code) {
                                     if down {
                                         session.pressed_scancodes.insert(xt);
@@ -536,8 +1045,12 @@ pub fn render_console_tab(
                         painter.text(
                             center,
                             egui::Align2::CENTER_CENTER,
-                            format!("Connecting to XenServer VGA Virtual Hardware...\n\n{}\nConsole Endpoint: {}\nOperating System: {}",
-                                message, vm.console_url, vm.os_name),
+                            if vnc.is_rdp() {
+                                format!("Opening Remote Desktop...\n\n{}\nOperating System: {}", message, vm.os_name)
+                            } else {
+                                format!("Connecting to XenServer VGA Virtual Hardware...\n\n{}\nConsole Endpoint: {}\nOperating System: {}",
+                                    message, vm.console_url, vm.os_name)
+                            },
                             FontId::proportional(14.0),
                             Color32::from_rgb(0, 180, 255),
                         );
@@ -555,8 +1068,13 @@ pub fn render_console_tab(
                         painter.text(
                             center,
                             egui::Align2::CENTER_CENTER,
-                            format!("VGA Console Disconnected\n\n{}\nHost: {}\nOperating System: {}",
-                                reason, host_name, vm.os_name),
+                            if vnc.is_rdp() {
+                                format!("Remote Desktop not connected\n\n{}\nAddress: {}\nOperating System: {}",
+                                    reason, rdp_target.as_deref().unwrap_or("-"), vm.os_name)
+                            } else {
+                                format!("VGA Console Disconnected\n\n{}\nHost: {}\nOperating System: {}",
+                                    reason, host_name, vm.os_name)
+                            },
                             FontId::proportional(14.0),
                             Color32::from_rgb(240, 100, 100),
                         );
@@ -568,6 +1086,22 @@ pub fn render_console_tab(
                             return action;
                         }
 
+                        if vnc.is_rdp() {
+                            let y = center.y + 80.0;
+                            let btn = |label: &str| egui::Button::new(RichText::new(label).size(13.0).color(Color32::WHITE)).fill(Color32::from_rgb(0, 120, 215));
+                            if ui.put(Rect::from_center_size(Pos2::new(center.x - 190.0, y), Vec2::new(170.0, 32.0)), btn("↻ Reconnect")).clicked() {
+                                session.rdp_session = None;
+                            }
+                            if ui.put(Rect::from_center_size(Pos2::new(center.x, y), Vec2::new(170.0, 32.0)), btn("🔑 Change login...")).clicked() {
+                                session.rdp_session = None;
+                                session.rdp_prompt = Some(RdpPrompt::from_login(session.rdp_login.as_ref().or(saved_login.as_ref()), saved_login.is_some(), None));
+                            }
+                            if ui.put(Rect::from_center_size(Pos2::new(center.x + 190.0, y), Vec2::new(170.0, 32.0)), btn("⬅ VM console")).clicked() {
+                                session.rdp_session = None;
+                                session.set_rdp_mode(false);
+                            }
+                            return action;
+                        }
                         if let Some(at) = session.reconnect_at {
                             painter.text(
                                 Pos2::new(center.x, center.y + 40.0),
@@ -594,6 +1128,18 @@ pub fn render_console_tab(
                     let msg = if state.connected { "Console not available: no session to the host yet" } else { "Disconnected" };
                     painter.text(screen_rect.center(), egui::Align2::CENTER_CENTER, msg, FontId::proportional(15.0), Color32::from_rgb(160, 170, 185));
                     return action;
+                }
+
+                // Short notice (e.g. Remote Desktop closed) at the bottom of the screen
+                if let Some((msg, since)) = session.notice.clone() {
+                    if now - since < 10.0 {
+                        let r = Rect::from_center_size(Pos2::new(screen_rect.center().x, screen_rect.max.y - 28.0), Vec2::new((msg.len() as f32 * 7.0 + 40.0).min(screen_rect.width() - 20.0), 28.0));
+                        painter.rect_filled(r, 4.0, Color32::from_rgba_premultiplied(30, 20, 0, 220));
+                        painter.text(r.center(), egui::Align2::CENTER_CENTER, &msg, FontId::proportional(12.0), Color32::from_rgb(255, 220, 150));
+                        ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
+                    } else {
+                        session.notice = None;
+                    }
                 }
 
                 // Focus notification banner if unfocused
@@ -795,6 +1341,7 @@ fn dom0_console_vm(host: &crate::model::HostRecord) -> Option<VmRecord> {
         uptime_seconds: 0,
         is_template: false,
         is_default_template: false,
+        ip_addresses: Vec::new(),
         console_url: host.dom0_console_url.clone(),
         console_protocol: if host.dom0_console_url == "pve:shell" { "pve".into() } else { "rfb".into() },
         ha_restart_priority: String::new(),

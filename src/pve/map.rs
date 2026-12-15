@@ -368,6 +368,7 @@ pub fn build(inp: &Inputs) -> Records {
             uptime_seconds: if running { u(g, "uptime") } else { 0 },
             is_template: u(g, "template") == 1,
             is_default_template: false,
+            ip_addresses: Vec::new(),
             console_url: String::new(),
             console_protocol: "pve".into(),
             ha_restart_priority: String::new(),
@@ -419,6 +420,10 @@ pub fn build(inp: &Inputs) -> Records {
         if let Some(ip) = ifaces.iter().filter(|i| on_vifs.contains(&i.mac)).find_map(|i| ipv4(&i)).or_else(|| ifaces.iter().find_map(|i| ipv4(&i))) {
             vm.ip_address = ip;
         }
+        // All IPv4 of the VM's own NICs (or of every interface when none matches)
+        let own: Vec<&GuestIface> = ifaces.iter().filter(|i| on_vifs.contains(&i.mac)).collect();
+        let pool: Vec<&GuestIface> = if own.is_empty() { ifaces.iter().collect() } else { own };
+        vm.ip_addresses = pool.iter().flat_map(|i| i.ips.iter().filter(|ip| ip.contains('.')).cloned()).collect();
     }
 
     // Containers with a static address and no runtime data: show the configured one

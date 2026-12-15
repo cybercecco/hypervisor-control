@@ -2412,11 +2412,25 @@ fn try_fetch_and_dispatch(
 
     // 3b. VM GUEST METRICS (IP and OS name)
     *req_counter += 1;
-    let mut vm_guest_metrics_map: std::collections::HashMap<String, (String, String)> = std::collections::HashMap::new();
+    let mut vm_guest_metrics_map: std::collections::HashMap<String, (String, String, Vec<String>)> = std::collections::HashMap::new();
     if let Ok(serde_json::Value::Object(map)) = execute_call(base_url, "VM_guest_metrics.get_all_records", vec![sess_val.clone()], *req_counter) {
         for (gm_ref, gm_val) in map {
             let mut ip = String::new();
+            let mut all_ips: Vec<String> = Vec::new();
             if let Some(networks) = gm_val.get("networks").and_then(|n| n.as_object()) {
+                // Every address, NIC order: "0/ip", "0/ipv4/0", "1/ip", ...
+                let mut keyed: Vec<(&String, String)> = networks
+                    .iter()
+                    .filter(|(k, _)| k.ends_with("/ip") || k.contains("/ipv4/"))
+                    .map(|(k, v)| (k, parse_str(Some(v), "")))
+                    .filter(|(_, v)| !v.is_empty())
+                    .collect();
+                keyed.sort_by(|a, b| a.0.cmp(b.0));
+                for (_, v) in keyed {
+                    if !all_ips.contains(&v) {
+                        all_ips.push(v);
+                    }
+                }
                 if let Some(ip_val) = networks.get("0/ip") {
                     ip = parse_str(Some(ip_val), "");
                 } else if let Some(ip_val) = networks.get("0/ipv4/0") {
@@ -2437,7 +2451,7 @@ fn try_fetch_and_dispatch(
             } else {
                 String::new()
             };
-            vm_guest_metrics_map.insert(gm_ref, (ip, os_name));
+            vm_guest_metrics_map.insert(gm_ref, (ip, os_name, all_ips));
         }
     }
 
@@ -2543,7 +2557,7 @@ fn try_fetch_and_dispatch(
                     || v_val.get("other_config").and_then(|o| o.get("default_template")).and_then(|d| d.as_str()) == Some("true"));
 
             let guest_metrics_ref = parse_str(v_val.get("guest_metrics"), "");
-            let (real_ip, real_os) = vm_guest_metrics_map.get(&guest_metrics_ref).cloned().unwrap_or_default();
+            let (real_ip, real_os, real_ips) = vm_guest_metrics_map.get(&guest_metrics_ref).cloned().unwrap_or_default();
             let mut detected_os = real_os;
 
             // If guest metrics didn't provide OS name (e.g. guest tools not installed/running yet),
@@ -2607,6 +2621,7 @@ fn try_fetch_and_dispatch(
                 memory_static_max: mem_stat_max,
                 os_name,
                 ip_address: real_ip,
+                ip_addresses: real_ips,
                 host_ref,
                 // Filled in below from the VM's disks (VBD -> VDI virtual size)
                 disk_size_bytes: 0,
