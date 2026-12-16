@@ -80,6 +80,28 @@ pub struct AppConfig {
     /// View > Dark theme (this PC only)
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dark_theme: bool,
+    /// MCP server for AI clients (this PC only)
+    #[serde(default)]
+    pub mcp: McpConfig,
+}
+
+/// MCP server settings (Tools > AI assistant).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct McpConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    /// 0 = default port
+    #[serde(default)]
+    pub port: u16,
+    /// Access token, encrypted with the app vault
+    #[serde(default)]
+    pub token: String,
+}
+
+impl McpConfig {
+    pub fn port(&self) -> u16 {
+        if self.port == 0 { crate::mcp::DEFAULT_PORT } else { self.port }
+    }
 }
 
 /// Protocol of a Remote connection.
@@ -327,6 +349,7 @@ impl Default for AppConfig {
             remote_folders: Vec::new(),
             remote_creds: Vec::new(),
             dark_theme: false,
+            mcp: McpConfig::default(),
         }
     }
 }
@@ -762,6 +785,7 @@ mod tests {
             remote_folders: Vec::new(),
             remote_creds: Vec::new(),
             dark_theme: false,
+            mcp: McpConfig::default(),
         };
 
         let srv1 = ServerConnectionConfig {

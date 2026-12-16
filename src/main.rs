@@ -18,6 +18,8 @@ pub mod vnc;
 mod rdp;
 mod ssh;
 mod remote_io;
+mod mcp;
+mod mcp_app;
 
 use std::path::PathBuf;
 use config::{AppConfig, ServerConnectionConfig};
@@ -246,6 +248,8 @@ struct XcpCenterApp {
     /// Shared configuration file (see sync.rs)
     sync_rt: sync::SyncRuntime,
     sync_dialog: sync_ui::SyncDialog,
+    /// MCP server for AI clients and its approval / settings windows
+    mcp: mcp_app::McpUi,
 }
 
 impl XcpCenterApp {
@@ -334,6 +338,7 @@ impl XcpCenterApp {
             update_manual: false,
             sync_rt: Default::default(),
             sync_dialog: Default::default(),
+            mcp: Default::default(),
         };
 
         app.refresh_rdp_logins();
@@ -1217,6 +1222,7 @@ impl eframe::App for XcpCenterApp {
         if self.frame_count == 1 {
             setup_xcp_theme(ctx, self.app_config.dark_theme);
         }
+        self.mcp_poll(ctx);
 
         // Ctrl+F: search field above the tree (not on the console tab: there the keys go to the guest)
         if self.active_tab != DetailTab::Console && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F)) {
@@ -1901,6 +1907,11 @@ impl eframe::App for XcpCenterApp {
 
                     // --- TOOLS MENU ---
                     ui.menu_button("Tools", |ui| {
+                        if ui.button("🤖 AI assistant (MCP server)...").clicked() {
+                            self.mcp.settings_open = true;
+                            ui.close_menu();
+                        }
+                        ui.separator();
                         if ui.button("📋 Server Status Report (Bug Tool)...").clicked() {
                             self.generate_status_report();
                             ui.close_menu();
