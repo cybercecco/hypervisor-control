@@ -99,6 +99,13 @@ impl RdpSession {
         let (tx, mut rx) = ironrdp_client::output_channel::output_channel(256);
         let client = RdpClient::new(config, tx);
         let input = client.input_sender();
+        // Clipboard (copy / paste both ways): Linux and Windows use the backend built
+        // into ironrdp-client; macOS needs the pasteboard bridge on the main thread.
+        #[cfg(target_os = "macos")]
+        let client = match mac_clip::attach(input.clone(), running.clone()) {
+            Some(f) => client.with_cliprdr_backend_factory(f),
+            None => client,
+        };
 
         let (st, fb, run) = (status.clone(), framebuffer.clone(), running.clone());
         let (host, port) = (target.host.clone(), target.port);
@@ -114,6 +121,7 @@ impl RdpSession {
                 };
                 let local = tokio::task::LocalSet::new();
                 let st_end = st.clone();
+                let run_end = run.clone();
                 let end: Option<String> = local.block_on(&rt, async move {
                     tokio::task::spawn_local(client.run());
                     // Until the desktop shows, give up after 30 s: an unreachable or
@@ -166,6 +174,7 @@ impl RdpSession {
                     }
                     Some("Remote Desktop session ended".into())
                 });
+                run_end.store(false, Ordering::Relaxed);
                 let cert = cert_error.lock().ok().and_then(|g| g.clone());
                 let error = cert.or(end).unwrap_or_else(|| "Remote Desktop session closed".into());
                 set(&st_end, VncStatus::Disconnected { error: Some(error) });
@@ -265,6 +274,60 @@ impl Drop for RdpSession {
 }
 
 /// IronRDP errors are terse ("[CredSSP] CredSSP"): say what to check.
+/// Serve the RDP clipboard bridges: call once per frame from the UI (main) thread.
+pub fn poll_clipboard() {
+    #[cfg(target_os = "macos")]
+    mac_clip::poll();
+}
+
+#[cfg(target_os = "macos")]
+mod mac_clip {
+    use ironrdp_client::rdp::RdpInputSender;
+    use ironrdp_cliprdr::backend::{ClipboardMessage, ClipboardMessageProxy, CliprdrBackendFactory};
+    use ironrdp_cliprdr_native::MacClipboard;
+    use std::cell::RefCell;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    /// Pasteboard activity -> CLIPRDR messages of the session.
+    #[derive(Debug)]
+    struct Proxy(RdpInputSender);
+
+    impl ClipboardMessageProxy for Proxy {
+        fn send_clipboard_message(&self, message: ClipboardMessage) {
+            let _ = self.0.send_clipboard(message);
+        }
+    }
+
+    thread_local! {
+        /// One bridge per open session (alive flag, bridge); main thread only.
+        static CLIPS: RefCell<Vec<(Arc<AtomicBool>, MacClipboard)>> = const { RefCell::new(Vec::new()) };
+    }
+
+    pub fn attach(input: RdpInputSender, alive: Arc<AtomicBool>) -> Option<Box<dyn CliprdrBackendFactory + Send>> {
+        // The bridge must be built on the main thread (it asserts it): elsewhere, no clipboard.
+        let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| MacClipboard::new(Proxy(input))));
+        match made {
+            Ok(Ok(clip)) => {
+                let factory = clip.backend_factory();
+                CLIPS.with(|v| v.borrow_mut().push((alive, clip)));
+                Some(factory)
+            }
+            _ => None,
+        }
+    }
+
+    pub fn poll() {
+        CLIPS.with(|v| {
+            let mut v = v.borrow_mut();
+            v.retain(|(alive, _)| alive.load(Ordering::Relaxed));
+            for (_, clip) in v.iter_mut() {
+                clip.poll();
+            }
+        });
+    }
+}
+
 fn friendly_error(e: &str, host: &str, port: u16) -> String {
     let l = e.to_ascii_lowercase();
     if l.contains("credssp") || l.contains("logon") || l.contains("authentication") || l.contains("access denied") {

@@ -1223,6 +1223,7 @@ impl eframe::App for XcpCenterApp {
             setup_xcp_theme(ctx, self.app_config.dark_theme);
         }
         self.mcp_poll(ctx);
+        rdp::poll_clipboard();
 
         // Ctrl+F: search field above the tree (not on the console tab: there the keys go to the guest)
         if self.active_tab != DetailTab::Console && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F)) {

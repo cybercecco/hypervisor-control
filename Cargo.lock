@@ -2458,7 +2458,7 @@ dependencies = [
 
 [[package]]
 name = "inxpire_xcp_control"
-version = "0.9.34"
+version = "0.9.35"
 dependencies = [
  "aes-gcm 0.10.3",
  "arboard",
@@ -2471,6 +2471,8 @@ dependencies = [
  "image",
  "ironrdp",
  "ironrdp-client",
+ "ironrdp-cliprdr",
+ "ironrdp-cliprdr-native",
  "ironrdp-tls",
  "keyring",
  "libc",
@@ -2544,6 +2546,8 @@ dependencies = [
  "anyhow",
  "futures-util",
  "ironrdp-cfg",
+ "ironrdp-cliprdr",
+ "ironrdp-cliprdr-native",
  "ironrdp-connector",
  "ironrdp-core",
  "ironrdp-displaycontrol",
@@ -2570,6 +2574,52 @@ dependencies = [
  "url",
  "uuid",
  "x509-cert",
+]
+
+[[package]]
+name = "ironrdp-cliprdr"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f7a3fa4ece68f64d5cfcd659c1038351133f5cf5f06176aa1225d8db1d2c0748"
+dependencies = [
+ "bitflags 2.13.2",
+ "ironrdp-core",
+ "ironrdp-pdu",
+ "ironrdp-svc",
+ "tracing",
+]
+
+[[package]]
+name = "ironrdp-cliprdr-format"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9d79afc6f812f74346821ef5d64fbc8535cd1b26c4c7f0996cefd24c55aa6b8d"
+dependencies = [
+ "ironrdp-core",
+ "png",
+]
+
+[[package]]
+name = "ironrdp-cliprdr-native"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d1064b1fdf8baa575f696da1e527150a7bd064d703052cc0b0f5b738a7bd849d"
+dependencies = [
+ "block2 0.5.1",
+ "ironrdp-cliprdr",
+ "ironrdp-cliprdr-format",
+ "ironrdp-core",
+ "nix 0.31.4",
+ "objc2 0.5.3",
+ "objc2-app-kit 0.2.2",
+ "objc2-foundation 0.2.2",
+ "tracing",
+ "wayland-client",
+ "wayland-protocols",
+ "wayland-protocols-wlr",
+ "windows 0.62.2",
+ "windows-core 0.62.2",
+ "x11rb",
 ]
 
 [[package]]
