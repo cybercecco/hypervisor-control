@@ -17,6 +17,7 @@ mod sync_ui;
 pub mod vnc;
 mod rdp;
 mod ssh;
+mod remote_io;
 
 use std::path::PathBuf;
 use config::{AppConfig, ServerConnectionConfig};

@@ -1,6 +1,6 @@
 [package]
 name = "inxpire_xcp_control"
-version = "0.9.32"
+version = "0.9.33"
 edition = "2021"
 license = "BSD-2-Clause"
 description = "inXpire Hypervisor Control - management console for XCP-ng / XenServer pools and Proxmox VE clusters"
@@ -49,6 +49,7 @@ rfd = "0.18"
 # Right click = paste in the SSH terminal (same clipboard crate egui uses)
 arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
 tokio-tungstenite = { version = "0.29", default-features = false, features = ["native-tls"] }
+roxmltree = "0.21.3"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.52", features = [

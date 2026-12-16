@@ -106,6 +106,8 @@ pub struct RemoteState {
     /// Folder logins (copy of the configuration, set by the app)
     pub creds: Vec<RemoteConnection>,
     pub cred_dialog: Option<CredDialog>,
+    pub export_dialog: Option<ExportDialog>,
+    pub import_dialog: Option<ImportDialog>,
     /// Reachability of the connections shown in the tree (connection id)
     reach: Arc<Mutex<HashMap<String, Reach>>>,
 }
@@ -123,12 +125,164 @@ struct Reach {
 const REACH_UP_SECS: u64 = 60;
 const REACH_DOWN_SECS: u64 = 20;
 
+/// "Export" window: a folder (or all) to an .ihcremote file.
+pub struct ExportDialog {
+    /// Folder exported (empty = the whole tree)
+    scope: Vec<String>,
+    with_creds: bool,
+    keep_users: bool,
+    pass1: String,
+    pass2: String,
+    error: Option<String>,
+    done: Option<String>,
+}
+
+impl ExportDialog {
+    fn new(scope: Vec<String>) -> Self {
+        ExportDialog { scope, with_creds: false, keep_users: true, pass1: String::new(), pass2: String::new(), error: None, done: None }
+    }
+}
+
+/// "Import" window: what was read, where it goes.
+pub struct ImportDialog {
+    source: String,
+    /// Encrypted own-format file waiting for its passphrase (name, text)
+    locked: Option<(String, String)>,
+    pass: String,
+    set: Option<crate::remote_io::ExportSet>,
+    unsupported: usize,
+    passwords_lost: bool,
+    /// Folder that receives the import ("" = as in the file)
+    under: String,
+    /// Choice for every duplicate (None = not asked yet)
+    dup_all: Option<crate::remote_io::Dup>,
+    /// Per-connection choices (index in the import) that differ from it
+    dup_one: HashMap<usize, crate::remote_io::Dup>,
+    error: Option<String>,
+}
+
+impl ImportDialog {
+    fn empty(under: &[String]) -> Self {
+        ImportDialog {
+            source: String::new(),
+            locked: None,
+            pass: String::new(),
+            set: None,
+            unsupported: 0,
+            passwords_lost: false,
+            under: under.iter().filter(|p| *p != NO_CUSTOMER).cloned().collect::<Vec<_>>().join("/"),
+            dup_all: None,
+            dup_one: HashMap::new(),
+            error: None,
+        }
+    }
+
+    /// Read the chosen files (several .remmina, or one file of another kind).
+    fn load(&mut self, files: Vec<std::path::PathBuf>) {
+        use crate::remote_io as io;
+        let mut texts = Vec::new();
+        for f in &files {
+            match std::fs::read(f) {
+                Ok(b) => texts.push((f.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(), String::from_utf8_lossy(&b).to_string())),
+                Err(e) => {
+                    self.error = Some(format!("{}: {}", f.display(), e));
+                    return;
+                }
+            }
+        }
+        self.source = match texts.len() {
+            0 => return,
+            1 => texts[0].0.clone(),
+            n => format!("{} files", n),
+        };
+        let mut set = io::ExportSet::default();
+        for (name, text) in texts.iter() {
+            match io::parse_any(name, text, None) {
+                Ok(io::Parsed::Own(io::Read::Set(s))) => append(&mut set, s),
+                Ok(io::Parsed::Own(io::Read::NeedPassphrase)) => {
+                    if texts.len() > 1 {
+                        self.error = Some(format!("{} is encrypted: import it on its own.", name));
+                        return;
+                    }
+                    self.locked = Some((name.clone(), text.clone()));
+                    return;
+                }
+                Ok(io::Parsed::Foreign(f)) => {
+                    self.unsupported += f.unsupported;
+                    self.passwords_lost |= f.passwords_lost;
+                    append(&mut set, f.set);
+                }
+                Err(e) => {
+                    self.error = Some(e);
+                    return;
+                }
+            }
+        }
+        self.set = Some(set);
+    }
+
+    fn unlock(&mut self) {
+        let Some((_, text)) = self.locked.clone() else { return };
+        match crate::remote_io::read(&text, Some(&self.pass)) {
+            Ok(crate::remote_io::Read::Set(s)) => {
+                self.set = Some(s);
+                self.locked = None;
+                self.pass.clear();
+                self.error = None;
+            }
+            Ok(crate::remote_io::Read::NeedPassphrase) => {}
+            Err(e) => self.error = Some(e),
+        }
+    }
+}
+
+fn append(a: &mut crate::remote_io::ExportSet, b: crate::remote_io::ExportSet) {
+    for f in b.folders {
+        if !a.folders.contains(&f) {
+            a.folders.push(f);
+        }
+    }
+    a.connections.extend(b.connections);
+    a.creds.extend(b.creds);
+}
+
+/// Remmina profiles of this user (Linux), if any.
+fn remmina_files() -> Vec<std::path::PathBuf> {
+    let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) else { return Vec::new() };
+    let mut dirs = vec![home.join(".local/share/remmina"), home.join(".remmina")];
+    if let Some(x) = std::env::var_os("XDG_DATA_HOME") {
+        dirs.insert(0, std::path::PathBuf::from(x).join("remmina"));
+    }
+    for d in dirs {
+        if let Ok(rd) = std::fs::read_dir(&d) {
+            let v: Vec<_> = rd.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.extension().map(|x| x == "remmina").unwrap_or(false)).collect();
+            if !v.is_empty() {
+                return v;
+            }
+        }
+    }
+    Vec::new()
+}
+
+fn pick_import_files() -> Option<Vec<std::path::PathBuf>> {
+    rfd::FileDialog::new()
+        .set_title("Import Remote connections")
+        .add_filter("All supported", &[crate::remote_io::EXTENSION, "remmina", "rdm", "xml", "csv", "json"])
+        .add_filter("inXpire Remote export", &[crate::remote_io::EXTENSION])
+        .add_filter("Remmina profiles", &["remmina"])
+        .add_filter("Remote Desktop Manager (.rdm / .xml / .csv)", &["rdm", "xml", "csv"])
+        .add_filter("All files", &["*"])
+        .pick_files()
+}
+
 /// "Credentials" window of a folder: one login per protocol.
 pub struct CredDialog {
     path: Vec<String>,
     /// RDP, VNC, SSH (in RemoteProtocol::ALL order)
     logins: Vec<RemoteConnection>,
     show_secret: bool,
+    /// "Apply to everything below" asked: waiting for the confirmation
+    confirm_force: bool,
 }
 
 fn new_id() -> String {
@@ -394,6 +548,29 @@ pub fn render_tree(ui: &mut Ui, remotes: &[RemoteConnection], folders: &[String]
         if ui.button("📁").on_hover_text("New customer folder").clicked() {
             st.folder_dialog = Some(FolderDialog { parent: Vec::new(), rename: None, name: String::new(), error: None });
         }
+        ui.menu_button("⇅", |ui| {
+            if ui.button("📤 Export all...").on_hover_text("Save the whole tree to a file for a colleague, with or without credentials").clicked() {
+                st.export_dialog = Some(ExportDialog::new(Vec::new()));
+                ui.close_menu();
+            }
+            if ui.button("📥 Import from file...").on_hover_text("inXpire Remote export, Remmina profiles, Devolutions Remote Desktop Manager .rdm / .csv, mRemoteNG .csv").clicked() {
+                ui.close_menu();
+                if let Some(files) = pick_import_files() {
+                    let mut d = ImportDialog::empty(&[]);
+                    d.load(files);
+                    st.import_dialog = Some(d);
+                }
+            }
+            let rem = remmina_files();
+            if !rem.is_empty() && ui.button(format!("📥 Import from Remmina on this PC ({})", rem.len())).clicked() {
+                let mut d = ImportDialog::empty(&[]);
+                d.load(rem);
+                st.import_dialog = Some(d);
+                ui.close_menu();
+            }
+        })
+        .response
+        .on_hover_text("Export / import");
         let w = (ui.available_width() - 2.0).max(40.0);
         let r = ui.add_sized([w, 20.0], egui::TextEdit::singleline(&mut st.filter).hint_text("🔍 Search name, host, customer, tag…").desired_width(w));
         if r.has_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
@@ -457,15 +634,273 @@ pub fn render_tree(ui: &mut Ui, remotes: &[RemoteConnection], folders: &[String]
         }
     }
     folder_window(ui.ctx(), remotes, folders, st, &mut action);
-    cred_window(ui.ctx(), st, &mut action);
+    cred_window(ui.ctx(), remotes, folders, st, &mut action);
+    export_window(ui.ctx(), remotes, folders, st);
+    import_window(ui.ctx(), remotes, folders, st, &mut action);
     action
 }
 
+fn export_window(ctx: &egui::Context, remotes: &[RemoteConnection], folders: &[String], st: &mut RemoteState) {
+    use crate::remote_io as io;
+    let creds = st.creds.clone();
+    let Some(d) = st.export_dialog.as_mut() else { return };
+    let mut open = true;
+    let mut close = false;
+    let what = if d.scope.is_empty() { "all connections".to_string() } else { d.scope.join(" / ") };
+    egui::Window::new(format!("📤 Export {}", what)).open(&mut open).collapsible(false).resizable(false).default_width(440.0).show(ctx, |ui| {
+        let set = io::select(remotes, folders, &creds, &d.scope);
+        ui.label(format!("{} connection(s), {} folder(s), {} folder login(s).", set.connections.len(), set.folders.len(), set.creds.len()));
+        ui.add_space(6.0);
+        ui.checkbox(&mut d.with_creds, "Include credentials (passwords, SSH keys and passphrases)");
+        if d.with_creds {
+            ui.label(RichText::new("The file is encrypted with this passphrase. Give it to your colleague by another channel (phone, not in the same e-mail).").small().color(crate::ui::theme::map(Color32::GRAY)));
+            egui::Grid::new("exp_pass").num_columns(2).spacing([10.0, 4.0]).show(ui, |ui| {
+                ui.label("Passphrase");
+                ui.add(egui::TextEdit::singleline(&mut d.pass1).password(true).desired_width(220.0));
+                ui.end_row();
+                ui.label("Repeat");
+                ui.add(egui::TextEdit::singleline(&mut d.pass2).password(true).desired_width(220.0));
+                ui.end_row();
+            });
+        } else {
+            ui.checkbox(&mut d.keep_users, "Keep user names and domains");
+            ui.label(RichText::new("Passwords, SSH keys and passphrases are left out: the file is plain JSON.").small().color(crate::ui::theme::map(Color32::GRAY)));
+        }
+        if let Some(e) = &d.error {
+            ui.label(RichText::new(e).color(crate::ui::theme::rgb(200, 40, 40)));
+        }
+        if let Some(m) = &d.done {
+            ui.label(RichText::new(m).color(crate::ui::theme::rgb(20, 140, 60)));
+        }
+        ui.separator();
+        ui.horizontal(|ui| {
+            if ui.add_enabled(!set.connections.is_empty() || !set.folders.is_empty(), egui::Button::new("💾 Save to file...")).clicked() {
+                let mut set = set.clone();
+                let pass = if d.with_creds {
+                    if d.pass1 != d.pass2 {
+                        d.error = Some("The two passphrases differ.".into());
+                        return;
+                    }
+                    Some(d.pass1.clone())
+                } else {
+                    io::strip_secrets(&mut set);
+                    if !d.keep_users {
+                        for c in set.connections.iter_mut() {
+                            c.username.clear();
+                            c.domain.clear();
+                        }
+                        set.creds.clear();
+                    }
+                    None
+                };
+                match io::write(&set, pass.as_deref()) {
+                    Err(e) => d.error = Some(e),
+                    Ok(text) => {
+                        let base = d.scope.last().cloned().unwrap_or_else(|| "remote".into()).replace(|c: char| !c.is_alphanumeric() && c != '-' && c != '_', "_");
+                        let file = rfd::FileDialog::new()
+                            .set_title("Save Remote connections")
+                            .set_file_name(format!("{}-connections.{}", base, io::EXTENSION))
+                            .add_filter("inXpire Remote export", &[io::EXTENSION])
+                            .save_file();
+                        if let Some(p) = file {
+                            match std::fs::write(&p, text) {
+                                Ok(_) => {
+                                    d.error = None;
+                                    d.pass1.clear();
+                                    d.pass2.clear();
+                                    d.done = Some(format!("Saved {} connection(s) to {}{}", set.connections.len(), p.display(), if pass.is_some() { " (encrypted)" } else { "" }));
+                                }
+                                Err(e) => d.error = Some(format!("{}: {}", p.display(), e)),
+                            }
+                        }
+                    }
+                }
+            }
+            if ui.button("Close").clicked() {
+                close = true;
+            }
+        });
+    });
+    if !open || close {
+        st.export_dialog = None;
+    }
+}
+
+fn import_window(ctx: &egui::Context, remotes: &[RemoteConnection], folders: &[String], st: &mut RemoteState, action: &mut RemoteAction) {
+    use crate::remote_io as io;
+    let creds = st.creds.clone();
+    let Some(d) = st.import_dialog.as_mut() else { return };
+    let mut open = true;
+    let mut close = false;
+    egui::Window::new(format!("📥 Import {}", d.source)).open(&mut open).collapsible(false).default_width(560.0).show(ctx, |ui| {
+        if let Some(e) = &d.error {
+            ui.label(RichText::new(e).color(crate::ui::theme::rgb(200, 40, 40)));
+        }
+        if d.locked.is_some() {
+            ui.label("The file is encrypted: it holds credentials. Enter the passphrase chosen at export.");
+            ui.horizontal(|ui| {
+                let r = ui.add(egui::TextEdit::singleline(&mut d.pass).password(true).desired_width(240.0));
+                if ui.button("🔓 Open").clicked() || (r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))) {
+                    d.unlock();
+                }
+            });
+            if ui.button("Cancel").clicked() {
+                close = true;
+            }
+            return;
+        }
+        let Some(set) = d.set.as_ref() else {
+            if ui.button("Close").clicked() {
+                close = true;
+            }
+            return;
+        };
+        ui.label(format!("{} connection(s), {} folder(s), {} folder login(s).", set.connections.len(), set.folders.len(), set.creds.len()));
+        if d.unsupported > 0 {
+            ui.label(RichText::new(format!("{} entr(ies) of other kinds (web, SPICE, ...) left out.", d.unsupported)).small().color(crate::ui::theme::map(Color32::GRAY)));
+        }
+        if d.passwords_lost {
+            ui.label(RichText::new("⚠ The passwords are encrypted by the other tool and are not imported: set them afterwards, or give logins to the folders.").color(crate::ui::theme::rgb(190, 110, 0)));
+        }
+        if set.has_secrets() {
+            ui.label(RichText::new("🔑 Credentials included: they are stored encrypted on this PC.").small());
+        }
+        ui.add_space(4.0);
+        egui::Grid::new("imp_opts").num_columns(2).spacing([10.0, 4.0]).show(ui, |ui| {
+            ui.label("Put under folder");
+            ui.add(egui::TextEdit::singleline(&mut d.under).hint_text("as in the file (e.g. From Luca/Acme)").desired_width(300.0));
+            ui.end_row();
+        });
+        let under: Vec<String> = split_folder(&d.under);
+        let dups = io::duplicates(remotes, set);
+        let ndup = dups.iter().filter(|x| x.is_some()).count();
+        if ndup > 0 {
+            ui.add_space(4.0);
+            egui::Frame::group(ui.style()).fill(crate::ui::theme::rgb(255, 246, 225)).show(ui, |ui| {
+                ui.label(RichText::new(format!("⚠ {} connection(s) already in the tree (same protocol, host and port). What should be done with them?", ndup)).strong().color(crate::ui::theme::rgb(150, 90, 0)));
+                ui.horizontal(|ui| {
+                    for (v, l, tip) in [
+                        (io::Dup::Skip, "Skip", "Leave the existing ones as they are"),
+                        (io::Dup::Replace, "Replace", "Update the existing ones with the file; they keep their folder, and logins empty in the file are kept"),
+                        (io::Dup::Keep, "Keep both", "Add them as new connections"),
+                    ] {
+                        if ui.radio(d.dup_all == Some(v), l).on_hover_text(tip).clicked() {
+                            d.dup_all = Some(v);
+                            d.dup_one.clear();
+                        }
+                    }
+                });
+                egui::CollapsingHeader::new(format!("Choose one by one ({})", ndup)).id_salt("imp_dups").show(ui, |ui| {
+                    egui::ScrollArea::vertical().max_height(180.0).show(ui, |ui| {
+                        egui::Grid::new("imp_dup_grid").num_columns(3).striped(true).spacing([10.0, 2.0]).show(ui, |ui| {
+                            for (i, e) in dups.iter().enumerate() {
+                                let Some(e) = e else { continue };
+                                let c = &set.connections[i];
+                                let ex = &remotes[*e];
+                                ui.label(format!("{} {}  ({}:{})", icon(c.protocol), c.title(), c.host, c.port()));
+                                ui.label(RichText::new(format!("exists as {}", ex.path_label())).small().color(crate::ui::theme::map(Color32::GRAY)));
+                                let cur = d.dup_one.get(&i).copied().or(d.dup_all);
+                                let txt = match cur {
+                                    Some(io::Dup::Skip) => "Skip",
+                                    Some(io::Dup::Replace) => "Replace",
+                                    Some(io::Dup::Keep) => "Keep both",
+                                    None => "— choose —",
+                                };
+                                egui::ComboBox::from_id_salt(("imp_dup", i)).selected_text(txt).width(100.0).show_ui(ui, |ui| {
+                                    for (v, l) in [(io::Dup::Skip, "Skip"), (io::Dup::Replace, "Replace"), (io::Dup::Keep, "Keep both")] {
+                                        if ui.selectable_label(cur == Some(v), l).clicked() {
+                                            d.dup_one.insert(i, v);
+                                        }
+                                    }
+                                });
+                                ui.end_row();
+                            }
+                        });
+                    });
+                });
+            });
+        }
+        let undecided = dups.iter().enumerate().filter(|(i, e)| e.is_some() && !d.dup_one.contains_key(i) && d.dup_all.is_none()).count();
+        let (dall, done) = (d.dup_all, d.dup_one.clone());
+        let m = io::merge(remotes, folders, &creds, set, &under, &|i| done.get(&i).copied().or(dall).unwrap_or(io::Dup::Skip));
+        ui.add_space(4.0);
+        egui::ScrollArea::vertical().max_height(260.0).auto_shrink([false, true]).show(ui, |ui| {
+            egui::Grid::new("imp_preview").num_columns(3).striped(true).spacing([12.0, 2.0]).show(ui, |ui| {
+                for c in m.remotes.iter().skip(remotes.len()).take(300) {
+                    ui.label(format!("{} {}", icon(c.protocol), c.title()));
+                    ui.label(format!("{}:{}", c.host, c.port()));
+                    ui.label(RichText::new(c.path().join(" / ")).color(crate::ui::theme::map(Color32::GRAY)));
+                    ui.end_row();
+                }
+            });
+        });
+        ui.separator();
+        ui.horizontal(|ui| {
+            let mut parts = vec![format!("{} new", m.added)];
+            if m.replaced > 0 {
+                parts.push(format!("{} replaced", m.replaced));
+            }
+            if m.skipped > 0 {
+                parts.push(format!("{} skipped", m.skipped));
+            }
+            let summary = parts.join(", ");
+            let any = m.added > 0 || m.replaced > 0 || m.folders.len() > folders.len();
+            let btn = ui.add_enabled(undecided == 0 && any, egui::Button::new(RichText::new(format!("📥 Import ({})", summary)).strong()));
+            if undecided > 0 {
+                ui.label(RichText::new(format!("Choose what to do with {} duplicate(s)", undecided)).color(crate::ui::theme::rgb(150, 90, 0)));
+            }
+            if btn.clicked() {
+                *action = RemoteAction::Reorganize {
+                    what: format!("Imported from {}: {}", d.source, summary),
+                    remotes: m.remotes,
+                    folders: m.folders,
+                    creds: m.creds,
+                };
+                close = true;
+            }
+            if ui.button("Cancel").clicked() {
+                close = true;
+            }
+        });
+    });
+    if !open || close {
+        st.import_dialog = None;
+    }
+}
+
 /// Folder "Credentials" window.
-fn cred_window(ctx: &egui::Context, st: &mut RemoteState, action: &mut RemoteAction) {
+/// Folder logins `logins` (one per protocol) set on `path`, forced on
+/// everything below it: for each protocol that has a login, the connections
+/// under the folder lose their own login and the sub-folders theirs, so all of
+/// them use the folder's. Returns (connections, folder logins, connections
+/// changed, sub-folder logins removed).
+pub(crate) fn force_down(remotes: &[RemoteConnection], creds: &[RemoteConnection], path: &[String], logins: &[RemoteConnection]) -> (Vec<RemoteConnection>, Vec<RemoteConnection>, usize, usize) {
+    let protos: Vec<RemoteProtocol> = logins.iter().filter(|l| !l.has_no_login()).map(|l| l.protocol).collect();
+    let mut rs = remotes.to_vec();
+    let mut changed = 0;
+    for c in rs.iter_mut().filter(|c| protos.contains(&c.protocol) && c.path().starts_with(path)) {
+        if !c.has_no_login() || !c.domain.is_empty() {
+            changed += 1;
+        }
+        c.username.clear();
+        c.password.clear();
+        c.domain.clear();
+        c.private_key.clear();
+        c.key_passphrase.clear();
+    }
+    let me = path.join("/");
+    let before = creds.len();
+    let mut cs: Vec<RemoteConnection> = creds.iter().filter(|c| c.folder != me && !(protos.contains(&c.protocol) && split_folder(&c.folder).starts_with(path))).cloned().collect();
+    let removed = before - cs.len() - creds.iter().filter(|c| c.folder == me).count();
+    cs.extend(logins.iter().filter(|l| !l.has_no_login()).cloned());
+    (rs, cs, changed, removed)
+}
+
+fn cred_window(ctx: &egui::Context, remotes: &[RemoteConnection], folders: &[String], st: &mut RemoteState, action: &mut RemoteAction) {
+    let creds = st.creds.clone();
     let Some(d) = st.cred_dialog.as_mut() else { return };
     let mut open = true;
-    let (mut save, mut cancel) = (false, false);
+    let (mut save, mut cancel, mut force) = (false, false, false);
     egui::Window::new(format!("🔑 Credentials of {}", d.path.join(" / ")))
         .open(&mut open)
         .collapsible(false)
@@ -529,16 +964,56 @@ fn cred_window(ctx: &egui::Context, st: &mut RemoteState, action: &mut RemoteAct
             }
             ui.checkbox(&mut d.show_secret, "Show passwords");
             ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                if ui.button(RichText::new("💾 Save").strong()).clicked() {
-                    save = true;
-                }
-                if ui.button("Cancel").clicked() {
-                    cancel = true;
-                }
-            });
+            let any = d.logins.iter().any(|l| !l.has_no_login());
+            if d.confirm_force {
+                let (_, _, n, m) = force_down(remotes, &creds, &d.path, &d.logins);
+                let protos: Vec<&str> = d.logins.iter().filter(|l| !l.has_no_login()).map(|l| l.protocol.label()).collect();
+                ui.label(
+                    RichText::new(format!(
+                        "⚠ {} connection(s) and {} sub-folder(s) below will lose their own {} login and use these.",
+                        n,
+                        m,
+                        protos.join(" / ")
+                    ))
+                    .strong()
+                    .color(crate::ui::theme::rgb(190, 60, 20)),
+                );
+                ui.horizontal(|ui| {
+                    if ui.button(RichText::new("Confirm: overwrite below").strong().color(crate::ui::theme::rgb(190, 60, 20))).clicked() {
+                        force = true;
+                    }
+                    if ui.button("Back").clicked() {
+                        d.confirm_force = false;
+                    }
+                });
+            } else {
+                ui.horizontal(|ui| {
+                    if ui.button(RichText::new("💾 Save").strong()).clicked() {
+                        save = true;
+                    }
+                    if ui
+                        .add_enabled(any, egui::Button::new("⬇ Save and apply to everything below"))
+                        .on_hover_text("The connections and sub-folders under this folder lose their own login for these protocols, so they all use this one")
+                        .clicked()
+                    {
+                        d.confirm_force = true;
+                    }
+                    if ui.button("Cancel").clicked() {
+                        cancel = true;
+                    }
+                });
+            }
         });
-    if save {
+    if force {
+        let (rs, cs, n, m) = force_down(remotes, &creds, &d.path, &d.logins);
+        *action = RemoteAction::Reorganize {
+            remotes: rs,
+            folders: folders.to_vec(),
+            creds: cs,
+            what: format!("Credentials of '{}' applied to everything below ({} connection(s), {} sub-folder(s) reset)", d.path.join(" / "), n, m),
+        };
+        st.cred_dialog = None;
+    } else if save {
         let creds = d.logins.iter().filter(|l| !l.has_no_login()).cloned().collect();
         *action = RemoteAction::SaveFolderCreds { path: d.path.join("/"), creds };
         st.cred_dialog = None;
@@ -634,13 +1109,27 @@ fn draw_node(ui: &mut Ui, node: &Node, path: &mut Vec<String>, st: &mut RemoteSt
                         })
                     })
                     .collect();
-                st.cred_dialog = Some(CredDialog { path: here.clone(), logins, show_secret: false });
+                st.cred_dialog = Some(CredDialog { path: here.clone(), logins, show_secret: false, confirm_force: false });
                 ui.close_menu();
             }
             if ui.button("📁 New sub-folder...").clicked() {
                 st.folder_dialog = Some(FolderDialog { parent: here.clone(), rename: None, name: String::new(), error: None });
                 ui.close_menu();
             }
+            ui.separator();
+            if ui.button("📤 Export folder...").clicked() {
+                st.export_dialog = Some(ExportDialog::new(here.clone()));
+                ui.close_menu();
+            }
+            if ui.button("📥 Import here...").clicked() {
+                ui.close_menu();
+                if let Some(files) = pick_import_files() {
+                    let mut d = ImportDialog::empty(&here);
+                    d.load(files);
+                    st.import_dialog = Some(d);
+                }
+            }
+            ui.separator();
             if here[0] != NO_CUSTOMER || here.len() > 1 {
                 if ui.button("✏ Rename...").clicked() {
                     st.folder_dialog = Some(FolderDialog { parent: here[..here.len() - 1].to_vec(), rename: Some(here.clone()), name: here.last().cloned().unwrap_or_default(), error: None });
@@ -1439,6 +1928,27 @@ mod tests {
         let mut c = RemoteConnection::default();
         place(&mut c, &[NO_CUSTOMER.to_string(), "Lab".to_string()]);
         assert_eq!((c.customer.as_str(), c.folder.as_str()), ("", "Lab"));
+    }
+
+    #[test]
+    fn folder_logins_forced_on_descendants() {
+        let mk = |id: &str, folder: &str, proto: RemoteProtocol, user: &str| RemoteConnection { id: id.into(), host: id.into(), customer: "Acme".into(), folder: folder.into(), protocol: proto, username: user.into(), password: if user.is_empty() { String::new() } else { "p".into() }, ..Default::default() };
+        let rs = vec![mk("a", "Site", RemoteProtocol::Rdp, "old"), mk("b", "Site", RemoteProtocol::Ssh, "root"), mk("c", "", RemoteProtocol::Rdp, ""), mk("d", "", RemoteProtocol::Rdp, "x")];
+        let mut other = mk("o", "", RemoteProtocol::Rdp, "keep");
+        other.customer = "Other".into();
+        let mut rs = rs;
+        rs.push(other);
+        let sub = RemoteConnection { id: RemoteConnection::cred_id("Acme/Site", RemoteProtocol::Rdp), folder: "Acme/Site".into(), protocol: RemoteProtocol::Rdp, username: "site".into(), ..Default::default() };
+        let sub_ssh = RemoteConnection { folder: "Acme/Site".into(), protocol: RemoteProtocol::Ssh, username: "ssh".into(), ..sub.clone() };
+        let login = RemoteConnection { id: RemoteConnection::cred_id("Acme", RemoteProtocol::Rdp), folder: "Acme".into(), protocol: RemoteProtocol::Rdp, username: "admin".into(), password: "pw".into(), ..Default::default() };
+        let (rs2, cs, n, m) = force_down(&rs, &[sub, sub_ssh], &["Acme".to_string()], &[login]);
+        assert_eq!((n, m), (2, 1), "a and d lose their RDP login, Acme/Site its RDP folder login");
+        assert!(rs2[0].username.is_empty() && rs2[3].username.is_empty());
+        assert_eq!(rs2[1].username, "root", "SSH untouched");
+        assert_eq!(rs2[4].username, "keep", "other customers untouched");
+        assert!(cs.iter().any(|c| c.folder == "Acme/Site" && c.protocol == RemoteProtocol::Ssh));
+        assert!(cs.iter().any(|c| c.folder == "Acme" && c.username == "admin"));
+        assert_eq!(rs2[0].with_inherited(&cs).0.username, "admin");
     }
 
     #[test]
