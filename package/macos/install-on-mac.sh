@@ -56,9 +56,20 @@ SSH=(ssh -o ControlMaster=no -o ControlPath=none -o ConnectTimeout=300 "$M")
 TMP="$DIST/.$NAME.part"
 trap 'rm -f "$TMP"' EXIT
 if [ "$BUILD" = 1 ]; then
-  # The archive includes oauth-clients.env: the build embeds the OAuth client
-  # IDs from it. It goes only to the build Mac, as the earlier rsync did.
-  tar -czf - -C "$SRC" --exclude=./target --exclude=./.git . \
+  # The OAuth client IDs live outside the repo, in ~/.config/ihc/oauth-clients.env
+  # (or the file named by IHC_OAUTH_ENV). It is added to the same tar stream as
+  # oauth-clients.env at the archive root, so on the Mac it lands in
+  # ~/inxpire-xcp-control/oauth-clients.env and build.rs embeds the IDs from it.
+  # It goes only to the build Mac, inside the single SSH session (one sign-in).
+  # A stale oauth-clients.env left in the sources is never sent.
+  OAUTH_ENV="${IHC_OAUTH_ENV:-$HOME/.config/ihc/oauth-clients.env}"
+  OAUTH_ARGS=()
+  if [ -f "$OAUTH_ENV" ]; then
+    OAUTH_ARGS=(-C "$(dirname "$OAUTH_ENV")" --transform "s|^$(basename "$OAUTH_ENV")\$|oauth-clients.env|" "$(basename "$OAUTH_ENV")")
+  else
+    echo "Warning: $OAUTH_ENV not found: the Mac build will have no cloud sync logins" >&2
+  fi
+  tar -czf - -C "$SRC" --exclude=./target --exclude=./.git --exclude=./oauth-clients.env . "${OAUTH_ARGS[@]}" \
     | "${SSH[@]}" "mkdir -p ~/inxpire-xcp-control && BUILD=1 VER=$VER bash -c '$REMOTE'" >"$TMP"
 else
   "${SSH[@]}" "BUILD=0 VER=$VER bash -c '$REMOTE'" </dev/null >"$TMP"

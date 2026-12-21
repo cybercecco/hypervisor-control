@@ -709,7 +709,9 @@ pub fn render_console_tab(
                 let (width, height) = if session.fullscreen {
                     (available_size.x.max(320.0), available_size.y.max(240.0))
                 } else {
-                    (available_size.x.max(640.0), (available_size.y - 12.0).clamp(380.0, 850.0))
+                    // All the height there is: a fixed cap left the lower part of tall,
+                    // high-resolution windows empty (and Remote Desktop sized to it)
+                    (available_size.x.max(640.0), (available_size.y - 12.0).max(380.0))
                 };
 
                 let (screen_rect, response) = ui.allocate_exact_size(Vec2::new(width, height), egui::Sense::click_and_drag());

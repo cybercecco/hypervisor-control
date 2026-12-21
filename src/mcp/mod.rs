@@ -16,7 +16,7 @@ pub mod tools;
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::Arc;
 use std::time::Duration;
@@ -24,6 +24,10 @@ use std::time::Duration;
 pub const DEFAULT_PORT: u16 = 8765;
 const PROTOCOL_VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
 const MAX_BODY: usize = 1024 * 1024;
+/// Request line + all headers, in total
+const MAX_HEAD: usize = 64 * 1024;
+/// Connections served at the same time; more get 503
+const MAX_CONNS: usize = 32;
 /// How long a change waits for the user's approval before it is dropped
 pub const APPROVAL_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
@@ -65,14 +69,23 @@ pub fn start(port: u16, token: String, tx: Sender<McpRequest>, wake: Arc<dyn Fn(
     listener.set_nonblocking(true).map_err(|e| e.to_string())?;
     let stop = Arc::new(AtomicBool::new(false));
     let s = stop.clone();
+    let conns = Arc::new(AtomicUsize::new(0));
     std::thread::Builder::new()
         .name("mcp-server".into())
         .spawn(move || {
             while !s.load(Ordering::Relaxed) {
                 match listener.accept() {
                     Ok((stream, _)) => {
+                        let _ = stream.set_nonblocking(false);
+                        let Some(slot) = ConnSlot::acquire(&conns, MAX_CONNS) else {
+                            let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+                            let _ = respond(&stream, "503 Service Unavailable", &[("Retry-After", "1".into())], &json!({"error": "too many connections"}).to_string());
+                            continue;
+                        };
                         let (token, tx, wake) = (token.clone(), tx.clone(), wake.clone());
+                        // If the thread cannot start, the closure (and the slot) is dropped
                         let _ = std::thread::Builder::new().name("mcp-conn".into()).spawn(move || {
+                            let _slot = slot; // freed when the thread ends, even on a panic
                             let _ = serve(stream, &token, &tx, &*wake);
                         });
                     }
@@ -83,6 +96,31 @@ pub fn start(port: u16, token: String, tx: Sender<McpRequest>, wake: Arc<dyn Fn(
         })
         .map_err(|e| e.to_string())?;
     Ok(McpServer { stop, port })
+}
+
+/// One of the `MAX_CONNS` connection slots; dropping it frees the slot.
+struct ConnSlot(Arc<AtomicUsize>);
+
+impl ConnSlot {
+    fn acquire(count: &Arc<AtomicUsize>, max: usize) -> Option<ConnSlot> {
+        // compare_exchange loop: same on old and new toolchains (fetch_update / try_update differ)
+        let mut n = count.load(Ordering::Acquire);
+        loop {
+            if n >= max {
+                return None;
+            }
+            match count.compare_exchange_weak(n, n + 1, Ordering::AcqRel, Ordering::Acquire) {
+                Ok(_) => return Some(ConnSlot(count.clone())),
+                Err(cur) => n = cur,
+            }
+        }
+    }
+}
+
+impl Drop for ConnSlot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
 }
 
 struct HttpRequest {
@@ -100,18 +138,34 @@ impl HttpRequest {
 
 fn read_request(stream: &TcpStream) -> Result<HttpRequest, String> {
     stream.set_read_timeout(Some(READ_TIMEOUT)).map_err(|e| e.to_string())?;
-    let mut r = BufReader::new(stream);
+    parse_request(&mut BufReader::new(stream))
+}
+
+/// One line of the request head, counted against `MAX_HEAD` (`total` so far).
+fn read_head_line<R: BufRead>(r: &mut R, total: &mut usize, line: &mut String) -> Result<(), String> {
+    let remaining = MAX_HEAD.saturating_sub(*total);
+    if remaining == 0 {
+        return Err("request head too large".into());
+    }
+    let n = r.by_ref().take(remaining as u64).read_line(line).map_err(|e| e.to_string())?;
+    *total += n;
+    if !line.ends_with('\n') {
+        return Err(if n >= remaining { "request head too large" } else { "incomplete request" }.into());
+    }
+    Ok(())
+}
+
+fn parse_request<R: BufRead>(r: &mut R) -> Result<HttpRequest, String> {
+    let mut total = 0usize;
     let mut line = String::new();
-    r.read_line(&mut line).map_err(|e| e.to_string())?;
+    read_head_line(r, &mut total, &mut line)?;
     let mut parts = line.split_whitespace();
     let method = parts.next().ok_or("empty request")?.to_string();
     let path = parts.next().ok_or("no path")?.to_string();
     let mut headers = Vec::new();
     loop {
         let mut h = String::new();
-        if r.read_line(&mut h).map_err(|e| e.to_string())? == 0 {
-            break;
-        }
+        read_head_line(r, &mut total, &mut h)?;
         let h = h.trim_end();
         if h.is_empty() {
             break;
@@ -132,15 +186,25 @@ fn read_request(stream: &TcpStream) -> Result<HttpRequest, String> {
     Ok(HttpRequest { method, path, headers, body })
 }
 
-fn respond(mut stream: &TcpStream, status: &str, extra: &[(&str, String)], body: &str) -> std::io::Result<()> {
+/// Status line and headers. A header whose name or value holds CR / LF (the
+/// session id is echoed from the client) is left out: no header injection.
+fn response_head(status: &str, extra: &[(&str, String)], body: &str) -> String {
     let mut head = format!("HTTP/1.1 {}\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\n", status, body.len());
     if !body.is_empty() {
         head.push_str("Content-Type: application/json\r\n");
     }
     for (k, v) in extra {
+        if k.contains(['\r', '\n']) || v.contains(['\r', '\n']) {
+            continue;
+        }
         head.push_str(&format!("{}: {}\r\n", k, v));
     }
     head.push_str("\r\n");
+    head
+}
+
+fn respond(mut stream: &TcpStream, status: &str, extra: &[(&str, String)], body: &str) -> std::io::Result<()> {
+    let head = response_head(status, extra, body);
     stream.write_all(head.as_bytes())?;
     stream.write_all(body.as_bytes())?;
     stream.flush()
@@ -160,12 +224,20 @@ fn origin_ok(origin: Option<&str>) -> bool {
     match origin {
         None => true,
         Some(o) => {
-            let host = o.split_once("://").map(|(_, h)| h).unwrap_or(o);
-            if host.starts_with("[::1]") {
-                return true;
+            let rest = o.split_once("://").map(|(_, h)| h).unwrap_or(o);
+            let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+            if authority.contains('@') {
+                return false; // userinfo: "http://localhost@evil.example"
             }
-            let host = host.split(['/', ':']).next().unwrap_or("");
-            matches!(host, "127.0.0.1" | "localhost")
+            let port_ok = |p: Option<&str>| p.map(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())).unwrap_or(true);
+            if let Some(after) = authority.strip_prefix("[::1]") {
+                return after.is_empty() || (after.starts_with(':') && port_ok(Some(&after[1..])));
+            }
+            let (host, port) = match authority.split_once(':') {
+                Some((h, p)) => (h, Some(p)),
+                None => (authority, None),
+            };
+            matches!(host, "127.0.0.1" | "localhost") && port_ok(port)
         }
     }
 }
@@ -296,8 +368,74 @@ mod tests {
     fn origin_and_secret_checks() {
         assert!(origin_ok(None) && origin_ok(Some("http://localhost:3000")) && origin_ok(Some("http://127.0.0.1")));
         assert!(!origin_ok(Some("https://evil.example")) && !origin_ok(Some("http://localhost.evil.example")) && !origin_ok(Some("null")));
+        assert!(origin_ok(Some("http://[::1]")) && origin_ok(Some("http://[::1]:3000")) && origin_ok(Some("http://[::1]:3000/app")) && origin_ok(Some("http://localhost/x")));
+        assert!(!origin_ok(Some("http://[::1].evil.example")) && !origin_ok(Some("http://[::1]:x.evil.example")) && !origin_ok(Some("http://[::1]evil")));
+        assert!(!origin_ok(Some("http://user@localhost")) && !origin_ok(Some("http://localhost@evil.example")) && !origin_ok(Some("http://localhost:3000@evil.example")));
+        assert!(!origin_ok(Some("http://localhost:evil")));
         assert!(same_secret("abc", "abc") && !same_secret("abc", "abd") && !same_secret("abc", "ab"));
         assert!(new_token().len() >= 43);
+    }
+
+    fn parse(raw: &[u8]) -> Result<HttpRequest, String> {
+        parse_request(&mut std::io::Cursor::new(raw.to_vec()))
+    }
+
+    #[test]
+    fn request_head_is_capped() {
+        let r = parse(b"POST /mcp HTTP/1.1\r\nContent-Length: 4\r\nX-A: b\r\n\r\nbody").unwrap();
+        assert_eq!((r.method.as_str(), r.path.as_str(), r.body.as_slice()), ("POST", "/mcp", &b"body"[..]));
+        assert_eq!(r.header("x-a"), Some("b"));
+        // one huge header line
+        let mut big = b"POST /mcp HTTP/1.1\r\nX-Big: ".to_vec();
+        big.extend(std::iter::repeat(b'a').take(MAX_HEAD));
+        big.extend(b"\r\n\r\n");
+        assert_eq!(parse(&big).err().unwrap(), "request head too large");
+        // many headers, each small, over the cap in total
+        let mut many = b"POST /mcp HTTP/1.1\r\n".to_vec();
+        for i in 0..90 {
+            many.extend(format!("X-{}: {}\r\n", i, "a".repeat(1000)).as_bytes());
+        }
+        many.extend(b"\r\n");
+        assert_eq!(parse(&many).err().unwrap(), "request head too large");
+        // a huge request line
+        let mut line = b"GET /".to_vec();
+        line.extend(std::iter::repeat(b'a').take(MAX_HEAD + 10));
+        assert_eq!(parse(&line).err().unwrap(), "request head too large");
+        // cut short
+        assert_eq!(parse(b"POST /mcp HTTP/1.1\r\nX-A: b").err().unwrap(), "incomplete request");
+        assert_eq!(parse(b"POST /mcp HTTP/1.1\r\n").err().unwrap(), "incomplete request");
+        // the body is not counted in the head cap
+        let body = "x".repeat(MAX_HEAD * 2);
+        let raw = format!("POST /mcp HTTP/1.1\r\nContent-Length: {}\r\n\r\n{}", body.len(), body);
+        assert_eq!(parse(raw.as_bytes()).unwrap().body.len(), body.len());
+    }
+
+    #[test]
+    fn response_headers_drop_cr_lf() {
+        let h = response_head("200 OK", &[("Mcp-Session-Id", "abc\r\nSet-Cookie: x=1".into()), ("Mcp-Session-Id", "ok-id".into()), ("X\nY", "v".into())], "{}");
+        assert!(!h.contains("Set-Cookie") && !h.contains("X\nY"));
+        assert!(h.contains("Mcp-Session-Id: ok-id\r\n"));
+        assert!(h.ends_with("\r\n\r\n") && h.matches("\r\n\r\n").count() == 1);
+    }
+
+    #[test]
+    fn connection_slots_are_capped_and_freed() {
+        let n = Arc::new(AtomicUsize::new(0));
+        let held: Vec<ConnSlot> = (0..3).map(|_| ConnSlot::acquire(&n, 3).unwrap()).collect();
+        assert_eq!(n.load(Ordering::SeqCst), 3);
+        assert!(ConnSlot::acquire(&n, 3).is_none());
+        assert_eq!(n.load(Ordering::SeqCst), 3, "a refused acquire does not count");
+        drop(held);
+        assert_eq!(n.load(Ordering::SeqCst), 0);
+        // a panic in the connection thread still frees the slot
+        let s = ConnSlot::acquire(&n, 3).unwrap();
+        let r = std::thread::spawn(move || {
+            let _slot = s;
+            panic!("boom");
+        })
+        .join();
+        assert!(r.is_err());
+        assert_eq!(n.load(Ordering::SeqCst), 0);
     }
 
     #[test]

@@ -507,6 +507,11 @@ pub fn set_opt(opts: &str, key: &str, value: &str) -> String {
     parts.join(",")
 }
 
+/// `opts` without the `key=...` option.
+pub fn del_opt(opts: &str, key: &str) -> String {
+    opts.split(',').filter(|p| !p.is_empty() && p.split('=').next() != Some(key)).collect::<Vec<_>>().join(",")
+}
+
 const NIC_MODELS: [&str; 5] = ["virtio", "e1000", "e1000e", "rtl8139", "vmxnet3"];
 
 fn valid_mac(mac: &str) -> bool {
@@ -723,7 +728,7 @@ fn handle_op(ctx: &Ctx, cmd: XenCommand) {
         }
 
         // ---- NICs
-        XenCommand::VifCreate { vm_ref, network_ref, mac, mtu } => {
+        XenCommand::VifCreate { vm_ref, network_ref, mac, mtu, vlan } => {
             let r = ctx.guest(&vm_ref).and_then(|g| {
                 let bridge = network_ref.strip_prefix("pve:net:").ok_or("choose a Proxmox bridge")?.to_string();
                 let cfg = ctx.config(&g)?;
@@ -743,11 +748,14 @@ fn handle_op(ctx: &Ctx, cmd: XenCommand) {
                 if mtu > 0 && mtu != 1500 {
                     value.push_str(&format!(",mtu={}", mtu));
                 }
+                if vlan > 0 {
+                    value.push_str(&format!(",tag={}", vlan));
+                }
                 ctx.set_config(&g, &[(key.as_str(), value.as_str())]).map(|_| format!("{} on {}", key, bridge))
             });
             ctx.done(format!("New NIC for {}", vm_ref.trim_start_matches("pve:")), r);
         }
-        XenCommand::VifUpdate { vif_ref, network_ref, mac, mtu, qos_rate: _ } => {
+        XenCommand::VifUpdate { vif_ref, network_ref, mac, mtu, qos_rate: _, vlan } => {
             let r = edit_nic(ctx, &vif_ref, |kind, mut v| {
                 if let Some(br) = network_ref.strip_prefix("pve:net:") {
                     v = set_opt(&v, "bridge", br);
@@ -762,6 +770,11 @@ fn handle_op(ctx: &Ctx, cmd: XenCommand) {
                 }
                 if mtu > 0 {
                     v = set_opt(&v, "mtu", &mtu.to_string());
+                }
+                if vlan > 0 {
+                    v = set_opt(&v, "tag", &vlan.to_string());
+                } else {
+                    v = del_opt(&v, "tag");
                 }
                 v
             });
@@ -1154,6 +1167,13 @@ fn command_name(cmd: &XenCommand) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn nic_vlan_tag_options() {
+        assert_eq!(super::set_opt("virtio=AA:BB:CC:DD:EE:FF,bridge=vmbr1", "tag", "20"), "virtio=AA:BB:CC:DD:EE:FF,bridge=vmbr1,tag=20");
+        assert_eq!(super::del_opt("virtio=AA,bridge=vmbr1,tag=20,firewall=1", "tag"), "virtio=AA,bridge=vmbr1,firewall=1");
+        assert_eq!(super::del_opt("virtio=AA,bridge=vmbr1", "tag"), "virtio=AA,bridge=vmbr1");
+    }
+
     use super::*;
 
     #[test]

@@ -3086,19 +3086,20 @@ impl eframe::App for XcpCenterApp {
                             net_act = ui::tabs::networking::NetworkingAction::None;
                         }
                         match net_act {
-                            ui::tabs::networking::NetworkingAction::AddVif { vm_ref, network_ref, mac, mtu } => {
+                            ui::tabs::networking::NetworkingAction::AddVif { vm_ref, network_ref, mac, mtu, vlan } => {
                                 // The interface appears from the pool records once XAPI has
                                 // created it; the outcome arrives as a VIF.create event.
                                 self.networking_state.status_message = Some(("Creating virtual interface...".into(), false));
                                 self.networking_state.pending_vif_base = Some(ui::tabs::networking::vif_event_count(&self.state));
-                                self.xen_client.send(XenCommand::VifCreate { vm_ref, network_ref, mac, mtu });
+                                self.xen_client.send(XenCommand::VifCreate { vm_ref, network_ref, mac, mtu, vlan });
                             }
-                            ui::tabs::networking::NetworkingAction::EditVif { vif_ref, network_ref, mac, mtu, qos_rate } => {
+                            ui::tabs::networking::NetworkingAction::EditVif { vif_ref, network_ref, mac, mtu, qos_rate, vlan } => {
                                 if let Some(vif) = self.state.vifs.iter_mut().find(|v| v.opaque_ref == vif_ref) {
                                     vif.network_ref = network_ref.clone();
                                     vif.mac = mac.clone();
                                     vif.mtu = mtu;
                                     vif.qos_rate = qos_rate.clone();
+                                    vif.vlan = vlan;
                                 }
                                 self.state.events.insert(0, SystemEvent {
                                     timestamp: chrono_now_string(),
@@ -3107,7 +3108,7 @@ impl eframe::App for XcpCenterApp {
                                     description: format!("Updated virtual network interface {} (MAC: {}, MTU: {}, QoS: {})", vif_ref, mac, mtu, qos_rate),
                                 });
                                 self.networking_state.status_message = Some((format!("Updated virtual interface {} properties", vif_ref), false));
-                                self.xen_client.send(XenCommand::VifUpdate { vif_ref, network_ref, mac, mtu, qos_rate });
+                                self.xen_client.send(XenCommand::VifUpdate { vif_ref, network_ref, mac, mtu, qos_rate, vlan });
                             }
                             ui::tabs::networking::NetworkingAction::PlugVif { vif_ref } => {
                                 if let Some(vif) = self.state.vifs.iter_mut().find(|v| v.opaque_ref == vif_ref) {

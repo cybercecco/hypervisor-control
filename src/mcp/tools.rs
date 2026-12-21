@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 
 pub const INSTRUCTIONS: &str = "inXpire Hypervisor Control: XCP-ng / XenServer pools and Proxmox VE clusters the user has open in the app, plus their Remote (RDP / VNC / SSH) connections. \
 Start with list_pools. Pools, VMs and hosts can be named by name, UUID or reference. \
-Read tools answer at once. Tools that change something (power, snapshots, migration, maintenance, backups) are queued: the user approves or denies each one in the app, and the call returns when they decide. \
+Read tools answer at once. Tools that change something (connecting a pool, opening a Remote session, power, snapshots, migration, maintenance, backups) are queued: the user approves or denies each one in the app, and the call returns when they decide. \
 After a change, read recent_events or list_vms to see the result. Credentials are never returned.";
 
 pub struct Tool {
@@ -74,8 +74,8 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "connect_pool",
-        write: false,
-        description: "Connect the app to a saved server (by name or host), with the credentials saved in the app.",
+        write: true,
+        description: "Connect the app to a saved server (by name or host), with the credentials saved in the app (needs approval).",
         schema: || obj(json!({"server": {"type": "string", "description": "Saved server name or host (list_pools)"}}), &["server"]),
     },
     Tool {
@@ -86,8 +86,8 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "open_remote",
-        write: false,
-        description: "Open a Remote tab connection (RDP / VNC / SSH session) in the app window, for the user.",
+        write: true,
+        description: "Open a Remote tab connection (RDP / VNC / SSH session) in the app window, for the user (needs approval).",
         schema: || obj(json!({"name": {"type": "string", "description": "Connection name or host"}}), &["name"]),
     },
     Tool {
@@ -186,5 +186,6 @@ mod tests {
             assert_eq!(t["inputSchema"]["type"], "object");
         }
         assert!(find("vm_power").unwrap().write && !find("list_vms").unwrap().write);
+        assert!(find("connect_pool").unwrap().write && find("open_remote").unwrap().write, "they need the user's approval");
     }
 }

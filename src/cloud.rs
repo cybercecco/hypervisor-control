@@ -137,6 +137,11 @@ impl Resp {
     }
 }
 
+/// A string literal body for a Google Drive query: backslash first, then the quote.
+fn drive_quote(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('\'', "\\'")
+}
+
 fn https(method: &str, url: &str, headers: &[(&str, String)], body: &[u8]) -> Result<Resp, String> {
     if !url.starts_with("https://") {
         return Err("refusing a non-HTTPS URL".into());
@@ -493,7 +498,7 @@ impl CloudFile {
                 Ok(Some((v["id"].as_str().unwrap_or_default().into(), v["rev"].as_str().unwrap_or_default().into())))
             }
             Provider::GoogleDrive => {
-                let q = format!("name = '{}' and trashed = false", self.name.replace('\'', "\\'"));
+                let q = format!("name = '{}' and trashed = false", drive_quote(&self.name));
                 let url = format!(
                     "https://www.googleapis.com/drive/v3/files?spaces=drive&q={}&fields={}&orderBy=modifiedTime%20desc",
                     pct(&q),
@@ -734,6 +739,15 @@ impl WebDavFile {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn drive_query_escapes_backslash_then_quote() {
+        assert_eq!(super::drive_quote("a'b"), "a\\'b");
+        assert_eq!(super::drive_quote("dir\\"), "dir\\\\");
+        // a trailing backslash can no longer eat the closing quote
+        assert_eq!(format!("'{}'", super::drive_quote("x\\")), "'x\\\\'");
+        assert_eq!(super::drive_quote("o\\'k"), "o\\\\\\'k");
+    }
+
     use super::*;
 
     #[test]

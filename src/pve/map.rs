@@ -695,6 +695,7 @@ fn guest_devices(r: &mut Records, vref: &str, kind: &str, node: &str, cfg: &Valu
                 qos_rate: opts.get("rate").cloned().unwrap_or_default(),
                 vm_ref: vref.to_string(),
                 network_ref: if bridge.is_empty() { String::new() } else { format!("pve:net:{}", bridge) },
+                vlan: opts.get("tag").and_then(|t| t.parse().ok()).unwrap_or(0),
             });
         }
     }

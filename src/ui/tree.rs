@@ -799,10 +799,6 @@ fn render_pool(
                                     resp.context_menu(|ui| {
                                         ui.label(RichText::new(format!("Network: {}", n_name)).strong().color(crate::ui::theme::rgb(0, 90, 180)));
                                         ui.separator();
-                                        if ui.add_enabled(!state.is_proxmox(), egui::Button::new("🔌 Add Interface...")).on_disabled_hover_text(crate::ui::PVE_NA).clicked() {
-                                            ui.close_menu();
-                                        }
-                                        ui.separator();
                                         if ui.add_enabled(!state.is_proxmox(), egui::Button::new("⚙ Properties...")).on_disabled_hover_text(crate::ui::PVE_NA).clicked() {
                                             action = TreeAction::OpenProperties(SelectedItem::Network(net.opaque_ref.clone()));
                                             ui.close_menu();

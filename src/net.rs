@@ -116,6 +116,19 @@ pub(crate) fn is_valid_redirect_url(url: &str) -> bool {
     parse_url(url).is_ok() && !url.chars().any(|c| c.is_whitespace() || c.is_control())
 }
 
+/// Redirect from `from` to `to`: a valid URL, and never from HTTPS down to plain
+/// HTTP (the URL carries the session id, the body the VM disks). Err: why not.
+pub(crate) fn check_redirect(from: &str, to: &str) -> Result<(), String> {
+    if !is_valid_redirect_url(to) {
+        return Err(format!("refusing unsafe redirect: {}", to));
+    }
+    let https = |u: &str| u.get(..8).map(|p| p.eq_ignore_ascii_case("https://")).unwrap_or(false);
+    if https(from) && !https(to) {
+        return Err("refusing insecure HTTPS->HTTP redirect".into());
+    }
+    Ok(())
+}
+
 fn known_hosts_path() -> PathBuf {
     #[cfg(test)]
     {
@@ -482,6 +495,16 @@ pub fn is_safe_http_url(url: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn redirects_never_downgrade_to_http() {
+        let from = "https://10.0.0.1/import?session_id=x";
+        assert!(check_redirect(from, "https://10.0.0.2/import?session_id=x&sr_id=y").is_ok());
+        assert_eq!(check_redirect(from, "http://10.0.0.2/import?session_id=x").unwrap_err(), "refusing insecure HTTPS->HTTP redirect");
+        assert!(check_redirect(from, "HTTP://10.0.0.2/x").is_err());
+        assert!(check_redirect("http://10.0.0.1/x", "http://10.0.0.2/x").is_ok(), "plain-http pools keep working");
+        assert!(check_redirect(from, "https://10.0.0.2/a b").is_err());
+    }
+
     use super::*;
 
     #[test]

@@ -1,6 +1,6 @@
 [package]
 name = "inxpire_xcp_control"
-version = "0.9.35"
+version = "0.9.37"
 edition = "2021"
 license = "BSD-2-Clause"
 description = "inXpire Hypervisor Control - management console for XCP-ng / XenServer pools and Proxmox VE clusters"
@@ -32,6 +32,8 @@ tungstenite = { version = "0.24", default-features = false, features = ["handsha
 keyring = { version = "3", features = ["apple-native", "windows-native", "async-secret-service", "tokio", "crypto-rust"] }
 des = "0.8"
 argon2 = "0.5"
+# Ed25519 check of the signed update manifest (already in the tree through rustls / russh)
+ring = "0.17"
 # Remote Desktop inside the console tab (src/rdp). TLS for RDP is rustls with
 # the ring provider (no C toolchain like aws-lc), so a self-signed certificate
 # can be pinned; tokio-tungstenite only needs a TLS feature to compile the
@@ -42,6 +44,8 @@ ironrdp = { version = "0.18", features = ["pdu", "connector"] }
 tokio = { version = "1", features = ["rt", "sync", "time", "net", "macros"] }
 # SSH terminal of the Remote tab (src/ssh): pure-Rust client on ring (no C
 # crypto toolchain), vt100 parses the terminal output.
+# hash-sha1 kept on purpose: ssh-rsa / SHA-1 key exchange of older switches, firewalls and
+# NAS the maintainer manages; modern algorithms (Ed25519, rsa-sha2-*) are still preferred.
 russh = { version = "0.66", default-features = false, features = ["ring", "flate2", "cipher-aes-ctr", "cipher-aes-gcm", "kex-dh", "kex-ecdh", "key-ecdsa", "key-rsa", "key-encryption", "hash-sha1"] }
 vt100 = "0.18"
 # Native "open file" dialog (SSH key): xdg portal on Linux, system dialog elsewhere

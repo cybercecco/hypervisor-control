@@ -1027,10 +1027,13 @@ pub fn restrict_permissions(path: &std::path::Path) -> std::io::Result<()> {
 /// Atomically write a file that must only be readable by the current user.
 pub fn write_private_file(path: &std::path::Path, data: &[u8]) -> Result<(), String> {
     use std::io::Write;
-    let tmp = path.with_extension("tmp");
+    // Unique name and create_new: a file or link left at a fixed ".tmp" name
+    // (e.g. config dir pointed at a shared folder) is never written through.
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let tmp = path.with_extension(format!("tmp.{}.{}", std::process::id(), nanos));
     {
         let mut opts = std::fs::OpenOptions::new();
-        opts.write(true).create(true).truncate(true);
+        opts.write(true).create_new(true);
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
@@ -1041,5 +1044,8 @@ pub fn write_private_file(path: &std::path::Path, data: &[u8]) -> Result<(), Str
         f.sync_all().ok();
     }
     restrict_permissions(&tmp).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+    std::fs::rename(&tmp, path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        e.to_string()
+    })
 }

@@ -17,6 +17,10 @@ const TOKEN_VAULT_ID: &str = "mcp-token";
 enum Op {
     Xen(XenCommand),
     XoRunJob { pool_uuid: String, job_id: String, schedule_id: String, vm_uuid: String, label: String },
+    /// Connect to a saved server (no pool needed)
+    ConnectServer { server_id: String, name: String },
+    /// Open a Remote tab session (no pool needed)
+    OpenRemote { conn_id: String },
 }
 
 /// A change asked by the AI, waiting for the user.
@@ -406,13 +410,6 @@ impl XcpCenterApp {
                     .map(|r| json!({"name": r.title(), "protocol": r.protocol.label(), "host": r.host, "port": r.port(), "folder": r.path().join(" / "), "user": r.username, "description": r.description, "tags": r.tags}))
                     .collect::<Vec<_>>()))
             }
-            "connect_pool" => {
-                let q = arg(args, "server");
-                let srv = self.app_config.servers.iter().find(|s| eq(&s.name, q) || eq(&s.host, q)).cloned().ok_or_else(|| format!("No saved server '{}' (list_pools).", q))?;
-                self.state.push_event(&chrono_now_string(), "INFO", "mcp", format!("AI: connecting to {}", srv.name));
-                self.connect_saved_server(&srv.id);
-                Ok(json!({"status": "connecting", "server": srv.name, "note": "Call list_pools in a few seconds."}))
-            }
             "open_console" => {
                 let slot = self.mcp_slot(args)?;
                 let (vm_ref, name) = {
@@ -425,20 +422,6 @@ impl XcpCenterApp {
                 self.selected = SelectedItem::Vm(vm_ref);
                 self.active_tab = DetailTab::Console;
                 Ok(json!({"status": "console shown in the app", "vm": name}))
-            }
-            "open_remote" => {
-                let q = arg(args, "name").to_lowercase();
-                let c = self
-                    .app_config
-                    .remotes
-                    .iter()
-                    .find(|r| r.title().to_lowercase() == q || r.host.to_lowercase() == q)
-                    .cloned()
-                    .ok_or_else(|| format!("No Remote connection '{}' (list_remote_connections).", q))?;
-                self.left_mode = LeftMode::Remote;
-                self.remote.selected = Some(c.id.clone());
-                self.remote.connect(&c);
-                Ok(json!({"status": "session opened in the app", "name": c.title(), "protocol": c.protocol.label()}))
             }
             "refresh" => {
                 let slot = self.mcp_slot(args)?;
@@ -481,6 +464,45 @@ impl XcpCenterApp {
 
     /// Check a change and describe it for the approval window.
     fn mcp_plan(&self, tool: &str, args: &Value) -> Result<(u64, String, String, bool, Op), String> {
+        // These need no open pool (connect_pool is how one gets opened); the
+        // slot does not matter for them.
+        const NO_POOL: &str = "—";
+        match tool {
+            "connect_pool" => {
+                let q = arg(args, "server");
+                if q.is_empty() {
+                    return Err("say which saved server (name or host, list_pools)".into());
+                }
+                let srv = self.app_config.servers.iter().find(|s| eq(&s.name, q) || eq(&s.host, q)).ok_or_else(|| format!("No saved server '{}' (list_pools).", q))?;
+                return Ok((
+                    self.active_slot_id,
+                    NO_POOL.into(),
+                    format!("connect to saved server '{}' ({})", srv.name, srv.host),
+                    false,
+                    Op::ConnectServer { server_id: srv.id.clone(), name: srv.name.clone() },
+                ));
+            }
+            "open_remote" => {
+                let q = arg(args, "name");
+                if q.is_empty() {
+                    return Err("say which Remote connection (name or host, list_remote_connections)".into());
+                }
+                let c = self
+                    .app_config
+                    .remotes
+                    .iter()
+                    .find(|r| eq(r.title(), q) || eq(&r.host, q))
+                    .ok_or_else(|| format!("No Remote connection '{}' (list_remote_connections).", q))?;
+                return Ok((
+                    self.active_slot_id,
+                    NO_POOL.into(),
+                    format!("open Remote session to '{}' ({} {}:{})", c.title(), c.protocol.label(), c.host, c.port()),
+                    false,
+                    Op::OpenRemote { conn_id: c.id.clone() },
+                ));
+            }
+            _ => {}
+        }
         let (slot, st) = self.mcp_state(args)?;
         if st.is_demo {
             return Err("Demo data: connect a real pool first.".into());
@@ -603,6 +625,27 @@ impl XcpCenterApp {
                 }
                 None => {
                     let _ = p.reply.send(Err("Xen Orchestra is no longer connected.".into()));
+                }
+            },
+            Op::ConnectServer { server_id, name } => {
+                if self.app_config.servers.iter().any(|s| s.id == server_id) {
+                    self.state.push_event(&now, "INFO", "mcp", format!("AI request approved: {}", p.summary));
+                    self.connect_saved_server(&server_id);
+                    let _ = p.reply.send(Ok(json!({"status": "connecting", "server": name, "note": "Call list_pools in a few seconds."})));
+                } else {
+                    let _ = p.reply.send(Err(format!("The saved server '{}' no longer exists.", name)));
+                }
+            }
+            Op::OpenRemote { conn_id } => match self.app_config.remotes.iter().find(|r| r.id == conn_id).cloned() {
+                Some(c) => {
+                    self.state.push_event(&now, "INFO", "mcp", format!("AI request approved: {}", p.summary));
+                    self.left_mode = LeftMode::Remote;
+                    self.remote.selected = Some(c.id.clone());
+                    self.remote.connect(&c);
+                    let _ = p.reply.send(Ok(json!({"status": "session opened in the app", "name": c.title(), "protocol": c.protocol.label()})));
+                }
+                None => {
+                    let _ = p.reply.send(Err("The Remote connection no longer exists.".into()));
                 }
             },
         }
@@ -860,5 +903,40 @@ mod tests {
         app.mcp_drain(&ctx);
         app.mcp_deny_all("no");
         assert!(rrx.try_recv().unwrap().is_err());
+    }
+
+    #[test]
+    fn connect_and_remote_wait_for_approval_even_without_a_pool() {
+        let mut app = demo_app(); // demo data: no real pool, as before connect_pool
+        app.app_config.servers.push(crate::config::ServerConnectionConfig { id: "mcp-test-srv".into(), name: "McpTestServer".into(), host: "10.9.8.7".into(), ..Default::default() });
+        app.app_config.remotes.push(crate::config::RemoteConnection { id: "mcp-test-rdp".into(), name: "McpTestDesk".into(), host: "10.9.8.6".into(), ..Default::default() });
+        let ctx = egui::Context::default();
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.mcp.rx = Some(rx);
+        let ask = |tool: &str, args: Value| {
+            let (rtx, rrx) = std::sync::mpsc::channel();
+            tx.send(McpRequest { tool: tool.into(), args, reply: rtx }).unwrap();
+            rrx
+        };
+        let r1 = ask("connect_pool", json!({"server": "mcptestserver"}));
+        let r2 = ask("open_remote", json!({"name": "10.9.8.6"}));
+        let r3 = ask("connect_pool", json!({"server": "no-such-server"}));
+        let r4 = ask("open_remote", json!({"name": "no-such-remote"}));
+        app.mcp_drain(&ctx);
+        assert_eq!(app.mcp.pending.len(), 2, "queued, not run");
+        assert!(r1.try_recv().is_err() && r2.try_recv().is_err(), "no answer before the user decides");
+        assert!(r3.try_recv().unwrap().unwrap_err().contains("No saved server"));
+        assert!(r4.try_recv().unwrap().unwrap_err().contains("No Remote connection"));
+        let p = &app.mcp.pending;
+        assert_eq!(p[0].summary, "connect to saved server 'McpTestServer' (10.9.8.7)");
+        assert!(p[1].summary.starts_with("open Remote session to 'McpTestDesk' ("), "{}", p[1].summary);
+        assert!(p[1].summary.contains(" 10.9.8.6:") && p[1].summary.ends_with(")"), "{}", p[1].summary);
+        assert!(p.iter().all(|p| p.pool == "—" && !p.danger));
+        assert!(matches!(p[0].op, Op::ConnectServer { .. }) && matches!(p[1].op, Op::OpenRemote { .. }));
+        // no longer answered as reads
+        assert!(app.mcp_read("connect_pool", &json!({"server": "McpTestServer"})).is_err());
+        assert!(app.mcp_read("open_remote", &json!({"name": "McpTestDesk"})).is_err());
+        app.mcp_deny_all("no");
+        assert!(r1.try_recv().unwrap().is_err() && r2.try_recv().unwrap().is_err());
     }
 }

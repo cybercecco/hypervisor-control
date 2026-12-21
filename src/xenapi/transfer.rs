@@ -602,9 +602,7 @@ fn import_from_file(req: &CopyRequest, st: &SharedTransfer, rq: &mut u64, path: 
             match http_put_file(&url, path, size, st)? {
                 PutResult::Done => return wait_task(dst, rq, &task, Duration::from_secs(12 * 3600), st),
                 PutResult::Redirect(loc) => {
-                    if !crate::net::is_valid_redirect_url(&loc) {
-                        return Err(format!("refusing unsafe redirect: {}", loc));
-                    }
+                    crate::net::check_redirect(&url, &loc)?;
                     url = loc;
                     if let Ok(mut s) = st.lock() {
                         s.bytes_done = 0;
@@ -757,9 +755,7 @@ pub(crate) fn http_get(url: &str) -> Result<(Box<dyn crate::net::ReadWrite>, Bod
             }
             301 | 302 | 307 => {
                 let loc = head.header("location").ok_or("redirect without Location")?.to_string();
-                if !crate::net::is_valid_redirect_url(&loc) {
-                    return Err(format!("refusing unsafe redirect: {}", loc));
-                }
+                crate::net::check_redirect(&url, &loc)?;
                 url = loc;
             }
             code => return Err(format!("export HTTP {}", code)),

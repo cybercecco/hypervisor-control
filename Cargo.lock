@@ -2458,7 +2458,7 @@ dependencies = [
 
 [[package]]
 name = "inxpire_xcp_control"
-version = "0.9.35"
+version = "0.9.37"
 dependencies = [
  "aes-gcm 0.10.3",
  "arboard",
@@ -2478,6 +2478,7 @@ dependencies = [
  "libc",
  "native-tls",
  "rfd",
+ "ring",
  "roxmltree",
  "russh",
  "serde",

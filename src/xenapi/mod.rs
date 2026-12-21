@@ -326,6 +326,8 @@ pub enum XenCommand {
         network_ref: String,
         mac: String,
         mtu: u32,
+        /// Proxmox VLAN tag (0 = none); XCP-ng ignores it (VLANs are networks)
+        vlan: u16,
     },
     VifPlug {
         vif_ref: String,
@@ -342,6 +344,8 @@ pub enum XenCommand {
         mac: String,
         mtu: u32,
         qos_rate: String,
+        /// Proxmox VLAN tag (0 = none)
+        vlan: u16,
     },
     PifReconfigureIp {
         pif_ref: String,
@@ -1768,7 +1772,7 @@ fn handle_op(cmd: XenCommand, sess: &String, url: &String, event_tx: &Sender<Xen
                     }
                 }
             }
-            XenCommand::VifCreate { vm_ref, network_ref, mac, mtu } => {
+            XenCommand::VifCreate { vm_ref, network_ref, mac, mtu, vlan: _ } => {
                 fn s(v: &str) -> serde_json::Value { serde_json::Value::String(v.to_string()) }
                 let task = "VIF.create";
                 // XAPI needs a free device number: ask the VM which are allowed.
@@ -1876,7 +1880,7 @@ fn handle_op(cmd: XenCommand, sess: &String, url: &String, event_tx: &Sender<Xen
                     }
                 }
             }
-            XenCommand::VifUpdate { vif_ref, network_ref, mac: _, mtu: _, qos_rate } => {
+            XenCommand::VifUpdate { vif_ref, network_ref, mac: _, mtu: _, qos_rate, vlan: _ } => {
                 {
                     req_counter += 1;
                     let _ = execute_call_smart(url, "VIF.move", vec![
@@ -2780,6 +2784,7 @@ fn try_fetch_and_dispatch(
                 qos_rate,
                 vm_ref,
                 network_ref,
+                vlan: 0,
             });
         }
     }

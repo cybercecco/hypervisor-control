@@ -9,6 +9,8 @@ pub enum NetworkingAction {
         network_ref: String,
         mac: String,
         mtu: u32,
+        /// Proxmox VLAN tag (0 = none)
+        vlan: u16,
     },
     EditVif {
         vif_ref: String,
@@ -16,6 +18,7 @@ pub enum NetworkingAction {
         mac: String,
         mtu: u32,
         qos_rate: String,
+        vlan: u16,
     },
     PlugVif {
         vif_ref: String,
@@ -68,6 +71,8 @@ pub struct NetworkingTabState {
     pub new_vif_mac_auto: bool,
     pub new_vif_mac: String,
     pub new_vif_mtu: u32,
+    /// Proxmox VLAN tag as typed ("" = untagged)
+    pub new_vif_vlan: String,
     // Edit VIF dialog state
     pub show_edit_vif_dialog: bool,
     pub edit_vif_ref: String,
@@ -76,6 +81,7 @@ pub struct NetworkingTabState {
     pub edit_vif_mac: String,
     pub edit_vif_mtu: u32,
     pub edit_vif_qos_rate: String,
+    pub edit_vif_vlan: String,
     // Configure PIF IP dialog state
     pub show_config_pif_dialog: bool,
     pub config_pif_mode: String, // "DHCP" or "Static"
@@ -116,6 +122,7 @@ impl Default for NetworkingTabState {
             new_vif_mac_auto: true,
             new_vif_mac: String::new(),
             new_vif_mtu: 1500,
+            new_vif_vlan: String::new(),
             show_edit_vif_dialog: false,
             edit_vif_ref: String::new(),
             edit_vif_device: String::new(),
@@ -123,6 +130,7 @@ impl Default for NetworkingTabState {
             edit_vif_mac: String::new(),
             edit_vif_mtu: 1500,
             edit_vif_qos_rate: "Unlimited".into(),
+            edit_vif_vlan: String::new(),
             show_config_pif_dialog: false,
             config_pif_mode: "DHCP".into(),
             config_pif_ip: "192.0.2.120".into(),
@@ -296,6 +304,7 @@ fn render_vm_networking(
                     tab_state.edit_vif_mac = v.mac.clone();
                     tab_state.edit_vif_mtu = v.mtu;
                     tab_state.edit_vif_qos_rate = if v.qos_rate.is_empty() { "Unlimited".into() } else { v.qos_rate.clone() };
+                    tab_state.edit_vif_vlan = if v.vlan == 0 { String::new() } else { v.vlan.to_string() };
                     tab_state.show_edit_vif_dialog = true;
                     tab_state.show_add_vif_dialog = false;
                 }
@@ -392,6 +401,8 @@ fn render_vm_networking(
                             ui.radio_value(&mut tab_state.new_vif_mtu, 9000, "9000 (Jumbo Frames)");
                         });
                         ui.end_row();
+
+                        vlan_row(ui, state, &mut tab_state.new_vif_vlan);
                     });
 
                 ui.add_space(12.0);
@@ -400,7 +411,8 @@ fn render_vm_networking(
                         .fill(crate::ui::theme::rgb(0, 110, 210))
                         .rounding(Rounding::same(3.0));
 
-                    if ui.add(btn_submit).clicked() {
+                    let vlan = parse_vlan(&tab_state.new_vif_vlan);
+                    if ui.add_enabled(vlan.is_ok(), btn_submit).clicked() {
                         // Empty: XAPI generates the MAC address.
                         let final_mac = if tab_state.new_vif_mac_auto || tab_state.new_vif_mac.trim().is_empty() {
                             String::new()
@@ -413,6 +425,7 @@ fn render_vm_networking(
                             network_ref: tab_state.new_vif_network_ref.clone(),
                             mac: final_mac,
                             mtu: tab_state.new_vif_mtu,
+                            vlan: vlan.clone().unwrap_or(0),
                         };
                         tab_state.show_add_vif_dialog = false;
                     }
@@ -484,6 +497,8 @@ fn render_vm_networking(
                                 ui.selectable_value(&mut tab_state.edit_vif_qos_rate, "10 Gbit/s".into(), "10 Gbit/s (10G Fiber)");
                             });
                         ui.end_row();
+
+                        vlan_row(ui, state, &mut tab_state.edit_vif_vlan);
                     });
 
                 ui.add_space(12.0);
@@ -492,13 +507,15 @@ fn render_vm_networking(
                         .fill(crate::ui::theme::rgb(0, 110, 210))
                         .rounding(Rounding::same(3.0));
 
-                    if ui.add(btn_save).clicked() {
+                    let vlan = parse_vlan(&tab_state.edit_vif_vlan);
+                    if ui.add_enabled(vlan.is_ok(), btn_save).clicked() {
                         action = NetworkingAction::EditVif {
                             vif_ref: tab_state.edit_vif_ref.clone(),
                             network_ref: tab_state.edit_vif_network_ref.clone(),
                             mac: tab_state.edit_vif_mac.trim().to_string(),
                             mtu: tab_state.edit_vif_mtu,
                             qos_rate: tab_state.edit_vif_qos_rate.clone(),
+                            vlan: vlan.clone().unwrap_or(0),
                         };
                         tab_state.show_edit_vif_dialog = false;
                     }
@@ -554,8 +571,12 @@ fn render_vm_networking(
                         // MAC address
                         ui.label(RichText::new(&vif.mac).monospace());
 
-                        // Attached Network
-                        ui.label(net_name);
+                        // Attached Network (and the VLAN tag on Proxmox)
+                        if vif.vlan > 0 {
+                            ui.label(format!("{}  ·  VLAN {}", net_name, vif.vlan));
+                        } else {
+                            ui.label(net_name);
+                        }
 
                         // IP Address
                         let ip_display = if !vif.ip_address.is_empty() {
@@ -587,6 +608,7 @@ fn render_vm_networking(
                                 tab_state.edit_vif_mac = vif.mac.clone();
                                 tab_state.edit_vif_mtu = vif.mtu;
                                 tab_state.edit_vif_qos_rate = if vif.qos_rate.is_empty() { "Unlimited".into() } else { vif.qos_rate.clone() };
+                                tab_state.edit_vif_vlan = if vif.vlan == 0 { String::new() } else { vif.vlan.to_string() };
                                 tab_state.show_edit_vif_dialog = true;
                                 tab_state.show_add_vif_dialog = false;
                             }
@@ -613,6 +635,36 @@ fn render_vm_networking(
     ui.label(RichText::new("Tips: Virtual interfaces can be dynamically plugged or unplugged while the VM is running if XenServer PV drivers / guest tools are present.").size(11.0).italics().color(crate::ui::theme::rgb(110, 120, 135)));
 
     action
+}
+
+/// VLAN tag as typed: "" = untagged, else 1..4094.
+pub fn parse_vlan(s: &str) -> Result<u16, String> {
+    let s = s.trim();
+    if s.is_empty() {
+        return Ok(0);
+    }
+    match s.parse::<u16>() {
+        Ok(v) if (1..=4094).contains(&v) => Ok(v),
+        _ => Err("VLAN tag: a number from 1 to 4094, or empty".into()),
+    }
+}
+
+/// "VLAN Tag" form row: editable on Proxmox; on XCP-ng a VLAN is a network.
+fn vlan_row(ui: &mut Ui, state: &ClusterState, text: &mut String) {
+    ui.label(RichText::new("VLAN Tag:").strong());
+    if state.is_proxmox() {
+        ui.horizontal(|ui| {
+            ui.add(egui::TextEdit::singleline(text).hint_text("none").desired_width(70.0));
+            match parse_vlan(text) {
+                Ok(0) => ui.label(RichText::new("untagged").color(crate::ui::theme::map(Color32::GRAY))),
+                Ok(v) => ui.label(RichText::new(format!("tag {} (the bridge must be VLAN aware)", v)).color(crate::ui::theme::map(Color32::GRAY))),
+                Err(e) => ui.label(RichText::new(e).color(crate::ui::theme::rgb(200, 40, 40))),
+            };
+        });
+    } else {
+        ui.label(RichText::new("On XCP-ng a VLAN is a network: choose the VLAN network above").color(crate::ui::theme::map(Color32::GRAY)));
+    }
+    ui.end_row();
 }
 
 // ---------------------------------------------------------------------------
@@ -1357,4 +1409,16 @@ fn generate_random_xen_mac() -> String {
     let b5 = ((nanos >> 32) & 0xFF) as u8;
 
     format!("7a:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}", b1, b2, b3, b4, b5)
+}
+
+#[cfg(test)]
+mod vlan_tests {
+    use super::parse_vlan;
+
+    #[test]
+    fn vlan_tags() {
+        assert_eq!(parse_vlan(""), Ok(0));
+        assert_eq!(parse_vlan(" 20 "), Ok(20));
+        assert!(parse_vlan("0").is_err() && parse_vlan("4095").is_err() && parse_vlan("x").is_err());
+    }
 }

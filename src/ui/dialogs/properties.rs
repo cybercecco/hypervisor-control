@@ -367,10 +367,7 @@ fn render_page_general(ui: &mut Ui, dialog: &mut PropertiesDialog) {
             ui.end_row();
 
             ui.label(RichText::new("Tags:").strong());
-            ui.horizontal(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut dialog.tags).desired_width(240.0));
-                if ui.button("Edit tags...").clicked() {}
-            });
+            ui.add(egui::TextEdit::singleline(&mut dialog.tags).desired_width(320.0));
             ui.end_row();
         });
 }

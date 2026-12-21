@@ -222,6 +222,9 @@ pub struct VifRecord {
     pub qos_rate: String,
     pub vm_ref: String,
     pub network_ref: String,
+    /// Proxmox: VLAN tag of the NIC (0 = untagged). XCP-ng puts VLANs on the network.
+    #[serde(default)]
+    pub vlan: u16,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -959,6 +962,7 @@ impl ClusterState {
                 qos_rate: "Unlimited".into(),
                 vm_ref: "OpaqueRef:vm_1".into(),
                 network_ref: "OpaqueRef:net_1".into(),
+                vlan: 0,
             },
             VifRecord {
                 opaque_ref: "OpaqueRef:vif_vm1_1".into(),
@@ -971,6 +975,7 @@ impl ClusterState {
                 qos_rate: "Unlimited".into(),
                 vm_ref: "OpaqueRef:vm_1".into(),
                 network_ref: "OpaqueRef:net_2".into(),
+                vlan: 0,
             },
             VifRecord {
                 opaque_ref: "OpaqueRef:vif_vm2_0".into(),
@@ -983,6 +988,7 @@ impl ClusterState {
                 qos_rate: "Unlimited".into(),
                 vm_ref: "OpaqueRef:vm_2".into(),
                 network_ref: "OpaqueRef:net_1".into(),
+                vlan: 0,
             },
             VifRecord {
                 opaque_ref: "OpaqueRef:vif_vm3_0".into(),
@@ -995,6 +1001,7 @@ impl ClusterState {
                 qos_rate: "Unlimited".into(),
                 vm_ref: "OpaqueRef:vm_3".into(),
                 network_ref: "OpaqueRef:net_1".into(),
+                vlan: 0,
             },
             VifRecord {
                 opaque_ref: "OpaqueRef:vif_vm4_0".into(),
@@ -1007,6 +1014,7 @@ impl ClusterState {
                 qos_rate: "Unlimited".into(),
                 vm_ref: "OpaqueRef:vm_4".into(),
                 network_ref: "OpaqueRef:net_1".into(),
+                vlan: 0,
             },
         ];
 
@@ -1690,6 +1698,7 @@ mod tests {
             qos_rate: "Unlimited".into(),
             vm_ref: "OpaqueRef:vm_1".into(),
             network_ref: "OpaqueRef:net_1".into(),
+            vlan: 0,
         };
         let vif_json = serde_json::to_string(&vif).unwrap();
         let vif_decoded: VifRecord = serde_json::from_str(&vif_json).unwrap();
