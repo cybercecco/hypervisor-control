@@ -15,6 +15,7 @@ pub const BLUE: Color32 = Color32::from_rgb(0x1E, 0x5A, 0x9C);
 pub const GREEN: Color32 = Color32::from_rgb(0x62, 0xB2, 0x46);
 
 const ICON_256: &[u8] = include_bytes!("../assets/icon-256.png");
+const ICON_512: &[u8] = include_bytes!("../assets/icon-512.png");
 const LOGO_WIDE: &[u8] = include_bytes!("../assets/inxpire-logo.png");
 
 fn decode(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
@@ -48,6 +49,12 @@ pub fn logo_texture(ctx: &egui::Context) -> Option<TextureHandle> {
 pub fn mark_texture(ctx: &egui::Context) -> Option<TextureHandle> {
     static CELL: OnceLock<Option<TextureHandle>> = OnceLock::new();
     texture(ctx, &CELL, "inxpire_mark", ICON_256)
+}
+
+/// Square mark at 512 px, for large placements.
+pub fn mark_large_texture(ctx: &egui::Context) -> Option<TextureHandle> {
+    static CELL: OnceLock<Option<TextureHandle>> = OnceLock::new();
+    texture(ctx, &CELL, "inxpire_mark_512", ICON_512)
 }
 
 /// Draw the wide logo scaled to `height` points.

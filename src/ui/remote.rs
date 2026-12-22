@@ -46,6 +46,8 @@ pub struct RemoteSession {
     pressed: HashSet<u32>,
     rdp_pending: Option<((u16, u16), f64)>,
     wheel_acc: f32,
+    /// Set by the "Reconnect" button of the not-connected page.
+    pub(crate) reconnect_req: bool,
 }
 
 impl RemoteSession {
@@ -369,6 +371,7 @@ impl RemoteState {
             pressed: HashSet::new(),
             rdp_pending: None,
             wheel_acc: 0.0,
+            reconnect_req: false,
         });
         self.active = Some(c.id.clone());
     }
@@ -1484,6 +1487,12 @@ fn session_view(ui: &mut Ui, st: &mut RemoteState, id: &str, conn: Option<&Remot
         SessionKind::Ssh(_) => crate::ui::terminal::draw_ssh(ui, rect, &resp, s, fs_key, now, action),
         _ => draw_screen(ui, rect, &resp, s, fs_key, now, action),
     }
+    if std::mem::take(&mut st.sessions[idx].reconnect_req) {
+        if let Some(c) = conn {
+            st.reopen(c);
+        }
+        return;
+    }
 
     if st.fullscreen {
         // Bar at the top edge to leave fullscreen
@@ -1669,7 +1678,8 @@ fn draw_screen(ui: &mut Ui, rect: Rect, resp: &egui::Response, s: &mut RemoteSes
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
         }
         VncStatus::Disconnected { error } => {
-            disconnected(ui, rect, error.as_deref(), action);
+            let title = s.title.clone();
+            disconnected(ui, rect, &title, error.as_deref(), &mut s.reconnect_req, action);
         }
     }
 }
@@ -1682,23 +1692,104 @@ pub(crate) fn focus_banner(painter: &egui::Painter, rect: Rect) {
     painter.text(b.center(), egui::Align2::CENTER_CENTER, "🖱 Click inside to capture keyboard & mouse", FontId::proportional(11.5), crate::ui::theme::rgb(220, 235, 255));
 }
 
-/// "Not connected" screen; a certificate / host key not pinned yet gets a button.
-pub(crate) fn disconnected(ui: &mut Ui, rect: Rect, error: Option<&str>, action: &mut RemoteAction) {
+/// "Not connected" page: the app mark large in the middle, the reason below
+/// and a Reconnect button; a certificate / host key not pinned yet gets a
+/// "Verify fingerprint" button as well.
+pub(crate) fn disconnected(ui: &mut Ui, rect: Rect, title: &str, error: Option<&str>, reconnect: &mut bool, action: &mut RemoteAction) {
     let _keep_colors = crate::ui::theme::keep();
-    let painter = ui.painter();
-    painter.rect_filled(rect, 4.0, crate::ui::theme::rgb(20, 14, 16));
+    let dark = crate::ui::theme::is_dark();
+    let (bg, glow, fg, muted, warn) = if dark {
+        (Color32::from_rgb(13, 17, 24), (30, 90, 156), Color32::from_rgb(232, 238, 246), Color32::from_rgb(140, 152, 170), Color32::from_rgb(236, 128, 120))
+    } else {
+        (Color32::from_rgb(243, 246, 250), (200, 222, 248), Color32::from_rgb(28, 38, 52), Color32::from_rgb(96, 108, 124), Color32::from_rgb(190, 50, 45))
+    };
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 4.0, bg);
+
     let untrusted = error.and_then(crate::net::parse_untrusted);
     let reason = match &untrusted {
         Some((key, _)) => format!("The identity of {} is not trusted yet.\nVerify its fingerprint to connect.", key),
-        None => error.unwrap_or("Session closed").to_string(),
+        None => tidy_reason(error.unwrap_or("Session closed")),
     };
-    painter.text(rect.center(), egui::Align2::CENTER_CENTER, format!("Not connected\n\n{}\n\nUse ↻ Reconnect to try again.", reason), FontId::proportional(14.0), crate::ui::theme::rgb(240, 100, 100));
-    if let Some((key, fingerprint)) = untrusted {
-        let b = Rect::from_center_size(Pos2::new(rect.center().x, rect.center().y + 80.0), Vec2::new(220.0, 32.0));
-        if ui.put(b, egui::Button::new(RichText::new("🔐 Verify fingerprint...").size(13.0).color(crate::ui::theme::map(Color32::WHITE))).fill(crate::ui::theme::rgb(0, 120, 215))).clicked() {
-            *action = RemoteAction::TrustCert { key, fingerprint };
+
+    // Block sizes, then the whole block is centred vertically.
+    let logo = (rect.height() * 0.26).clamp(72.0, 190.0).min(rect.width() * 0.5);
+    let wrap = (rect.width() - 80.0).clamp(160.0, 620.0);
+    let centred = |text: String, size: f32, color: Color32| {
+        let mut job = egui::text::LayoutJob::simple(text, FontId::proportional(size), color, wrap);
+        job.halign = egui::Align::Center;
+        ui.fonts(|f| f.layout_job(job))
+    };
+    let head = centred("Not connected".into(), 24.0, fg);
+    let sub = centred(title.to_string(), 14.0, muted);
+    let why = centred(reason, 13.0, warn);
+    let btn_h = 34.0;
+    let total = logo + 28.0 + head.size().y + 6.0 + sub.size().y + 18.0 + why.size().y + 26.0 + btn_h;
+    let mut y = rect.center().y - total / 2.0;
+    let cx = rect.center().x;
+
+    // Soft brand-blue halo behind the mark.
+    let centre = Pos2::new(cx, y + logo / 2.0);
+    let a: u16 = if dark { 6 } else { 12 };
+    let pm = |c: u8| (c as u16 * a / 255) as u8;
+    for i in 0..10 {
+        let r = logo * (0.95 - i as f32 * 0.04);
+        painter.circle_filled(centre, r, Color32::from_rgba_premultiplied(pm(glow.0), pm(glow.1), pm(glow.2), a as u8));
+    }
+    match crate::branding::mark_large_texture(ui.ctx()) {
+        Some(tex) => {
+            let r = Rect::from_center_size(centre, Vec2::splat(logo));
+            painter.image(tex.id(), r, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+        }
+        None => {
+            painter.text(centre, egui::Align2::CENTER_CENTER, "inXpire", FontId::proportional(logo * 0.3), crate::branding::BLUE);
         }
     }
+    y += logo + 28.0;
+
+    let put = |g: std::sync::Arc<egui::Galley>, y: &mut f32, gap: f32| {
+        let h = g.size().y;
+        painter.galley(Pos2::new(cx, *y), g, fg);
+        *y += h + gap;
+    };
+    put(head, &mut y, 6.0);
+    put(sub, &mut y, 18.0);
+    put(why, &mut y, 26.0);
+
+    let primary = Color32::from_rgb(0, 120, 215);
+    let has_verify = untrusted.is_some();
+    let bw = 170.0;
+    let gap = 12.0;
+    let row = if has_verify { bw * 2.0 + gap } else { bw };
+    let first = Rect::from_min_size(Pos2::new(cx - row / 2.0, y), Vec2::new(bw, btn_h));
+    if let Some((key, fingerprint)) = untrusted {
+        if ui.put(first, egui::Button::new(RichText::new("🔐 Verify fingerprint...").size(13.0).color(Color32::WHITE)).fill(primary).rounding(6.0)).clicked() {
+            *action = RemoteAction::TrustCert { key, fingerprint };
+        }
+        let second = first.translate(Vec2::new(bw + gap, 0.0));
+        if ui.put(second, egui::Button::new(RichText::new("↻ Reconnect").size(13.0).color(fg)).fill(Color32::TRANSPARENT).stroke(Stroke::new(1.0_f32, muted)).rounding(6.0)).clicked() {
+            *reconnect = true;
+        }
+    } else if ui.put(first, egui::Button::new(RichText::new("↻ Reconnect").size(13.0).color(Color32::WHITE)).fill(primary).rounding(6.0)).clicked() {
+        *reconnect = true;
+    }
+}
+
+/// Makes a backend error readable: `ended: Other("[Protocol independent error] X")`
+/// becomes `ended: X`.
+fn tidy_reason(s: &str) -> String {
+    let mut out = s.trim().to_string();
+    if let (Some(i), true) = (out.find("(\""), out.ends_with("\")")) {
+        let inner = out[i + 2..out.len() - 2].replace("\\\"", "\"");
+        let head = out[..i].trim_end_matches(|c: char| c.is_ascii_alphanumeric() || c == '_');
+        out = format!("{}{}", head, inner);
+    }
+    if let (Some(k), Some(j)) = (out.find('['), out.find("] ")) {
+        if k < j && out[k..j].to_ascii_lowercase().contains("error") {
+            out = format!("{}{}", &out[..k], &out[j + 2..]);
+        }
+    }
+    out
 }
 
 // =============================================================================
@@ -1891,6 +1982,15 @@ fn delete_window(ctx: &egui::Context, remotes: &[RemoteConnection], st: &mut Rem
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn tidy_reason_unwraps_backend_errors() {
+        assert_eq!(
+            super::tidy_reason("Remote Desktop session ended: Other(\"[Protocol independent error] The user logged off\")"),
+            "Remote Desktop session ended: The user logged off"
+        );
+        assert_eq!(super::tidy_reason("Connection refused"), "Connection refused");
+    }
+
     use super::*;
 
     #[test]

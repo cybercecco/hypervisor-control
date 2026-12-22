@@ -118,7 +118,8 @@ pub fn draw_ssh(ui: &mut Ui, rect: Rect, resp: &egui::Response, s: &mut RemoteSe
             return;
         }
         VncStatus::Disconnected { error } => {
-            crate::ui::remote::disconnected(ui, rect, error.as_deref(), action);
+            let title = s.title.clone();
+            crate::ui::remote::disconnected(ui, rect, &title, error.as_deref(), &mut s.reconnect_req, action);
             return;
         }
         VncStatus::Connected { .. } => {}

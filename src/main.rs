@@ -4074,6 +4074,21 @@ impl eframe::App for XcpCenterApp {
                 });
         }
 
+        // Debug screenshot runs: preview of the remote "Not connected" page
+        #[cfg(debug_assertions)]
+        if self.screenshot_path.is_some() {
+            if let Ok(mode) = std::env::var("IHC_DISCONNECTED_DEMO") {
+                let screen = ctx.screen_rect();
+                egui::Area::new(egui::Id::new("disconnected_demo")).order(egui::Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
+                    let err = if mode == "cert" { "UNTRUSTED_CERT|host:3389|AB:CD:EF|x".to_string() } else { "Remote Desktop session ended: Other(\"[Protocol independent error] The disconnection was initiated by the user logging off his or her session on the server\")".to_string() };
+                    let mut again = false;
+                    let mut act = ui::remote::RemoteAction::None;
+                    ui.allocate_exact_size(screen.size(), egui::Sense::hover());
+                    ui::remote::disconnected(ui, screen, "VET-VMDC01", Some(&err), &mut again, &mut act);
+                });
+            }
+        }
+
         // 9. SCREENSHOT CAPTURE (executed after all panels, dialogs and widgets have drawn)
         if let Some(target) = &self.screenshot_path {
             ctx.request_repaint();
