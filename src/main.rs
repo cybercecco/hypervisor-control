@@ -161,6 +161,55 @@ fn main() {
     if app.screenshot_path.is_some() && std::env::var("IHC_THEME").as_deref() == Ok("dark") {
         app.app_config.dark_theme = true;
     }
+    if app.screenshot_path.is_some() && std::env::var("IHC_THEME").as_deref() == Ok("light") {
+        app.app_config.dark_theme = false;
+    }
+    // Debug screenshot runs: demo pool with synthetic metrics (IHC_PERF_DEMO=1)
+    #[cfg(debug_assertions)]
+    if app.screenshot_path.is_some() && std::env::var("IHC_PERF_DEMO").is_ok() {
+        app.state = ClusterState::mock_cluster();
+        app.selected = SelectedItem::Pool(app.state.pool.opaque_ref.clone());
+        app.active_tab = DetailTab::Performance;
+        app.performance_state.auto_refresh = false;
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) / 5 * 5;
+        for (i, h) in app.state.hosts.iter().enumerate() {
+            let rows: Vec<xenapi::rrd::RrdPoint> = (0..121)
+                .map(|k| {
+                    let t = now - 600 + k * 5;
+                    let w = (k as f32 / 7.0 + i as f32).sin();
+                    xenapi::rrd::RrdPoint {
+                        cpu_pct: 12.0 + 6.0 * w + i as f32 * 4.0,
+                        mem_used_bytes: (90.0 + 2.0 * w) * 1073741824.0,
+                        mem_total_bytes: 128.0 * 1073741824.0,
+                        net_rx_mb: (3.0 + 3.0 * (k as f32 / 3.0).sin()).max(0.0),
+                        net_tx_mb: (2.0 + 2.5 * (k as f32 / 4.0 + 1.0).cos()).max(0.0),
+                        disk_read_mb: 4.0 + 3.0 * w,
+                        disk_write_mb: 2.0 + 1.5 * (k as f32 / 5.0).cos(),
+                        load: 0.6 + 0.3 * w,
+                        cpus: h.cpu_count,
+                        parts: vec![
+                            ("rx:eth0".into(), (2.0 + 2.0 * (k as f32 / 3.0).sin()).max(0.0)),
+                            ("tx:eth0".into(), (1.5 + 1.5 * (k as f32 / 4.0).cos()).max(0.0)),
+                            ("rx:eth1".into(), (1.0 + 1.0 * (k as f32 / 5.0).cos()).max(0.0)),
+                            ("tx:eth1".into(), (0.5 + 0.5 * (k as f32 / 2.0).sin()).max(0.0)),
+                            ("read:sr01".into(), 3.0 + 2.0 * w),
+                            ("write:sr01".into(), 1.5 + (k as f32 / 5.0).cos()),
+                        ],
+                        ..xenapi::rrd::RrdPoint::empty(t)
+                    }
+                })
+                .collect();
+            app.performance_state.apply_rrd(&format!("host_{}", h.uuid), 5, &Ok(rows));
+        }
+        if std::env::var("IHC_PERF_DEMO").as_deref() == Ok("host") {
+            app.selected = SelectedItem::Host(app.state.hosts[0].opaque_ref.clone());
+            app.performance_state.split.insert("Network throughput", ui::tabs::performance::Split::Parts);
+            app.performance_state.split.insert("Disk throughput", ui::tabs::performance::Split::Parts);
+        } else {
+            app.performance_state.split.insert("CPU usage", ui::tabs::performance::Split::Hosts);
+            app.performance_state.split.insert("Network throughput", ui::tabs::performance::Split::Hosts);
+        }
+    }
 
     let _ = eframe::run_native(
         "inXpire Hypervisor Control",
@@ -3213,7 +3262,7 @@ impl eframe::App for XcpCenterApp {
                         self.handle_console_action(ui.ctx(), con_act);
                     }
                     DetailTab::Performance => {
-                        if let Some(cmd) = ui::tabs::performance::render_performance_tab(ui, &self.state, &self.selected, &mut self.performance_state) {
+                        for cmd in ui::tabs::performance::render_performance_tab(ui, &self.state, &self.selected, &mut self.performance_state) {
                             self.xen_client.send(cmd);
                         }
                     }

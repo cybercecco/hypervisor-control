@@ -2,7 +2,7 @@
 //! (XenAdmin/Controls/CustomDataGraph/ArchiveMaintainer.cs), but with `json=true`.
 
 /// One aggregated row. A metric the server did not report is NaN.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct RrdPoint {
     pub t: u64,
     pub cpu_pct: f32,
@@ -10,6 +10,32 @@ pub struct RrdPoint {
     pub mem_total_bytes: f32,
     pub net_mb: f32,
     pub disk_mb: f32,
+    /// Network received / sent, MiB/s
+    pub net_rx_mb: f32,
+    pub net_tx_mb: f32,
+    /// Disk read / written, MiB/s
+    pub disk_read_mb: f32,
+    pub disk_write_mb: f32,
+    /// Host load average (NaN for guests or when not reported)
+    pub load: f32,
+    /// CPUs averaged in `cpu_pct` (0 = unknown)
+    pub cpus: u32,
+    /// Per-entity values for split charts: ("cpu:3", %), ("rx:eth0" / "tx:eth0", MiB/s),
+    /// ("read:xvda" / "write:xvda", MiB/s); host disks are SR uuid prefixes
+    pub parts: Vec<(String, f32)>,
+}
+
+impl RrdPoint {
+    /// A row at `t` with every metric missing.
+    pub fn empty(t: u64) -> Self {
+        let n = f32::NAN;
+        RrdPoint { t, cpu_pct: n, mem_used_bytes: n, mem_total_bytes: n, net_mb: n, disk_mb: n, net_rx_mb: n, net_tx_mb: n, disk_read_mb: n, disk_write_mb: n, load: n, cpus: 0, parts: Vec::new() }
+    }
+
+    /// Value of one part ("rx:eth0"), NaN when missing.
+    pub fn part(&self, key: &str) -> f32 {
+        self.parts.iter().find(|(k, _)| k == key).map(|(_, v)| *v).unwrap_or(f32::NAN)
+    }
 }
 
 /// RRD archive step used for a window of `range_secs`
@@ -138,8 +164,10 @@ pub fn parse_rrd_updates(body: &str, is_host: bool) -> Result<Vec<RrdPoint>, Str
             None => continue,
         };
         let (mut cpu_sum, mut cpu_n) = (0.0f64, 0u32);
-        let (mut net, mut net_seen) = (0.0f64, false);
-        let (mut disk, mut disk_seen) = (0.0f64, false);
+        let (mut rx, mut tx, mut net_seen) = (0.0f64, 0.0f64, false);
+        let (mut rd, mut wr, mut disk_seen) = (0.0f64, 0.0f64, false);
+        let mut load = f64::NAN;
+        let mut parts: Vec<(String, f32)> = Vec::new();
         let (mut mem, mut mem_total_kib, mut mem_free_kib, mut mem_internal_free) = (None, None, None, None);
         for (name, val) in names.iter().zip(vals) {
             let Some(x) = num(val) else { continue };
@@ -147,6 +175,7 @@ pub fn parse_rrd_updates(body: &str, is_host: bool) -> Result<Vec<RrdPoint>, Str
                 if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) {
                     cpu_sum += x;
                     cpu_n += 1;
+                    parts.push((format!("cpu:{}", n), (x * 100.0) as f32));
                 }
             } else if name == "memory" {
                 mem = Some(x);
@@ -156,17 +185,40 @@ pub fn parse_rrd_updates(body: &str, is_host: bool) -> Result<Vec<RrdPoint>, Str
                 mem_free_kib = Some(x);
             } else if name == "memory_internal_free" {
                 mem_internal_free = Some(x);
-            } else if (name.starts_with(if is_host { "pif_" } else { "vif_" })) && (name.ends_with("_rx") || name.ends_with("_tx")) {
-                net += x;
-                net_seen = true;
-            } else if is_host {
-                if name.starts_with("io_throughput_read_") || name.starts_with("io_throughput_write_") {
-                    disk += x * MIB; // reported in MiB/s
-                    disk_seen = true;
+            } else if name == "loadavg" {
+                load = x;
+            } else if name.starts_with(if is_host { "pif_" } else { "vif_" }) && name.ends_with("_rx") {
+                // Host PIFs: skip the aggregate "pif_aggr_*" to avoid counting twice
+                if !name.starts_with("pif_aggr") {
+                    rx += x;
+                    net_seen = true;
+                    parts.push((format!("rx:{}", &name[4..name.len() - 3]), (x / MIB) as f32));
                 }
-            } else if name.starts_with("vbd_") && (name.ends_with("_read") || name.ends_with("_write")) {
-                disk += x;
+            } else if name.starts_with(if is_host { "pif_" } else { "vif_" }) && name.ends_with("_tx") {
+                if !name.starts_with("pif_aggr") {
+                    tx += x;
+                    net_seen = true;
+                    parts.push((format!("tx:{}", &name[4..name.len() - 3]), (x / MIB) as f32));
+                }
+            } else if is_host {
+                // reported in MiB/s
+                if let Some(sr) = name.strip_prefix("io_throughput_read_") {
+                    rd += x * MIB;
+                    disk_seen = true;
+                    parts.push((format!("read:{}", sr), x as f32));
+                } else if let Some(sr) = name.strip_prefix("io_throughput_write_") {
+                    wr += x * MIB;
+                    disk_seen = true;
+                    parts.push((format!("write:{}", sr), x as f32));
+                }
+            } else if let Some(dev) = name.strip_prefix("vbd_").and_then(|n| n.strip_suffix("_read")) {
+                rd += x;
                 disk_seen = true;
+                parts.push((format!("read:{}", dev), (x / MIB) as f32));
+            } else if let Some(dev) = name.strip_prefix("vbd_").and_then(|n| n.strip_suffix("_write")) {
+                wr += x;
+                disk_seen = true;
+                parts.push((format!("write:{}", dev), (x / MIB) as f32));
             }
         }
         let (mem_used, mem_total) = if is_host {
@@ -186,8 +238,15 @@ pub fn parse_rrd_updates(body: &str, is_host: bool) -> Result<Vec<RrdPoint>, Str
             cpu_pct: if cpu_n > 0 { (cpu_sum / cpu_n as f64 * 100.0) as f32 } else { f32::NAN },
             mem_used_bytes: mem_used as f32,
             mem_total_bytes: mem_total as f32,
-            net_mb: if net_seen { (net / MIB) as f32 } else { f32::NAN },
-            disk_mb: if disk_seen { (disk / MIB) as f32 } else { f32::NAN },
+            net_mb: if net_seen { ((rx + tx) / MIB) as f32 } else { f32::NAN },
+            disk_mb: if disk_seen { ((rd + wr) / MIB) as f32 } else { f32::NAN },
+            net_rx_mb: if net_seen { (rx / MIB) as f32 } else { f32::NAN },
+            net_tx_mb: if net_seen { (tx / MIB) as f32 } else { f32::NAN },
+            disk_read_mb: if disk_seen { (rd / MIB) as f32 } else { f32::NAN },
+            disk_write_mb: if disk_seen { (wr / MIB) as f32 } else { f32::NAN },
+            load: load as f32,
+            cpus: cpu_n,
+            parts,
         });
     }
     out.sort_by_key(|p| p.t);
@@ -215,6 +274,12 @@ mod tests {
         assert_eq!(p[1].mem_used_bytes, 4194304.0 * 1024.0);
         assert!((p[1].net_mb - 2.0).abs() < 1e-3);
         assert!((p[1].disk_mb - 2.0).abs() < 1e-3);
+        assert!((p[1].net_rx_mb - 1.0).abs() < 1e-3 && (p[1].net_tx_mb - 1.0).abs() < 1e-3);
+        assert!((p[1].disk_read_mb - 2.0).abs() < 1e-3 && p[1].disk_write_mb.abs() < 1e-3);
+        assert_eq!(p[1].cpus, 2);
+        assert!((p[1].part("cpu:1") - 30.0).abs() < 1e-3 && (p[1].part("rx:eth0") - 1.0).abs() < 1e-3);
+        assert!((p[1].part("read:sr1") - 2.0).abs() < 1e-3 && p[1].part("rx:aggr").is_nan());
+        assert!(p[1].load.is_nan());
     }
 
     #[test]
@@ -241,6 +306,7 @@ mod tests {
         assert_eq!(p[0].mem_used_bytes, 2147483648.0 - 1048576.0 * 1024.0);
         assert!((p[0].net_mb - 1.0).abs() < 1e-3);
         assert!((p[0].disk_mb - 1.0).abs() < 1e-3);
+        assert!((p[0].part("rx:0") - 1.0).abs() < 1e-3 && (p[0].part("write:xvda") - 0.5).abs() < 1e-3);
     }
 
     #[test]

@@ -48,6 +48,7 @@ pub fn parse_rrddata(data: &Value, is_host: bool, start: u64) -> Vec<RrdPoint> {
                 return None;
             }
             let (used, total) = if is_host { ("memused", "memtotal") } else { ("mem", "maxmem") };
+            let one = |k: &str| num(r, k).map(|x| (x / MIB) as f32).unwrap_or(f32::NAN);
             Some(RrdPoint {
                 t,
                 cpu_pct: num(r, "cpu").map(|c| (c * 100.0) as f32).unwrap_or(f32::NAN),
@@ -56,6 +57,14 @@ pub fn parse_rrddata(data: &Value, is_host: bool, start: u64) -> Vec<RrdPoint> {
                 net_mb: sum(r, "netin", "netout"),
                 // Nodes report no disk throughput in their RRD
                 disk_mb: if is_host { f32::NAN } else { sum(r, "diskread", "diskwrite") },
+                net_rx_mb: one("netin"),
+                net_tx_mb: one("netout"),
+                disk_read_mb: if is_host { f32::NAN } else { one("diskread") },
+                disk_write_mb: if is_host { f32::NAN } else { one("diskwrite") },
+                load: if is_host { num(r, "loadavg").map(|x| x as f32).unwrap_or(f32::NAN) } else { f32::NAN },
+                cpus: num(r, "maxcpu").map(|x| x as u32).unwrap_or(0),
+                // Proxmox keeps only totals in its RRD
+                parts: Vec::new(),
             })
         })
         .collect();
@@ -92,6 +101,10 @@ mod tests {
         assert!((p[0].cpu_pct - 10.0).abs() < 1e-3);
         assert_eq!(p[0].mem_used_bytes, 5.0);
         assert!(p[0].disk_mb.is_nan());
+        let d = json!([{"time": 10, "loadavg": 0.75, "maxcpu": 8, "netin": 1048576, "netout": 2097152}]);
+        let p = parse_rrddata(&d, true, 0);
+        assert_eq!((p[0].load, p[0].cpus), (0.75, 8));
+        assert!((p[0].net_rx_mb - 1.0).abs() < 1e-3 && (p[0].net_tx_mb - 2.0).abs() < 1e-3);
         assert_eq!(timeframe_for(600), "hour");
         assert_eq!(timeframe_for(3600), "hour");
         assert_eq!(timeframe_for(7200), "day");

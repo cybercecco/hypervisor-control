@@ -464,7 +464,7 @@ impl ClusterState {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, debug_assertions))]
     pub fn mock_cluster() -> Self {
         let pool = PoolRecord {
             opaque_ref: "OpaqueRef:pool_1".into(),
