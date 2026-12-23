@@ -164,6 +164,19 @@ fn main() {
     if app.screenshot_path.is_some() && std::env::var("IHC_THEME").as_deref() == Ok("light") {
         app.app_config.dark_theme = false;
     }
+    // Debug screenshot runs: a VM being started (IHC_POWER_DEMO=1) or whose start failed (=failed)
+    #[cfg(debug_assertions)]
+    if let (true, Ok(mode)) = (app.screenshot_path.is_some(), std::env::var("IHC_POWER_DEMO")) {
+        app.state = ClusterState::mock_cluster();
+        if let Some(r) = app.state.vms.iter().find(|v| v.power_state == VmPowerState::Halted).map(|v| v.opaque_ref.clone()) {
+            app.state.begin_power(&r, "start");
+            if let Some(op) = app.state.power_ops.get_mut(&r) {
+                op.stage = if mode == "failed" { model::PowerStage::Failed("Async.VM.start failure: [\"HOST_NOT_ENOUGH_FREE_MEMORY\"]".into()) } else { model::PowerStage::Accepted };
+            }
+            app.selected = SelectedItem::Vm(r);
+        }
+        app.active_tab = DetailTab::Console;
+    }
     // Debug screenshot runs: demo pool with synthetic metrics (IHC_PERF_DEMO=1)
     #[cfg(debug_assertions)]
     if app.screenshot_path.is_some() && std::env::var("IHC_PERF_DEMO").is_ok() {
@@ -917,18 +930,7 @@ impl XcpCenterApp {
                     });
                 }
             }
-            ui::tabs::console::ConsoleAction::StartVm(vm_ref) => {
-                self.state.events.insert(0, SystemEvent {
-                    timestamp: chrono_now_string(),
-                    level: "INFO",
-                    source: "VM.start".into(),
-                    description: format!("Starting VM {}", vm_ref),
-                });
-                self.xen_client.send(XenCommand::VmPower {
-                    vm_ref,
-                    action: "start".into(),
-                });
-            }
+            ui::tabs::console::ConsoleAction::StartVm(vm_ref) => self.handle_vm_power_for(&vm_ref, "start"),
             ui::tabs::console::ConsoleAction::CopyText(txt) => {
                 ctx.output_mut(|o| o.copied_text = txt);
             }
@@ -3813,7 +3815,9 @@ impl eframe::App for XcpCenterApp {
                 self.bulk_power = None;
                 if go {
                     self.state.push_event(&chrono_now_string(), "INFO", &format!("VM.{}", bp.op), format!("{} on {} VMs: {}", bp.title(), bp.vm_refs.len(), bp.names.join(", ")));
-                    self.xen_client.send(XenCommand::VmPowerMany { vm_refs: bp.vm_refs, action: bp.op.to_string() });
+                    let mut vm_refs = bp.vm_refs;
+                    vm_refs.retain(|r| self.state.begin_power(r, bp.op));
+                    self.xen_client.send(XenCommand::VmPowerMany { vm_refs, action: bp.op.to_string() });
                 }
             }
         }
@@ -4221,6 +4225,9 @@ impl XcpCenterApp {
 
     fn handle_vm_power_for(&mut self, vm_ref: &str, action: &str) {
         if let Some(name) = self.state.vms.iter().find(|v| v.opaque_ref == vm_ref).map(|v| v.name_label.clone()) {
+            if !self.state.begin_power(vm_ref, action) {
+                return; // the same command is already in progress
+            }
             self.state.push_event(&chrono_now_string(), "INFO", &format!("VM.{}", action), format!("Dispatched power action '{}' on VM '{}'", action, name));
             self.xen_client.send(XenCommand::VmPower { vm_ref: vm_ref.to_string(), action: action.to_string() });
         }

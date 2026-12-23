@@ -38,9 +38,31 @@ pub fn render_status_bar(ui: &mut Ui, state: &ClusterState) {
 
         ui.separator();
 
+        // Power commands given here: how far they are
+        let name = |r: &str| state.vms.iter().find(|v| v.opaque_ref == r).map(|v| v.name_label.as_str()).unwrap_or("VM");
+        let pending: Vec<_> = state.power_ops.iter().filter(|(_, o)| o.is_pending()).collect();
+        let failed = state.power_ops.iter().filter(|(_, o)| !o.is_pending()).max_by_key(|(_, o)| o.changed);
+        if !pending.is_empty() {
+            let (dot, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
+            ui.painter().circle_filled(dot.center(), 4.5, crate::ui::theme::pending_blink(ui));
+            let text = match pending.as_slice() {
+                [(r, op)] => format!("{} — {}", name(r), op.describe()),
+                many => format!("{} VM power commands in progress", many.len()),
+            };
+            ui.label(RichText::new(text).strong().size(12.0).color(crate::ui::theme::rgb(150, 100, 0)));
+            ui.separator();
+        } else if let Some((r, op)) = failed {
+            let full = format!("{} — {}", name(r), op.describe());
+            let short: String = if full.chars().count() > 90 { full.chars().take(89).chain(['…']).collect() } else { full.clone() };
+            ui.label(RichText::new(short).strong().size(12.0).color(crate::ui::theme::rgb(200, 40, 40))).on_hover_text(full);
+            ui.separator();
+        }
+
         // Active task progress
         let active_task = state.tasks.iter().find(|t| t.status == TaskStatus::Pending);
-        if let Some(task) = active_task {
+        if !state.power_ops.is_empty() {
+            // the line above takes the room
+        } else if let Some(task) = active_task {
             ui.label(RichText::new(format!("Task: {}", task.name_label)).strong().size(12.0).color(crate::ui::theme::rgb(30, 40, 55)));
             let progress_bar = egui::ProgressBar::new(task.progress)
                 .show_percentage()

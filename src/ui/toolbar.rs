@@ -135,7 +135,7 @@ pub fn render_toolbar(
         // VM Power cycle buttons
         let (can_start, can_shutdown, can_reboot, can_suspend, can_resume) = if let Some(refs) = multi {
             // several VMs: an action is available when it applies to at least one of them
-            let states: Vec<&VmPowerState> = state.vms.iter().filter(|v| refs.contains(&v.opaque_ref)).map(|v| &v.power_state).collect();
+            let states: Vec<&VmPowerState> = state.vms.iter().filter(|v| refs.contains(&v.opaque_ref) && state.power_pending(&v.opaque_ref).is_none()).map(|v| &v.power_state).collect();
             let any = |f: fn(&VmPowerState) -> bool| states.iter().any(|s| f(s));
             (
                 any(|s| *s == VmPowerState::Halted),
@@ -148,6 +148,8 @@ pub fn render_toolbar(
             SelectedItem::Vm(ref vm_ref) => {
                 if let Some(vm) = state.vms.iter().find(|v| &v.opaque_ref == vm_ref) {
                     match vm.power_state {
+                        // a command is in progress: wait for its result (Force is in the VM menu)
+                        _ if state.power_pending(vm_ref).is_some() => (false, false, false, false, false),
                         VmPowerState::Halted => (true, false, false, false, false),
                         VmPowerState::Running => (false, true, true, true, false),
                         VmPowerState::Suspended => (false, false, false, false, true),

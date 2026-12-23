@@ -446,6 +446,8 @@ pub enum XenEvent {
         tasks: Vec<crate::model::TaskRecord>,
         snapshots: Vec<crate::model::SnapshotRecord>,
     },
+    /// How far a `VmPower` / `VmPowerMany` command got on one VM
+    PowerProgress { vm_ref: String, action: String, stage: crate::model::PowerStage },
     TaskCompleted {
         task_name: String,
         success: bool,
@@ -596,8 +598,19 @@ fn worker_loop(cmd_rx: Receiver<XenCommand>, event_tx: Sender<XenEvent>) {
                     fetch_and_dispatch_records(url, sess, &mut req_counter, &event_tx);
                 }
             }
+            Ok(cmd @ (XenCommand::VmPower { .. } | XenCommand::VmPowerMany { .. })) => {
+                // Power commands never wait behind other operations: a start must not queue
+                // after a migration, nor a forced shutdown after the clean one that hangs.
+                match (&session_ref, &working_url) {
+                    (Some(sess), Some(url)) => {
+                        let (sess, url, events) = (sess.clone(), url.clone(), event_tx.clone());
+                        thread::spawn(move || handle_op(cmd, &sess, &url, &events));
+                    }
+                    _ => power_not_sent(cmd, &event_tx),
+                }
+            }
             Ok(cmd) => {
-                // Every pool operation runs on this worker's ops thread, in order, so
+                // Every other pool operation runs on this worker's ops thread, in order, so
                 // a long task (migration, shutdown, SR) never blocks the 3 s refresh.
                 match (&session_ref, &working_url) {
                     (Some(sess), Some(url)) => {
@@ -661,6 +674,44 @@ fn worker_loop(cmd_rx: Receiver<XenCommand>, event_tx: Sender<XenEvent>) {
     }
 }
 
+/// A power command arrived while no pool is connected.
+fn power_not_sent(cmd: XenCommand, event_tx: &Sender<XenEvent>) {
+    let (refs, action) = match cmd {
+        XenCommand::VmPower { vm_ref, action } => (vec![vm_ref], action),
+        XenCommand::VmPowerMany { vm_refs, action } => (vm_refs, action),
+        _ => return,
+    };
+    for vm_ref in refs {
+        let stage = crate::model::PowerStage::Failed("pool not connected".into());
+        let _ = event_tx.send(XenEvent::PowerProgress { vm_ref, action: action.clone(), stage });
+    }
+}
+
+/// Run one power action as a server task and report each step of it.
+fn power_exec(url: &str, sess: &str, vm_ref: &str, action: &str, req_id: u64, event_tx: &Sender<XenEvent>) -> Result<(), String> {
+    use crate::model::PowerStage;
+    let report = |stage: PowerStage| {
+        let _ = event_tx.send(XenEvent::PowerProgress { vm_ref: vm_ref.to_string(), action: action.to_string(), stage });
+    };
+    let (method, params) = power_call(action, sess, vm_ref);
+    let mut req = req_id;
+    let r = call_async_wait_reporting(
+        url,
+        sess,
+        &mut req,
+        &format!("Async.{}", method),
+        params.into_iter().skip(1).collect(), // the session is added by the callee
+        LONG_TASK_TIMEOUT_SECS,
+        &|| false,
+        &|| report(PowerStage::Accepted),
+    );
+    report(match &r {
+        Ok(_) => PowerStage::Done,
+        Err(e) => PowerStage::Failed(e.clone()),
+    });
+    r.map(|_| ())
+}
+
 /// Execute one pool operation (runs on the worker's ops thread).
 fn handle_op(cmd: XenCommand, sess: &String, url: &String, event_tx: &Sender<XenEvent>) {
     let mut req_counter: u64 = 1_000_000;
@@ -671,10 +722,9 @@ fn handle_op(cmd: XenCommand, sess: &String, url: &String, event_tx: &Sender<Xen
                 let _ = event_tx.send(XenEvent::RrdData { key, interval, points });
             }
             XenCommand::VmPower { vm_ref, action } => {
-                let (method, params) = power_call(&action, sess, &vm_ref);
                 req_counter += 1;
-                match execute_call_smart(url, method, params, req_counter) {
-                    Ok(_) => {
+                match power_exec(url, sess, &vm_ref, &action, req_counter, event_tx) {
+                    Ok(()) => {
                         let _ = event_tx.send(XenEvent::TaskCompleted {
                             task_name: format!("VM.{}", action),
                             success: true,
@@ -701,8 +751,7 @@ fn handle_op(cmd: XenCommand, sess: &String, url: &String, event_tx: &Sender<Xen
                                 let action = action.as_str();
                                 let id = base + 1 + (ci * PARALLEL + i) as u64;
                                 scope.spawn(move || {
-                                    let (method, params) = power_call(action, sess, vm_ref);
-                                    (vm_ref.clone(), execute_call_smart(url, method, params, id).map(|_| ()))
+                                    (vm_ref.clone(), power_exec(url, sess, vm_ref, action, id, event_tx))
                                 })
                             })
                             .collect();
@@ -3438,6 +3487,21 @@ pub(crate) fn call_async_wait_cancellable(
     timeout_secs: u64,
     cancel: &dyn Fn() -> bool,
 ) -> Result<String, String> {
+    call_async_wait_reporting(url, sess, req, method, params, timeout_secs, cancel, &|| {})
+}
+
+/// Like `call_async_wait_cancellable`; `accepted()` runs once the server has created the task.
+#[allow(clippy::too_many_arguments)]
+fn call_async_wait_reporting(
+    url: &str,
+    sess: &str,
+    req: &mut u64,
+    method: &str,
+    params: Vec<serde_json::Value>,
+    timeout_secs: u64,
+    cancel: &dyn Fn() -> bool,
+    accepted: &dyn Fn(),
+) -> Result<String, String> {
     use serde_json::json;
     let mut full = vec![json!(sess)];
     full.extend(params);
@@ -3446,6 +3510,7 @@ pub(crate) fn call_async_wait_cancellable(
         .as_str()
         .map(String::from)
         .ok_or_else(|| format!("{}: no task returned", method))?;
+    accepted();
     let deadline = std::time::Instant::now() + Duration::from_secs(timeout_secs);
     let mut status_errors = 0;
     let result = loop {

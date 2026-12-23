@@ -33,7 +33,7 @@ if [ "$BUILD" = 1 ]; then
   find . -mindepth 1 -maxdepth 1 ! -name target -exec rm -rf {} +
   tar -xzf - 2>/dev/null
   echo "Building $VER on the Mac..." >&2
-  bash -lc "bash package/macos/build-macos.sh" 2>&1 | grep -E "^error|Signing|Successfully generated" >&2 || true
+  bash -lc "bash package/macos/build-macos.sh" 2>&1 | grep -iE "^error|failed|errSec|codesign:|security:|no space|busy|Signing|Successfully generated" >&2 || true
 fi
 DMG=~/inxpire-xcp-control/target/macos/inXpire-Hypervisor-Control-$VER.dmg
 [ -f "$DMG" ] || { echo "Missing $DMG" >&2; exit 1; }

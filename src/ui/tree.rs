@@ -864,13 +864,21 @@ fn render_vm_row(
 
                                         // 1. Crisp vector circle status badge ("bollino")
                                         let (dot_rect, dot_resp) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
-                                        ui.painter().circle_filled(dot_rect.center(), 4.5, badge.color());
+                                        let power = state.power_ops.get(&vm.opaque_ref);
+                                        let dot = match power {
+                                            Some(op) if op.is_pending() => crate::ui::theme::pending_blink(ui),
+                                            _ => badge.color(),
+                                        };
+                                        ui.painter().circle_filled(dot_rect.center(), 4.5, dot);
                                         ui.painter().circle_stroke(
                                             dot_rect.center(),
                                             4.5,
                                             Stroke::new(1.0_f32, Color32::from_rgba_premultiplied(0, 0, 0, 50)),
                                         );
-                                        dot_resp.on_hover_text(badge.label_it());
+                                        match power {
+                                            Some(op) => dot_resp.on_hover_text(op.describe()),
+                                            None => dot_resp.on_hover_text(badge.label_it()),
+                                        };
 
                                         ui.add_space(2.0);
 

@@ -140,6 +140,10 @@ pub fn render_general_tab(ui: &mut Ui, state: &ClusterState, selected: &Selected
                         VmPowerState::Suspended => ("Suspended", crate::ui::theme::rgb(215, 155, 10)),
                         VmPowerState::Paused => ("Paused", crate::ui::theme::rgb(80, 130, 210)),
                     };
+                    let (badge, badge_color) = match state.power_pending(vm_ref) {
+                        Some(op) => (op.verb(), crate::ui::theme::rgb(215, 155, 10)),
+                        None => (badge, badge_color),
+                    };
                     let vm_item = SelectedItem::Vm(vm.opaque_ref.clone());
                     render_header_card_with_color(
                         ui,

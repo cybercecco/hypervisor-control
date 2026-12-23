@@ -393,8 +393,80 @@ pub struct SystemEvent {
     pub description: String,
 }
 
+/// How far a power command of the user got.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PowerStage {
+    /// Handed to the pool's worker
+    Sent,
+    /// The server took it (a task exists)
+    Accepted,
+    /// The server finished it; the new state is not in the records yet
+    Done,
+    Failed(String),
+}
+
+/// A power command given to a VM, tracked until its result shows in the records.
+#[derive(Debug, Clone)]
+pub struct PowerOp {
+    pub action: String,
+    pub stage: PowerStage,
+    pub since: std::time::Instant,
+    /// When `stage` last changed
+    pub changed: std::time::Instant,
+}
+
+impl PowerOp {
+    /// After `Done`, how long to wait for the expected state
+    const DONE_GRACE_SECS: u64 = 30;
+    /// How long a failure stays on screen
+    const FAILED_SHOWN_SECS: u64 = 60;
+
+    pub fn is_pending(&self) -> bool {
+        !matches!(self.stage, PowerStage::Failed(_))
+    }
+
+    pub fn verb(&self) -> &'static str {
+        match self.action.as_str() {
+            "start" => "Starting",
+            "shutdown" => "Shutting down",
+            "force_shutdown" => "Forcing shutdown",
+            "reboot" => "Rebooting",
+            "force_reboot" => "Forcing reboot",
+            "suspend" => "Suspending",
+            "resume" => "Resuming",
+            _ => "Working",
+        }
+    }
+
+    /// One line: what was asked and how far it is.
+    pub fn describe(&self) -> String {
+        let secs = self.since.elapsed().as_secs();
+        match &self.stage {
+            PowerStage::Sent => format!("{}: command sent, waiting for the server ({} s)", self.verb(), secs),
+            PowerStage::Accepted => format!("{}: command accepted by the server, in progress ({} s)", self.verb(), secs),
+            PowerStage::Done => format!("{}: completed, reading the new state", self.verb()),
+            PowerStage::Failed(e) => format!("{} failed: {}", self.verb(), e),
+        }
+    }
+
+    /// The state the VM is in once the action is over (None: only the server's answer tells).
+    fn reached(&self, vm_ref: &str, state: VmPowerState) -> Option<bool> {
+        match self.action.as_str() {
+            "start" => Some(state == VmPowerState::Running),
+            "shutdown" | "force_shutdown" => Some(state == VmPowerState::Halted),
+            // Proxmox reports a suspended guest as running
+            "suspend" | "resume" if vm_ref.starts_with("pve:") => None,
+            "suspend" => Some(matches!(state, VmPowerState::Suspended | VmPowerState::Paused)),
+            "resume" => Some(state == VmPowerState::Running),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ClusterState {
+    /// Power commands in progress (or just failed), by VM ref
+    pub power_ops: std::collections::HashMap<String, PowerOp>,
     pub pool: PoolRecord,
     pub hosts: Vec<HostRecord>,
     pub vms: Vec<VmRecord>,
@@ -449,6 +521,49 @@ impl ClusterState {
 
             is_transition_type && matches_this_vm
         })
+    }
+
+    /// The user gave a power command. False when the same one is already in progress.
+    pub fn begin_power(&mut self, vm_ref: &str, action: &str) -> bool {
+        if self.power_pending(vm_ref).is_some_and(|o| o.action == action) {
+            return false;
+        }
+        let now = std::time::Instant::now();
+        self.power_ops.insert(vm_ref.to_string(), PowerOp { action: action.to_string(), stage: PowerStage::Sent, since: now, changed: now });
+        true
+    }
+
+    pub fn power_pending(&self, vm_ref: &str) -> Option<&PowerOp> {
+        self.power_ops.get(vm_ref).filter(|o| o.is_pending())
+    }
+
+    /// Worker's answer. One for an action replaced meanwhile (a clean shutdown
+    /// overtaken by a forced one) is ignored.
+    fn power_progress(&mut self, vm_ref: &str, action: &str, stage: &PowerStage) {
+        let Some(op) = self.power_ops.get_mut(vm_ref).filter(|o| o.action == action) else { return };
+        let over = *stage == PowerStage::Done && op.reached(vm_ref, VmPowerState::Running).is_none();
+        op.stage = stage.clone();
+        op.changed = std::time::Instant::now();
+        if over {
+            self.power_ops.remove(vm_ref);
+        }
+    }
+
+    /// Forget the commands whose result is in the records.
+    fn settle_power(&mut self) {
+        let vms = &self.vms;
+        self.power_ops.retain(|r, op| {
+            let Some(vm) = vms.iter().find(|v| &v.opaque_ref == r) else { return false };
+            if op.reached(r, vm.power_state) == Some(true) {
+                return false;
+            }
+            let age = op.changed.elapsed().as_secs();
+            match op.stage {
+                PowerStage::Done => age < PowerOp::DONE_GRACE_SECS,
+                PowerStage::Failed(_) => age < PowerOp::FAILED_SHOWN_SECS,
+                _ => true,
+            }
+        });
     }
 
     pub fn vm_badge_status(&self, vm: &VmRecord) -> VmBadgeStatus {
@@ -1450,6 +1565,7 @@ impl ClusterState {
             is_demo: true,
             pve: Default::default(),
             link_lost: None,
+            power_ops: Default::default(),
         }
     }
 
@@ -1504,6 +1620,7 @@ impl ClusterState {
             is_demo: false,
             pve: Default::default(),
             link_lost: None,
+            power_ops: Default::default(),
         }
     }
 
@@ -1530,6 +1647,7 @@ impl ClusterState {
                     *self = ClusterState::empty(address);
                     self.events = events;
                 }
+                self.power_ops.clear();
                 self.connected = true;
                 self.connection_address = address.clone();
                 self.session_id = session_id.clone();
@@ -1549,6 +1667,7 @@ impl ClusterState {
                 self.push_event(now, "SUCCESS", "connection", format!("{} answers again: connection restored", self.connection_address));
             }
             XenEvent::Disconnected => {
+                self.power_ops.clear();
                 self.link_lost = None;
                 self.connected = false;
                 self.connection_address = "Disconnected".into();
@@ -1581,7 +1700,9 @@ impl ClusterState {
                 self.pbds = pbds.clone();
                 self.tasks = tasks.clone();
                 self.snapshots = snapshots.clone();
+                self.settle_power();
             }
+            XenEvent::PowerProgress { vm_ref, action, stage } => self.power_progress(vm_ref, action, stage),
             XenEvent::TaskCompleted { task_name, success, message } => {
                 self.push_event(now, if *success { "INFO" } else { "ERROR" }, task_name, message.clone())
             }
@@ -1608,6 +1729,41 @@ impl ClusterState {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn power_command_is_tracked_until_the_state_changes() {
+        use super::{ClusterState, PowerStage, VmPowerState};
+        let mut s = ClusterState::mock_cluster();
+        let i = s.vms.iter().position(|v| v.power_state == VmPowerState::Halted).unwrap();
+        let r = s.vms[i].opaque_ref.clone();
+        assert!(s.begin_power(&r, "start"));
+        assert!(!s.begin_power(&r, "start"), "no double start");
+        s.power_progress(&r, "start", &PowerStage::Accepted);
+        s.settle_power();
+        assert_eq!(s.power_pending(&r).unwrap().stage, PowerStage::Accepted);
+        s.power_progress(&r, "start", &PowerStage::Done);
+        s.settle_power();
+        assert!(s.power_pending(&r).is_some(), "still off in the records");
+        s.vms[i].power_state = VmPowerState::Running;
+        s.settle_power();
+        assert!(s.power_ops.is_empty());
+
+        // A forced shutdown replaces the clean one, whose late failure does not count
+        assert!(s.begin_power(&r, "shutdown"));
+        assert!(s.begin_power(&r, "force_shutdown"));
+        s.power_progress(&r, "shutdown", &PowerStage::Failed("x".into()));
+        assert!(s.power_pending(&r).is_some());
+        s.power_progress(&r, "force_shutdown", &PowerStage::Failed("no".into()));
+        assert!(s.power_pending(&r).is_none());
+        assert!(s.power_ops[&r].describe().contains("failed: no"));
+
+        // A reboot ends with the server's answer
+        assert!(s.begin_power(&r, "reboot"));
+        s.settle_power();
+        assert!(s.power_pending(&r).is_some());
+        s.power_progress(&r, "reboot", &PowerStage::Done);
+        assert!(s.power_ops.is_empty());
+    }
+
     #[test]
     fn task_eta_like_xo() {
         // 17 min elapsed at 85% -> 3 min left

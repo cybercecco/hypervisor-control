@@ -606,6 +606,14 @@ impl XcpCenterApp {
 
     fn mcp_execute(&mut self, p: Pending) {
         let now = chrono_now_string();
+        if let Op::Xen(XenCommand::VmPower { vm_ref, action }) = &p.op {
+            // Tracked like a command given in the window (status dot)
+            if p.slot == self.active_slot_id {
+                self.state.begin_power(vm_ref, action);
+            } else if let Some(s) = self.other_slots.iter_mut().find(|s| s.id == p.slot) {
+                s.state.begin_power(vm_ref, action);
+            }
+        }
         match p.op {
             Op::Xen(cmd) => match self.slot_client(p.slot) {
                 Some(c) => {

@@ -691,6 +691,8 @@ pub fn render_console_tab(
                                 };
                                 ui.label(RichText::new(status_text).size(11.5).color(col).strong());
                             }
+                        } else if let Some(op) = state.power_pending(&vm.opaque_ref) {
+                            ui.label(RichText::new(format!("{}...", op.verb())).size(11.5).color(crate::ui::theme::rgb(190, 130, 0)).strong());
                         } else {
                             ui.label(RichText::new(format!("🔴 Disconnected ({})", vm.power_state)).size(11.5).color(crate::ui::theme::rgb(210, 40, 40)));
                         }
@@ -735,6 +737,19 @@ pub fn render_console_tab(
                     painter.rect_stroke(screen_rect, 4.0, Stroke::new(1.0_f32, crate::ui::theme::rgb(45, 52, 65)));
 
                     let center = screen_rect.center();
+                    let power = state.power_ops.get(&vm.opaque_ref);
+                    if let Some(op) = power.filter(|o| o.is_pending()) {
+                        // The command is on its way: say so instead of offering the button again
+                        let spin = Rect::from_center_size(Pos2::new(center.x, center.y - 50.0), Vec2::splat(36.0));
+                        ui.put(spin, egui::Spinner::new().size(36.0).color(Color32::from_rgb(255, 205, 0)));
+                        painter.text(center, egui::Align2::CENTER_CENTER, format!("{} '{}'", op.verb(), vm.name_label), FontId::proportional(18.0), crate::ui::theme::rgb(230, 235, 242));
+                        painter.text(Pos2::new(center.x, center.y + 28.0), egui::Align2::CENTER_CENTER, op.describe(), FontId::proportional(13.0), crate::ui::theme::rgb(140, 155, 180));
+                        return action;
+                    }
+                    if let Some(op) = power {
+                        let g = painter.layout(op.describe(), FontId::proportional(13.0), crate::ui::theme::rgb(236, 128, 120), (screen_rect.width() - 60.0).min(700.0));
+                        painter.galley(Pos2::new(center.x - g.size().x / 2.0, center.y + 104.0), g, Color32::WHITE);
+                    }
                     painter.text(
                         center,
                         egui::Align2::CENTER_CENTER,

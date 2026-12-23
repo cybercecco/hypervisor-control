@@ -14,6 +14,7 @@ pub mod map;
 pub mod node;
 pub mod rrd;
 
+use crate::model::PowerStage;
 use crate::xenapi::{ConnectConfig, XenCommand, XenEvent};
 use api::{enc, Api, Login};
 pub use extra::{CreateSpec, Extra};
@@ -181,6 +182,11 @@ pub fn run(cfg: ConnectConfig, cmd_rx: &Receiver<XenCommand>, event_tx: &Sender<
                         }
                     }
                 }
+            }
+            Ok(cmd @ (XenCommand::VmPower { .. } | XenCommand::VmPowerMany { .. })) => {
+                // Power commands never wait behind other operations
+                let ctx = ctx.clone();
+                std::thread::spawn(move || handle_op(&ctx, cmd));
             }
             Ok(cmd) => {
                 let _ = ops_tx.send(cmd);
@@ -548,6 +554,18 @@ impl Ctx {
         self.task(&g.node, a, TASK_TIMEOUT)
     }
 
+    /// Report how far a power command got on one guest.
+    fn power(&self, vm_ref: &str, action: &str, stage: PowerStage) {
+        let _ = self.events.send(XenEvent::PowerProgress { vm_ref: vm_ref.to_string(), action: action.to_string(), stage });
+    }
+
+    fn power_end(&self, vm_ref: &str, action: &str, r: &Result<String, String>) {
+        self.power(vm_ref, action, match r {
+            Ok(_) => PowerStage::Done,
+            Err(e) => PowerStage::Failed(e.clone()),
+        });
+    }
+
     fn done(&self, name: String, r: Result<String, String>) {
         let (success, message) = match r {
             Ok(extra) if extra.is_empty() => (true, format!("{} completed", name)),
@@ -577,8 +595,10 @@ fn handle_op(ctx: &Ctx, cmd: XenCommand) {
             let r = ctx.guest(&vm_ref).and_then(|g| {
                 let ep = power_endpoint(g.kind, &action).ok_or_else(|| format!("'{}' is not available for {} guests", action, g.kind))?;
                 let a = api.post(&format!("{}/status/{}", g.path(), ep), &[])?;
+                ctx.power(&vm_ref, &action, PowerStage::Accepted);
                 ctx.task(&g.node, a, TASK_TIMEOUT).map(ok)
             });
+            ctx.power_end(&vm_ref, &action, &r);
             ctx.done(format!("{} {}", action, vm_ref.trim_start_matches("pve:")), r);
         }
         XenCommand::VmPowerMany { vm_refs, action } => {
@@ -591,12 +611,19 @@ fn handle_op(ctx: &Ctx, cmd: XenCommand) {
                     Ok((g.node.clone(), a))
                 });
                 match r {
-                    Ok(t) => started.push((vm_ref.clone(), t)),
-                    Err(e) => ctx.done(format!("{} {}", action, vm_ref.trim_start_matches("pve:")), Err(e)),
+                    Ok(t) => {
+                        ctx.power(vm_ref, &action, PowerStage::Accepted);
+                        started.push((vm_ref.clone(), t))
+                    }
+                    Err(e) => {
+                        ctx.power(vm_ref, &action, PowerStage::Failed(e.clone()));
+                        ctx.done(format!("{} {}", action, vm_ref.trim_start_matches("pve:")), Err(e))
+                    }
                 }
             }
             for (vm_ref, (node, answer)) in started {
                 let r = ctx.task(&node, answer, TASK_TIMEOUT).map(ok);
+                ctx.power_end(&vm_ref, &action, &r);
                 ctx.done(format!("{} {}", action, vm_ref.trim_start_matches("pve:")), r);
             }
         }

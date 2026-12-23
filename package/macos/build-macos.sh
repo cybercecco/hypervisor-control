@@ -101,16 +101,28 @@ echo "✓ Successfully prepared bundle: ${BUNDLE_DIR}"
 # 7. Package DMG image if hdiutil is present
 if command -v hdiutil >/dev/null 2>&1; then
     echo "Creating distributable DMG installer: ${OUTPUT_DIR}/${DMG_NAME}..."
+    rm -rf "${DMG_STAGING}" # left behind by a failed run
     mkdir -p "${DMG_STAGING}"
     cp -R "${BUNDLE_DIR}" "${DMG_STAGING}/"
     ln -s /Applications "${DMG_STAGING}/Applications"
 
-    hdiutil create \
-        -volname "inXpire Hypervisor Control" \
-        -srcfolder "${DMG_STAGING}" \
-        -ov \
-        -format UDZO \
-        "${OUTPUT_DIR}/${DMG_NAME}"
+    # hdiutil fails now and then with "Resource busy" (Spotlight, antivirus): try again
+    for attempt in 1 2 3 4; do
+        if hdiutil create \
+            -volname "inXpire Hypervisor Control" \
+            -srcfolder "${DMG_STAGING}" \
+            -ov \
+            -format UDZO \
+            "${OUTPUT_DIR}/${DMG_NAME}"; then
+            break
+        fi
+        if [[ "${attempt}" == 4 ]]; then
+            echo "error: hdiutil could not create the DMG"
+            df -h "${OUTPUT_DIR}" | sed "s/^/error: disk: /"
+            exit 1
+        fi
+        sleep 5
+    done
 
     rm -rf "${DMG_STAGING}"
     echo "✓ Successfully generated macOS disk image: ${OUTPUT_DIR}/${DMG_NAME}"

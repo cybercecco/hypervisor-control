@@ -37,6 +37,20 @@ impl Drop for Keep {
     }
 }
 
+/// Colour of the status dot of a VM with a power command in progress: blinking
+/// yellow. Keeps the window repainting while it is shown.
+pub fn pending_blink(ui: &egui::Ui) -> Color32 {
+    const HALF_PERIOD: f64 = 0.5;
+    let t = ui.input(|i| i.time);
+    let left = HALF_PERIOD - t % HALF_PERIOD;
+    ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(left + 0.01));
+    if (t / HALF_PERIOD) as u64 % 2 == 0 {
+        Color32::from_rgb(255, 205, 0)
+    } else {
+        Color32::from_rgba_unmultiplied(255, 205, 0, 50)
+    }
+}
+
 /// A light-theme colour, adapted to the current theme.
 pub fn rgb(r: u8, g: u8, b: u8) -> Color32 {
     map(Color32::from_rgb(r, g, b))
