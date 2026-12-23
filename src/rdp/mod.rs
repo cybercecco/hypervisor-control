@@ -12,9 +12,11 @@
 //! the first time the console asks the user to verify its fingerprint, and a
 //! later change aborts the connection.
 
+use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::{Duration, Instant};
 
 use ironrdp::pdu::input::fast_path::{FastPathInputEvent, KeyboardFlags};
 use ironrdp::pdu::input::mouse::PointerFlags;
@@ -47,6 +49,23 @@ pub struct RdpSession {
     running: Arc<AtomicBool>,
     /// Size last asked of the server, to send a resize only when it changes
     asked_size: Mutex<(u16, u16)>,
+    /// host:port, key of `NO_RESIZE`
+    endpoint: String,
+    /// When the server reported the logon complete
+    logged_in: Arc<Mutex<Option<Instant>>>,
+}
+
+/// Servers (host:port) that could not change size in-session, until the app closes. There the
+/// client library opens a NEW session to resize: a second logon, and a second Duo / MFA request.
+static NO_RESIZE: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+/// Time left to the server after the logon (profile, desktop) before a size change. The library
+/// waits only 3 s for the answer, then logs on again.
+const RESIZE_AFTER_LOGON: Duration = Duration::from_secs(5);
+
+/// A size change is safe: the logon is over (no MFA prompt pending) and the server supports it.
+fn resize_allowed(logged_in: Option<Instant>, now: Instant, refused: bool) -> bool {
+    !refused && logged_in.is_some_and(|t| now.saturating_duration_since(t) >= RESIZE_AFTER_LOGON)
 }
 
 /// Even width, both sides in 200..=8192 (MS-RDPEDISP limits).
@@ -109,6 +128,9 @@ impl RdpSession {
 
         let (st, fb, run) = (status.clone(), framebuffer.clone(), running.clone());
         let (host, port) = (target.host.clone(), target.port);
+        let endpoint = format!("{}:{}", host, port);
+        let logged_in = Arc::new(Mutex::new(None));
+        let (login, server) = (logged_in.clone(), endpoint.clone());
         thread::Builder::new()
             .name("rdp-session".into())
             .spawn(move || {
@@ -166,6 +188,20 @@ impl RdpSession {
                                     Err(e) => Some(friendly_error(&format!("Remote Desktop session ended: {}", e), &host, port)),
                                 };
                             }
+                            RdpOutputEvent::LoginComplete => {
+                                if let Ok(mut l) = login.lock() {
+                                    l.get_or_insert_with(Instant::now);
+                                }
+                            }
+                            // The library is about to log on again with the new size: once is enough
+                            RdpOutputEvent::DisplayResizeFallback(_) => {
+                                if let Ok(mut l) = login.lock() {
+                                    *l = None;
+                                }
+                                if let Ok(mut n) = NO_RESIZE.lock() {
+                                    n.insert(server.clone());
+                                }
+                            }
                             _ => {}
                         }
                         if !run.load(Ordering::Relaxed) {
@@ -189,6 +225,8 @@ impl RdpSession {
             last_pos: Mutex::new((0, 0)),
             running,
             asked_size: Mutex::new((target.width, target.height)),
+            endpoint,
+            logged_in,
         })
     }
 
@@ -251,8 +289,14 @@ impl RdpSession {
         self.send(vec![mouse(flags, x, y, units)]);
     }
 
-    /// Ask the server for a new desktop size (window or fullscreen changed).
+    /// Ask the server for a new desktop size (window or fullscreen changed). Until it is safe
+    /// (see `resize_allowed`) nothing is sent and the picture is scaled: call it again later.
     pub fn resize(&self, width: u16, height: u16) {
+        let logged_in = self.logged_in.lock().ok().and_then(|l| *l);
+        let refused = NO_RESIZE.lock().map(|n| n.contains(&self.endpoint)).unwrap_or(false);
+        if !resize_allowed(logged_in, Instant::now(), refused) {
+            return;
+        }
         let mut asked = self.asked_size.lock().unwrap_or_else(|p| p.into_inner());
         if *asked == (width, height) {
             return;
@@ -381,6 +425,16 @@ fn platform() -> ironrdp::pdu::rdp::capability_sets::MajorPlatformType {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_resize_while_logging_on() {
+        let t = Instant::now();
+        let later = t + RESIZE_AFTER_LOGON;
+        assert!(!resize_allowed(None, later, false), "logon (or Duo prompt) still pending");
+        assert!(!resize_allowed(Some(t), t + Duration::from_secs(1), false));
+        assert!(resize_allowed(Some(t), later, false));
+        assert!(!resize_allowed(Some(t), later, true), "a server that cannot resize");
+    }
 
     #[test]
     fn sizes_follow_rdpedisp_limits() {

@@ -571,7 +571,7 @@ pub fn notify(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &PveDataCache, o
     if let Some(v) = cache.ok(&mk) {
         ui.label(RichText::new("Matchers (which events go where)").strong());
         for (name, targets, sev, comment, off) in pc::parse_matchers(v) {
-            ui.label(format!("{}{}: {} → {} {}", name, if off { " (off)" } else { "" }, if sev.is_empty() { "all".into() } else { sev }, targets, comment));
+            ui.label(format!("{}{}: {} ➡ {} {}", name, if off { " (off)" } else { "" }, if sev.is_empty() { "all".into() } else { sev }, targets, comment));
         }
         hint(ui, "Matchers are edited in the Proxmox web UI (Datacenter > Notifications).");
     }

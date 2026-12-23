@@ -665,7 +665,7 @@ impl XcpCenterApp {
         }
         let mut approve = Vec::new();
         let mut deny = Vec::new();
-        egui::Window::new("🤖 AI assistant asks")
+        egui::Window::new("💬 AI assistant asks")
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::RIGHT_BOTTOM, [-16.0, -40.0])
@@ -719,7 +719,7 @@ impl XcpCenterApp {
             self.mcp.port_text = self.app_config.mcp.port().to_string();
         }
         let token = self.mcp_token();
-        egui::Window::new("🤖 AI assistant (MCP server)").open(&mut open).collapsible(false).resizable(false).default_width(560.0).show(ctx, |ui| {
+        egui::Window::new("💬 AI assistant (MCP server)").open(&mut open).collapsible(false).resizable(false).default_width(560.0).show(ctx, |ui| {
             ui.label("Lets an AI client (Claude Desktop, Claude Code, other MCP clients) on this PC read the open pools, VMs, hosts, storage and backups, and ask for operations. Every change waits for your approval in this window; credentials are never given out.");
             ui.add_space(6.0);
             let mut en = self.app_config.mcp.enabled;
@@ -745,7 +745,7 @@ impl XcpCenterApp {
                     }
                 }
                 match running {
-                    Some(p) => ui.label(RichText::new(format!("● listening on 127.0.0.1:{}", p)).color(crate::ui::theme::rgb(20, 140, 60))),
+                    Some(p) => ui.label(RichText::new(format!("⏺ listening on 127.0.0.1:{}", p)).color(crate::ui::theme::rgb(20, 140, 60))),
                     None => ui.label(RichText::new("○ stopped").color(crate::ui::theme::map(Color32::GRAY))),
                 };
             });

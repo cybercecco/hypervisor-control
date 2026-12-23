@@ -77,3 +77,24 @@ mod tests {
         assert!(super::decode(super::LOGO_WIDE).is_some());
     }
 }
+
+/// The application mark, `size` points wide, centred on `centre` over a soft brand-blue halo.
+pub fn mark_with_halo(ui: &egui::Ui, centre: egui::Pos2, size: f32) {
+    use egui::{Color32, Rect, Vec2};
+    let painter = ui.painter();
+    let (glow, a): ([u8; 3], u16) = if crate::ui::theme::is_dark() { ([30, 90, 156], 6) } else { ([200, 222, 248], 12) };
+    let pm = |c: u8| (c as u16 * a / 255) as u8;
+    for i in 0..10 {
+        let r = size * (0.95 - i as f32 * 0.04);
+        painter.circle_filled(centre, r, Color32::from_rgba_premultiplied(pm(glow[0]), pm(glow[1]), pm(glow[2]), a as u8));
+    }
+    match mark_large_texture(ui.ctx()) {
+        Some(tex) => {
+            let uv = Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
+            painter.image(tex.id(), Rect::from_center_size(centre, Vec2::splat(size)), uv, Color32::WHITE);
+        }
+        None => {
+            painter.text(centre, egui::Align2::CENTER_CENTER, "inXpire", egui::FontId::proportional(size * 0.3), BLUE);
+        }
+    }
+}

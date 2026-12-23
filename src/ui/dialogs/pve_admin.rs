@@ -93,13 +93,13 @@ const NODE_SECTIONS: [(Section, &str); 9] = [
     (Section::Disks, "💽 Disks"),
     (Section::System, "🕒 DNS / time / hosts"),
     (Section::Network, "🔌 Network"),
-    (Section::Bulk, "⏯ Bulk actions"),
+    (Section::Bulk, "▶ Bulk actions"),
     (Section::Download, "📥 Download URL"),
 ];
-const STORAGE_SECTIONS: [(Section, &str); 2] = [(Section::Content, "🗄 Content"), (Section::Storages, "🧱 Storages")];
+const STORAGE_SECTIONS: [(Section, &str); 2] = [(Section::Content, "🗄 Content"), (Section::Storages, "📦 Storages")];
 const CLUSTER_SECTIONS: [(Section, &str); 12] = [
     (Section::Replication, "🔁 Replication"),
-    (Section::Pools, "🗂 Pools"),
+    (Section::Pools, "📂 Pools"),
     (Section::Ha, "🛡 HA"),
     (Section::Access, "👤 Access"),
     (Section::Sdn, "🕸 SDN"),
@@ -212,7 +212,7 @@ pub fn render_pve_admin(ctx: &egui::Context, d: &mut PveAdminDialog, state: &Clu
         return out;
     }
     let mut open = true;
-    Window::new(format!("🧰 Proxmox administration — {}", state.pool.name_label))
+    Window::new(format!("🔧 Proxmox administration — {}", state.pool.name_label))
         .id(egui::Id::new("pve_admin"))
         .open(&mut open)
         .default_width(860.0)
@@ -717,7 +717,7 @@ fn cluster_firewall(ui: &mut egui::Ui, cache: &PveDataCache) {
     let list = admin::parse_fw_rules(cache.ok(&rules).unwrap_or(&Value::Null));
     ScrollArea::vertical().max_height(340.0).show(ui, |ui| {
         egui::Grid::new("pve_cfw").num_columns(7).striped(true).spacing([10.0, 4.0]).show(ui, |ui| {
-            for h in ["#", "On", "Dir", "Action", "Proto / macro", "Source → Dest : port", "Comment"] {
+            for h in ["#", "On", "Dir", "Action", "Proto / macro", "Source ➡ Dest : port", "Comment"] {
                 ui.label(RichText::new(h).strong());
             }
             ui.end_row();
@@ -728,7 +728,7 @@ fn cluster_firewall(ui: &mut egui::Ui, cache: &PveDataCache) {
                 ui.label(&r.action);
                 ui.label(if r.macro_.is_empty() { r.proto.as_str() } else { r.macro_.as_str() });
                 let any = |s: &str| if s.is_empty() { "any".to_string() } else { s.to_string() };
-                ui.label(format!("{} → {}{}", any(&r.source), any(&r.dest), if r.dport.is_empty() { String::new() } else { format!(" : {}", r.dport) }));
+                ui.label(format!("{} ➡ {}{}", any(&r.source), any(&r.dest), if r.dport.is_empty() { String::new() } else { format!(" : {}", r.dport) }));
                 ui.label(&r.comment);
                 ui.end_row();
             }

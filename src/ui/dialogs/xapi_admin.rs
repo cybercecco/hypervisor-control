@@ -62,7 +62,7 @@ const POOL_SECTIONS: [(Section, &str); 5] = [
     (Section::Networks, "🔌 Networks"),
     (Section::Access, "👤 Access"),
     (Section::Certificates, "🔐 Certificates"),
-    (Section::Hardware, "🧩 Hardware"),
+    (Section::Hardware, "🔩 Hardware"),
 ];
 const HOST_SECTIONS: [(Section, &str); 4] = [
     (Section::Maintenance, "🚚 Maintenance"),
@@ -234,7 +234,7 @@ pub fn render_xapi_admin(ctx: &egui::Context, d: &mut XapiAdminDialog, state: &C
         return out;
     }
     let mut open = true;
-    Window::new(format!("🧰 XCP-ng administration — {}", state.pool.name_label))
+    Window::new(format!("🔧 XCP-ng administration — {}", state.pool.name_label))
         .id(egui::Id::new("xapi_admin"))
         .open(&mut open)
         .default_width(880.0)

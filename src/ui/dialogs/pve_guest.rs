@@ -125,7 +125,7 @@ pub fn render_pve_guest(ctx: &egui::Context, d: &mut PveGuestDialog, state: &Clu
     }
     let mut open = true;
     let icon = if d.kind == "lxc" { "📦" } else { "💻" };
-    Window::new(format!("🧰 Proxmox guest tools — {} {} ({})", icon, d.name, d.vmid))
+    Window::new(format!("🔧 Proxmox guest tools — {} {} ({})", icon, d.name, d.vmid))
         .id(egui::Id::new("pve_guest_tools"))
         .open(&mut open)
         .default_width(640.0)
@@ -136,7 +136,7 @@ pub fn render_pve_guest(ctx: &egui::Context, d: &mut PveGuestDialog, state: &Clu
             ui.horizontal_wrapped(|ui| {
                 let mut list = vec![(Section::Options, "⚙ Options"), (Section::Clone, "📋 Clone / template"), (Section::MoveDisk, "💾 Move disk"), (Section::Disks, "🗑 Unused / reassign disks")];
                 if qemu {
-                    list.extend([(Section::Hardware, "🖥 Hardware"), (Section::CloudInit, "☁ Cloud-init"), (Section::Agent, "🤖 Guest agent")]);
+                    list.extend([(Section::Hardware, "🖥 Hardware"), (Section::CloudInit, "☁ Cloud-init"), (Section::Agent, "💬 Guest agent")]);
                 }
                 list.extend([(Section::Firewall, "🔥 Firewall"), (Section::Remote, "🚚 Remote migration")]);
                 for (s, label) in list {

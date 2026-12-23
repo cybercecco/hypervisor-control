@@ -31,6 +31,8 @@ pub enum RemoteAction {
 /// What an open session shows.
 pub enum SessionKind {
     Screen(Live),
+    /// Remote Desktop waiting for its first frame, to log on once with the right size
+    Opening(Box<RemoteConnection>),
     Ssh(Arc<SshSession>),
     /// Could not even start (bad settings)
     Failed(String),
@@ -54,6 +56,7 @@ impl RemoteSession {
     fn status(&self) -> VncStatus {
         match &self.kind {
             SessionKind::Screen(l) => l.status(),
+            SessionKind::Opening(c) => VncStatus::Connecting { message: format!("Connecting to {} (RDP)...", c.host) },
             SessionKind::Ssh(s) => s.status(),
             SessionKind::Failed(e) => VncStatus::Disconnected { error: Some(e.clone()) },
         }
@@ -63,7 +66,7 @@ impl RemoteSession {
             SessionKind::Screen(Live::Rdp(r)) => r.disconnect(),
             SessionKind::Screen(Live::Vnc(v)) => v.disconnect(),
             SessionKind::Ssh(s) => s.disconnect(),
-            SessionKind::Failed(_) => {}
+            SessionKind::Failed(_) | SessionKind::Opening(_) => {}
         }
     }
 }
@@ -112,7 +115,21 @@ pub struct RemoteState {
     pub import_dialog: Option<ImportDialog>,
     /// Reachability of the connections shown in the tree (connection id)
     reach: Arc<Mutex<HashMap<String, Reach>>>,
+    /// Addresses of the host names, looked up when an IP is searched (host name)
+    resolved: Arc<Mutex<HashMap<String, Resolved>>>,
 }
+
+/// DNS answer for a host name.
+struct Resolved {
+    at: std::time::Instant,
+    /// The lookup is still running (`ips` = the previous answer)
+    running: bool,
+    ips: Vec<String>,
+}
+
+/// Seconds a DNS answer is kept, and lookups run at the same time
+const RESOLVED_SECS: u64 = 300;
+const RESOLVE_THREADS: usize = 8;
 
 /// Last TCP check of a connection's port.
 struct Reach {
@@ -300,6 +317,12 @@ fn icon(p: RemoteProtocol) -> &'static str {
     }
 }
 
+/// First of `ips` matching the IP searched.
+fn matches_ip(ips: &[String], q: &str) -> Option<String> {
+    let q = q.to_lowercase();
+    ips.iter().find(|ip| crate::ui::tree::ip_matches(&q, ip)).cloned()
+}
+
 fn matches(c: &RemoteConnection, q: &str) -> bool {
     let q = q.to_lowercase();
     [&c.name, &c.host, &c.description, &c.customer, &c.folder, &c.username]
@@ -353,6 +376,46 @@ impl RemoteState {
         last
     }
 
+    /// Look up, in the background, the host names not resolved yet (for the search by IP).
+    /// Returns true while lookups are running.
+    fn resolve_names(&self, ctx: &egui::Context, remotes: &[RemoteConnection]) -> bool {
+        let Ok(mut map) = self.resolved.lock() else { return false };
+        let mut todo: Vec<String> = Vec::new();
+        for host in remotes.iter().map(|c| c.host.trim()) {
+            if host.parse::<std::net::IpAddr>().is_ok() || !crate::net::is_safe_host(host) {
+                continue;
+            }
+            if map.get(host).is_some_and(|r| r.running || r.at.elapsed().as_secs() < RESOLVED_SECS) {
+                continue;
+            }
+            let ips = map.remove(host).map(|r| r.ips).unwrap_or_default();
+            map.insert(host.to_string(), Resolved { at: std::time::Instant::now(), running: true, ips });
+            todo.push(host.to_string());
+        }
+        let threads = todo.len().min(RESOLVE_THREADS);
+        let queue = Arc::new(Mutex::new(todo));
+        for _ in 0..threads {
+            let (queue, resolved, ctx) = (queue.clone(), self.resolved.clone(), ctx.clone());
+            std::thread::spawn(move || loop {
+                let Some(host) = queue.lock().ok().and_then(|mut q| q.pop()) else { break };
+                let ips = std::net::ToSocketAddrs::to_socket_addrs(&(host.as_str(), 0u16))
+                    .map(|a| a.map(|a| a.ip().to_string()).collect())
+                    .unwrap_or_default();
+                if let Ok(mut m) = resolved.lock() {
+                    m.insert(host, Resolved { at: std::time::Instant::now(), running: false, ips });
+                }
+                ctx.request_repaint();
+            });
+        }
+        map.values().any(|r| r.running)
+    }
+
+    /// Address of `c`'s host name matching the IP searched, if it is resolved.
+    fn resolved_match(&self, c: &RemoteConnection, q: &str) -> Option<String> {
+        let map = self.resolved.lock().ok()?;
+        matches_ip(&map.get(c.host.trim())?.ips, q)
+    }
+
     /// Open (or show) the session of a connection.
     pub fn connect(&mut self, c: &RemoteConnection) {
         self.selected = Some(c.id.clone());
@@ -360,7 +423,7 @@ impl RemoteState {
             self.active = Some(c.id.clone());
             return;
         }
-        let kind = start(&c.with_inherited(&self.creds).0);
+        let kind = open(c.with_inherited(&self.creds).0);
         self.sessions.push(RemoteSession {
             conn_id: c.id.clone(),
             title: c.title().to_string(),
@@ -407,7 +470,7 @@ impl RemoteState {
     fn reopen(&mut self, c: &RemoteConnection) {
         if let Some(s) = self.sessions.iter_mut().find(|s| s.conn_id == c.id) {
             s.close();
-            s.kind = start(&c.with_inherited(&self.creds).0);
+            s.kind = open(c.with_inherited(&self.creds).0);
             s.title = c.title().to_string();
             s.texture = None;
             s.last_version = 0;
@@ -416,7 +479,16 @@ impl RemoteState {
     }
 }
 
-fn start(c: &RemoteConnection) -> SessionKind {
+/// Remote Desktop starts when its area is drawn (a wrong size would need a second logon); the others now.
+fn open(c: RemoteConnection) -> SessionKind {
+    match c.protocol {
+        RemoteProtocol::Rdp => SessionKind::Opening(Box::new(c)),
+        _ => start(&c, (0, 0)),
+    }
+}
+
+/// `size`: desktop size of a Remote Desktop session.
+fn start(c: &RemoteConnection, size: (u16, u16)) -> SessionKind {
     let host = c.host.trim().to_string();
     if !crate::net::is_safe_host(&host) {
         return SessionKind::Failed(format!("Invalid host name or address: '{}'", host));
@@ -428,8 +500,8 @@ fn start(c: &RemoteConnection) -> SessionKind {
             username: c.username.clone(),
             password: c.password.clone(),
             domain: c.domain.clone(),
-            width: 1280,
-            height: 800,
+            width: size.0,
+            height: size.1,
         }) {
             Ok(s) => SessionKind::Screen(Live::Rdp(Arc::new(s))),
             Err(e) => SessionKind::Failed(e),
@@ -551,7 +623,7 @@ pub fn render_tree(ui: &mut Ui, remotes: &[RemoteConnection], folders: &[String]
         if ui.button("📁").on_hover_text("New customer folder").clicked() {
             st.folder_dialog = Some(FolderDialog { parent: Vec::new(), rename: None, name: String::new(), error: None });
         }
-        ui.menu_button("⇅", |ui| {
+        ui.menu_button("⬍", |ui| {
             if ui.button("📤 Export all...").on_hover_text("Save the whole tree to a file for a colleague, with or without credentials").clicked() {
                 st.export_dialog = Some(ExportDialog::new(Vec::new()));
                 ui.close_menu();
@@ -574,9 +646,13 @@ pub fn render_tree(ui: &mut Ui, remotes: &[RemoteConnection], folders: &[String]
         })
         .response
         .on_hover_text("Export / import");
-        let w = (ui.available_width() - 2.0).max(40.0);
-        let r = ui.add_sized([w, 20.0], egui::TextEdit::singleline(&mut st.filter).hint_text("🔍 Search name, host, customer, tag…").desired_width(w));
+        // the field, then the clear button (22 pt)
+        let w = (ui.available_width() - 24.0 - ui.spacing().item_spacing.x).max(40.0);
+        let r = ui.add_sized([w, 20.0], egui::TextEdit::singleline(&mut st.filter).hint_text("🔍 Search name, IP, host, customer, tag…").desired_width(w));
         if r.has_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
+            st.filter.clear();
+        }
+        if crate::ui::close_x(ui, !st.filter.is_empty()).on_hover_text("Clear the search").clicked() {
             st.filter.clear();
         }
     });
@@ -595,12 +671,22 @@ pub fn render_tree(ui: &mut Ui, remotes: &[RemoteConnection], folders: &[String]
             }
         }
     }
-    for c in remotes.iter().filter(|c| !searching || matches(c, &q)) {
+    // An IP is searched: host names count too, through DNS
+    let by_ip = crate::ui::tree::looks_like_ip(&q.to_lowercase());
+    if by_ip && st.resolve_names(ui.ctx(), remotes) {
+        ui.label(RichText::new("Looking up host names…").small().italics().color(crate::ui::theme::map(Color32::GRAY)));
+    }
+    let mut found = 0;
+    for c in remotes.iter().filter(|c| !searching || matches(c, &q) || (by_ip && st.resolved_match(c, &q).is_some())) {
+        found += 1;
         let mut n = &mut root;
         for part in c.path() {
             n = n.children.entry(part).or_default();
         }
         n.items.push(c);
+    }
+    if searching && found == 0 && !remotes.is_empty() {
+        ui.label(RichText::new(format!("No connection matches \"{}\"", q)).italics().color(crate::ui::theme::map(Color32::GRAY)));
     }
     if remotes.is_empty() && folders.is_empty() {
         ui.add_space(20.0);
@@ -1169,6 +1255,13 @@ fn draw_node(ui: &mut Ui, node: &Node, path: &mut Vec<String>, st: &mut RemoteSt
                 egui::DragAndDrop::set_payload(ui.ctx(), DragItem::Conn(c.id.clone()));
             }
             ui.label(RichText::new(c.protocol.label()).small().color(crate::ui::theme::map(Color32::GRAY)));
+            // Searching an IP: show the address that matched
+            let q = st.filter.trim();
+            if searching && crate::ui::tree::looks_like_ip(&q.to_lowercase()) {
+                if let Some(ip) = matches_ip(&[c.host.trim().to_string()], q).or_else(|| st.resolved_match(c, q)) {
+                    ui.label(RichText::new(ip).small().color(crate::ui::theme::rgb(0, 102, 204)));
+                }
+            }
             if !c.vm_uuid.is_empty() {
                 ui.label(RichText::new("🔗").small()).on_hover_text("Linked to a hypervisor VM: same Remote Desktop login as its console");
             }
@@ -1312,15 +1405,19 @@ pub fn render_view(ui: &mut Ui, remotes: &[RemoteConnection], st: &mut RemoteSta
             for s in &st.sessions {
                 let active = st.active.as_deref() == Some(s.conn_id.as_str());
                 let dot = match s.status() {
-                    VncStatus::Connected { .. } => "🟢",
-                    VncStatus::Connecting { .. } => "🟡",
-                    VncStatus::Disconnected { .. } => "🔴",
+                    VncStatus::Connected { .. } => crate::ui::theme::rgb(20, 160, 60),
+                    VncStatus::Connecting { .. } => crate::ui::theme::rgb(200, 140, 20),
+                    VncStatus::Disconnected { .. } => crate::ui::theme::rgb(210, 40, 40),
                 };
-                if ui.selectable_label(active, format!("{} {}", dot, s.title)).clicked() {
+                let font = egui::TextStyle::Button.resolve(ui.style());
+                let mut tab = egui::text::LayoutJob::default();
+                tab.append("⏺ ", 0.0, egui::TextFormat::simple(font.clone(), dot));
+                tab.append(&s.title, 0.0, egui::TextFormat::simple(font, if active { ui.visuals().selection.stroke.color } else { ui.visuals().text_color() }));
+                if ui.selectable_label(active, tab).clicked() {
                     st.active = Some(s.conn_id.clone());
                     st.selected = Some(s.conn_id.clone());
                 }
-                if ui.small_button("✕").on_hover_text("Close this session").clicked() {
+                if crate::ui::close_x(ui, true).on_hover_text("Close this session").clicked() {
                     close = Some(s.conn_id.clone());
                 }
                 ui.add_space(6.0);
@@ -1446,7 +1543,7 @@ fn session_view(ui: &mut Ui, st: &mut RemoteState, id: &str, conn: Option<&Remot
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("✕ Disconnect").clicked() {
+                if ui.button(RichText::new("✖ Disconnect").color(crate::ui::theme::rgb(200, 30, 30))).clicked() {
                     disconnect = true;
                 }
                 if ui.button("↻ Reconnect").clicked() {
@@ -1478,6 +1575,9 @@ fn session_view(ui: &mut Ui, st: &mut RemoteState, id: &str, conn: Option<&Remot
     let avail = ui.available_size();
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(avail.x.max(200.0), avail.y.max(150.0)), egui::Sense::click_and_drag());
     let s = &mut st.sessions[idx];
+    if let SessionKind::Opening(c) = &s.kind {
+        s.kind = start(c, crate::rdp::rdp_size(rect.width(), rect.height()));
+    }
     if resp.clicked() || resp.drag_started() {
         s.focused = true;
     } else if s.focused && !resp.hovered() && ui.input(|i| i.pointer.any_pressed()) {
@@ -1556,7 +1656,7 @@ fn draw_screen(ui: &mut Ui, rect: Rect, resp: &egui::Response, s: &mut RemoteSes
             painter.text(rect.center(), egui::Align2::CENTER_CENTER, format!("Cannot open the session\n\n{}", e), FontId::proportional(14.0), crate::ui::theme::rgb(240, 100, 100));
             return;
         }
-        SessionKind::Ssh(_) => return,
+        SessionKind::Ssh(_) | SessionKind::Opening(_) => return,
     };
     match live.status() {
         VncStatus::Connected { width: fb_w, height: fb_h, .. } => {
@@ -1698,10 +1798,10 @@ pub(crate) fn focus_banner(painter: &egui::Painter, rect: Rect) {
 pub(crate) fn disconnected(ui: &mut Ui, rect: Rect, title: &str, error: Option<&str>, reconnect: &mut bool, action: &mut RemoteAction) {
     let _keep_colors = crate::ui::theme::keep();
     let dark = crate::ui::theme::is_dark();
-    let (bg, glow, fg, muted, warn) = if dark {
-        (Color32::from_rgb(13, 17, 24), (30, 90, 156), Color32::from_rgb(232, 238, 246), Color32::from_rgb(140, 152, 170), Color32::from_rgb(236, 128, 120))
+    let (bg, fg, muted, warn) = if dark {
+        (Color32::from_rgb(13, 17, 24), Color32::from_rgb(232, 238, 246), Color32::from_rgb(140, 152, 170), Color32::from_rgb(236, 128, 120))
     } else {
-        (Color32::from_rgb(243, 246, 250), (200, 222, 248), Color32::from_rgb(28, 38, 52), Color32::from_rgb(96, 108, 124), Color32::from_rgb(190, 50, 45))
+        (Color32::from_rgb(243, 246, 250), Color32::from_rgb(28, 38, 52), Color32::from_rgb(96, 108, 124), Color32::from_rgb(190, 50, 45))
     };
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 4.0, bg);
@@ -1728,23 +1828,7 @@ pub(crate) fn disconnected(ui: &mut Ui, rect: Rect, title: &str, error: Option<&
     let mut y = rect.center().y - total / 2.0;
     let cx = rect.center().x;
 
-    // Soft brand-blue halo behind the mark.
-    let centre = Pos2::new(cx, y + logo / 2.0);
-    let a: u16 = if dark { 6 } else { 12 };
-    let pm = |c: u8| (c as u16 * a / 255) as u8;
-    for i in 0..10 {
-        let r = logo * (0.95 - i as f32 * 0.04);
-        painter.circle_filled(centre, r, Color32::from_rgba_premultiplied(pm(glow.0), pm(glow.1), pm(glow.2), a as u8));
-    }
-    match crate::branding::mark_large_texture(ui.ctx()) {
-        Some(tex) => {
-            let r = Rect::from_center_size(centre, Vec2::splat(logo));
-            painter.image(tex.id(), r, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
-        }
-        None => {
-            painter.text(centre, egui::Align2::CENTER_CENTER, "inXpire", FontId::proportional(logo * 0.3), crate::branding::BLUE);
-        }
-    }
+    crate::branding::mark_with_halo(ui, Pos2::new(cx, y + logo / 2.0), logo);
     y += logo + 28.0;
 
     let put = |g: std::sync::Arc<egui::Galley>, y: &mut f32, gap: f32| {
@@ -2001,6 +2085,32 @@ mod tests {
         assert!(matches(&c, "ssh"));
         assert!(matches(&c, "10.0.0"));
         assert!(!matches(&c, "rdp"));
+    }
+
+    #[test]
+    fn rdp_waits_for_its_area() {
+        let mut st = RemoteState::default();
+        let c = RemoteConnection { id: "a".into(), host: "192.0.2.1".into(), protocol: RemoteProtocol::Rdp, ..Default::default() };
+        st.connect(&c);
+        assert!(matches!(st.sessions[0].kind, SessionKind::Opening(_)), "no logon before the size is known");
+        assert!(matches!(st.sessions[0].status(), VncStatus::Connecting { .. }));
+    }
+
+    #[test]
+    fn search_by_ip_covers_host_names() {
+        let st = RemoteState::default();
+        let c = RemoteConnection { name: "files".into(), host: "localhost".into(), ..Default::default() };
+        assert!(!matches(&c, "127.0.0.1"));
+        let ctx = egui::Context::default();
+        assert!(st.resolve_names(&ctx, std::slice::from_ref(&c)));
+        for _ in 0..100 {
+            if !st.resolve_names(&ctx, std::slice::from_ref(&c)) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert_eq!(st.resolved_match(&c, "127.0.0").as_deref(), Some("127.0.0.1"));
+        assert_eq!(st.resolved_match(&c, "10.0.0"), None);
     }
 
     #[test]

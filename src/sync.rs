@@ -960,7 +960,7 @@ mod tests {
         let path = p.to_string_lossy().to_string();
         // Configs are only saved through a temporary file in this test.
         let cfg_file = p.with_file_name("connections.json");
-        std::env::set_var("INXPIRE_XCP_CONFIG", &cfg_file);
+        *crate::config::TEST_CONFIG_FILE.lock().unwrap() = Some(cfg_file.clone());
 
         let mut pc1 = AppConfig::default();
         pc1.servers = vec![srv("a", "pw-a")];
@@ -994,7 +994,7 @@ mod tests {
         unlock_linked(&mut pc2, &mut rt2, "a brand new master pw", false).unwrap();
         assert!(rt2.unlocked());
 
-        std::env::remove_var("INXPIRE_XCP_CONFIG");
+        *crate::config::TEST_CONFIG_FILE.lock().unwrap() = None;
         let _ = std::fs::remove_dir_all(p.parent().unwrap());
     }
 }

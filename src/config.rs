@@ -359,6 +359,17 @@ impl AppConfig {
     /// - Windows: %APPDATA%\\inxpire_xcp_control
     /// - macOS:   ~/Library/Application Support/inxpire_xcp_control
     /// - Linux:   $XDG_CONFIG_HOME/inxpire_xcp_control or ~/.config/inxpire_xcp_control
+    ///
+    /// Tests get a temporary directory of their own: they can never reach the real one.
+    #[cfg(test)]
+    pub fn config_dir() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("inxpire_test_config_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        dir
+    }
+
+    /// Per-user configuration directory, see above.
+    #[cfg(not(test))]
     pub fn config_dir() -> PathBuf {
         let base: Option<PathBuf> = {
             #[cfg(target_os = "windows")]
@@ -389,6 +400,13 @@ impl AppConfig {
     /// the current working directory implicitly (a planted `connections.json` there could
     /// redirect auto-connect, with saved root passwords, to an attacker host).
     /// Portable mode is opt-in via the `INXPIRE_XCP_CONFIG` environment variable.
+    #[cfg(test)]
+    pub fn config_file_path() -> PathBuf {
+        TEST_CONFIG_FILE.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_else(|| Self::config_dir().join("connections.json"))
+    }
+
+    /// Path of `connections.json`, see above.
+    #[cfg(not(test))]
     pub fn config_file_path() -> PathBuf {
         if let Some(p) = std::env::var_os("INXPIRE_XCP_CONFIG").filter(|v| !v.is_empty()) {
             return PathBuf::from(p);
@@ -499,6 +517,9 @@ impl AppConfig {
     /// Persist the connection configuration to disk (owner read/write only).
     pub fn save(&self) -> Result<PathBuf, String> {
         let path = Self::config_file_path();
+        if READ_ONLY.load(std::sync::atomic::Ordering::Relaxed) {
+            return Ok(path);
+        }
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
@@ -571,6 +592,7 @@ impl AppConfig {
         let json = serde_json::to_string_pretty(&on_disk)
             .map_err(|e| format!("Failed to serialize connection config: {}", e))?;
 
+        backup_before_write(&path, json.as_bytes());
         write_private_file(&path, json.as_bytes())
             .map_err(|e| format!("Failed to write configuration to {:?}: {}", path, e))?;
 
@@ -623,8 +645,62 @@ impl AppConfig {
     }
 }
 
-/// Tests that point `INXPIRE_XCP_CONFIG` at a temporary file hold this lock, so they
-/// never run at the same time (and never write the real user configuration).
+/// Set by screenshot runs (they show demo data): nothing is written to the configuration.
+pub static READ_ONLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Newest copies of the configuration always kept, and days for which the last copy is kept too.
+const BACKUPS_NEWEST: usize = 10;
+const BACKUPS_DAYS: usize = 14;
+
+/// Copy the configuration about to be replaced to `backups/connections-<unix time>.json` next to
+/// it (passwords stay encrypted). A failure is reported but never stops the save.
+fn backup_before_write(path: &std::path::Path, new: &[u8]) {
+    let Ok(old) = std::fs::read(path) else { return };
+    if old.is_empty() || old == new {
+        return;
+    }
+    let Some(dir) = path.parent().map(|p| p.join("backups")) else { return };
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let copy = std::fs::create_dir_all(&dir).map_err(|e| e.to_string()).and_then(|_| write_private_file(&dir.join(format!("connections-{}.json", now)), &old));
+    if let Err(e) = copy {
+        eprintln!("WARNING: configuration backup not written in {:?}: {}", dir, e);
+        return;
+    }
+    let times: Vec<u64> = std::fs::read_dir(&dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.file_name().to_str()?.strip_prefix("connections-")?.strip_suffix(".json")?.parse().ok())
+        .collect();
+    for t in backups_to_drop(times) {
+        let _ = std::fs::remove_file(dir.join(format!("connections-{}.json", t)));
+    }
+}
+
+/// Backups (unix times) not worth keeping: neither among the newest, nor the last of a recent day.
+fn backups_to_drop(mut times: Vec<u64>) -> Vec<u64> {
+    times.sort_unstable_by(|a, b| b.cmp(a));
+    let mut days: Vec<u64> = Vec::new();
+    let mut drop = Vec::new();
+    for (i, t) in times.into_iter().enumerate() {
+        let day = t / 86_400;
+        let last_of_day = !days.contains(&day) && days.len() < BACKUPS_DAYS;
+        if last_of_day {
+            days.push(day);
+        }
+        if i >= BACKUPS_NEWEST && !last_of_day {
+            drop.push(t);
+        }
+    }
+    drop
+}
+
+/// Configuration file of the running test (None = one in the temporary test directory).
+/// Not an environment variable: once a test missed it and overwrote the real configuration.
+#[cfg(test)]
+pub static TEST_CONFIG_FILE: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
+/// Tests that set `TEST_CONFIG_FILE` hold this lock, so they never run at the same time.
 #[cfg(test)]
 pub static TEST_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -633,12 +709,49 @@ mod tests {
     use super::*;
 
     #[test]
+    fn tests_never_use_the_real_configuration() {
+        let tmp = std::env::temp_dir();
+        assert!(AppConfig::config_dir().starts_with(&tmp));
+        assert!(AppConfig::config_file_path().starts_with(&tmp));
+    }
+
+    #[test]
+    fn a_save_keeps_the_previous_configuration() {
+        let _guard = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("inxpire_backup_test_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let file = dir.join("connections.json");
+        backup_before_write(&file, b"first");
+        assert!(!dir.join("backups").exists(), "nothing to keep yet");
+        std::fs::write(&file, "first").unwrap();
+        backup_before_write(&file, b"first");
+        assert!(!dir.join("backups").exists(), "no change, no copy");
+        backup_before_write(&file, b"second");
+        let kept: Vec<_> = std::fs::read_dir(dir.join("backups")).unwrap().flatten().collect();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(std::fs::read_to_string(kept[0].path()).unwrap(), "first");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn old_backups_are_thinned_out() {
+        let day = 86_400;
+        // 30 days, 20 copies a day
+        let all: Vec<u64> = (0..30).flat_map(|d| (0..20).map(move |i| d * day + i)).collect();
+        let drop = backups_to_drop(all.clone());
+        let kept: Vec<u64> = all.into_iter().filter(|t| !drop.contains(t)).collect();
+        assert_eq!(kept.len(), BACKUPS_NEWEST + BACKUPS_DAYS - 1);
+        assert!(kept.contains(&(29 * day + 19)) && kept.contains(&(16 * day + 19)));
+        assert!(backups_to_drop(vec![1, 2, 3]).is_empty());
+    }
+
+    #[test]
     fn test_password_goes_to_keychain_not_file() {
         let _guard = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!("inxpire_cfg_test_{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let file = dir.join("connections.json");
-        std::env::set_var("INXPIRE_XCP_CONFIG", &file);
+        *TEST_CONFIG_FILE.lock().unwrap() = Some(file.clone());
 
         let mut cfg = AppConfig::default();
         cfg.servers.push(ServerConnectionConfig { id: "srv_test".into(), host: "10.0.0.1".into(), ..Default::default() });
@@ -664,7 +777,7 @@ mod tests {
 
         assert!(std::fs::read_to_string(&file).unwrap().contains("enc:v1:"));
 
-        std::env::remove_var("INXPIRE_XCP_CONFIG");
+        *TEST_CONFIG_FILE.lock().unwrap() = None;
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -688,7 +801,7 @@ mod tests {
         let _guard = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!("inxpire_remote_test_{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
-        std::env::set_var("INXPIRE_XCP_CONFIG", dir.join("connections.json"));
+        *TEST_CONFIG_FILE.lock().unwrap() = Some(dir.join("connections.json"));
         let mut cfg = AppConfig::default();
         cfg.remotes.push(RemoteConnection {
             id: "r1".into(),
@@ -708,7 +821,7 @@ mod tests {
         assert_eq!(back.remotes[0].path(), vec!["ACME", "Site A", "DB"]);
         assert_eq!(back.remotes[0].port(), 22);
         assert!(!format!("{:?}", back.remotes[0]).contains("Pw-remote"));
-        std::env::remove_var("INXPIRE_XCP_CONFIG");
+        *TEST_CONFIG_FILE.lock().unwrap() = None;
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -717,7 +830,7 @@ mod tests {
         let _guard = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!("inxpire_rdp_test_{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
-        std::env::set_var("INXPIRE_XCP_CONFIG", dir.join("connections.json"));
+        *TEST_CONFIG_FILE.lock().unwrap() = Some(dir.join("connections.json"));
         let mut cfg = AppConfig::default();
         cfg.rdp_logins.push(RdpLogin { vm_uuid: "u-1".into(), username: "Administrator".into(), domain: "LAB".into(), password: "Rdp-s3cret".into() });
         cfg.save().unwrap();
@@ -725,7 +838,7 @@ mod tests {
         assert!(!on_disk.contains("Rdp-s3cret"));
         assert!(!format!("{:?}", cfg.rdp_logins[0]).contains("Rdp-s3cret"));
         assert_eq!(AppConfig::load().rdp_logins[0].password, "Rdp-s3cret");
-        std::env::remove_var("INXPIRE_XCP_CONFIG");
+        *TEST_CONFIG_FILE.lock().unwrap() = None;
         let _ = std::fs::remove_dir_all(&dir);
     }
 

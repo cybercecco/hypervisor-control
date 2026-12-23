@@ -1581,6 +1581,19 @@ impl ClusterState {
         !self.is_demo && !self.connected && self.pool.opaque_ref.is_empty() && self.connection_address == "Not connected"
     }
 
+    /// No session, and none being opened: nothing of this pool can be used. A pool that stopped
+    /// answering is not offline: its worker keeps trying (`link_lost`).
+    pub fn is_offline(&self) -> bool {
+        !self.connected && !self.connection_address.starts_with("Connecting to ")
+    }
+
+    /// Forget the pool after a disconnection; the event log stays.
+    pub fn clear_pool(&mut self) {
+        let events = std::mem::take(&mut self.events);
+        *self = Self::no_pool();
+        self.events = events;
+    }
+
     /// A blank pool view, used while a real connection is being established.
     pub fn empty(address: &str) -> Self {
         Self {
@@ -1666,20 +1679,15 @@ impl ClusterState {
                 self.link_lost = None;
                 self.push_event(now, "SUCCESS", "connection", format!("{} answers again: connection restored", self.connection_address));
             }
-            XenEvent::Disconnected => {
-                self.power_ops.clear();
-                self.link_lost = None;
-                self.connected = false;
-                self.connection_address = "Disconnected".into();
-                self.session_id.clear();
-                self.api_url.clear();
-            }
+            XenEvent::Disconnected => self.clear_pool(),
             XenEvent::ConnectionFailed(err) => {
                 if !self.connected {
                     self.connection_address = "Connection failed".into();
                 }
                 self.push_event(now, "ERROR", "connection", err.clone())
             }
+            // The last refresh of a pool just disconnected: too late
+            XenEvent::RecordsUpdated { .. } if self.is_placeholder() => {}
             XenEvent::RecordsUpdated { pool, hosts, vms, srs, networks, pifs, vifs, vbds, vdis, pbds, tasks, snapshots } => {
                 if let Some(p) = pool {
                     self.pool = p.clone();
@@ -1729,6 +1737,24 @@ impl ClusterState {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn disconnecting_forgets_the_pool() {
+        use crate::xenapi::XenEvent;
+        let mut st = ClusterState::mock_cluster();
+        st.is_demo = false;
+        assert!(!st.is_offline());
+        let (events, hosts) = (st.events.len(), st.hosts.clone());
+        st.apply_event(&XenEvent::Disconnected, "now");
+        assert!(st.is_offline() && st.is_placeholder());
+        assert!(st.hosts.is_empty() && st.vms.is_empty());
+        assert_eq!(st.events.len(), events, "the log stays");
+        // a refresh already on its way does not bring it back
+        let late = XenEvent::RecordsUpdated { pool: None, hosts, vms: vec![], srs: vec![], networks: vec![], pifs: vec![], vifs: vec![], vbds: vec![], vdis: vec![], pbds: vec![], tasks: vec![], snapshots: vec![] };
+        st.apply_event(&late, "now");
+        assert!(st.hosts.is_empty());
+        assert!(!ClusterState::empty("192.0.2.1").is_offline(), "connecting");
+    }
+
     #[test]
     fn power_command_is_tracked_until_the_state_changes() {
         use super::{ClusterState, PowerStage, VmPowerState};

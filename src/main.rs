@@ -155,6 +155,7 @@ fn main() {
 
     native_options.viewport = viewport;
 
+    config::READ_ONLY.store(screenshot_path.is_some(), std::sync::atomic::Ordering::Relaxed);
     let mut app = XcpCenterApp::new(screenshot_path, initial_tab, initial_select, open_properties);
     app.show_about_dialog = open_about;
     // Screenshot runs can show the dark theme without changing the saved setting
@@ -163,6 +164,26 @@ fn main() {
     }
     if app.screenshot_path.is_some() && std::env::var("IHC_THEME").as_deref() == Ok("light") {
         app.app_config.dark_theme = false;
+    }
+    // Debug screenshot runs: a pool just disconnected (IHC_OFFLINE_DEMO=1)
+    #[cfg(debug_assertions)]
+    if app.screenshot_path.is_some() && std::env::var("IHC_OFFLINE_DEMO").is_ok() {
+        app.state = ClusterState::mock_cluster();
+        app.disconnect_active();
+        app.add_server_dialog.is_open = false;
+    }
+    // Debug screenshot runs: tree search (IHC_SEARCH_DEMO=<text>) on the demo pool
+    #[cfg(debug_assertions)]
+    if let (true, Ok(text)) = (app.screenshot_path.is_some(), std::env::var("IHC_SEARCH_DEMO")) {
+        app.state = ClusterState::mock_cluster();
+        app.filter_text = text.clone();
+        if std::env::var("IHC_REMOTE_DEMO").is_ok() {
+            app.left_mode = LeftMode::Remote;
+            app.app_config.remote_folders.clear();
+            app.app_config.remotes = vec![config::RemoteConnection { id: "demo".into(), name: "DEMO-DC01".into(), host: "127.0.0.1".into(), port: 9, customer: "ACME".into(), ..Default::default() }];
+            app.remote.filter = text;
+            app.remote.connect(&app.app_config.remotes[0].clone());
+        }
     }
     // Debug screenshot runs: a VM being started (IHC_POWER_DEMO=1) or whose start failed (=failed)
     #[cfg(debug_assertions)]
@@ -1129,6 +1150,15 @@ impl XcpCenterApp {
     }
 
     /// Disconnect the active pool; with other pools open, close its slot.
+    /// Close the consoles of the active pool: with the pool gone nothing shows them any more.
+    fn close_active_consoles(&mut self) {
+        let st = &self.state;
+        self.console_manager.sessions.retain(|key, _| {
+            !st.vms.iter().any(|v| &v.opaque_ref == key)
+                && !st.hosts.iter().any(|h| &h.dom0_ref == key || key.strip_prefix("pve:shell:") == Some(h.name_label.as_str()))
+        });
+    }
+
     fn disconnect_active(&mut self) {
         // A running copy uses this pool's session: logging out would break it.
         let busy = self.transfers.iter().any(|t| {
@@ -1145,8 +1175,10 @@ impl XcpCenterApp {
             return;
         }
         self.xen_client.send(XenCommand::Disconnect);
-        self.state.connected = false;
-        self.state.connection_address = "Disconnected".into();
+        self.close_active_consoles();
+        self.state.clear_pool();
+        self.selected = SelectedItem::None;
+        self.multi_vms.clear();
         if !self.other_slots.is_empty() {
             let next = self.other_slots.remove(0);
             // The old client gets the Disconnect first, then its channel closes and its thread exits.
@@ -1489,20 +1521,20 @@ impl eframe::App for XcpCenterApp {
                             self.open_ha();
                             ui.close_menu();
                         }
-                        if self.state.is_proxmox() && ui.button("🧰 Proxmox Administration...").clicked() {
+                        if self.state.is_proxmox() && ui.button("🔧 Proxmox Administration...").clicked() {
                             self.pve_admin.open(&self.state, None, None);
                             ui.close_menu();
                         }
                         if !self.state.is_proxmox() {
                             use ui::dialogs::xapi_admin::Section as XS;
                             for (sec, label) in [
-                                (XS::Alerts, "🧰 XCP-ng Administration (alerts)..."),
+                                (XS::Alerts, "🔧 XCP-ng Administration (alerts)..."),
                                 (XS::Networks, "🔌 Networks, VLANs, Bonds..."),
                                 (XS::Schedules, "⏰ Snapshot Schedules..."),
                                 (XS::Vapps, "📦 vApps..."),
                                 (XS::Access, "👤 Users, Roles, Active Directory..."),
                                 (XS::Certificates, "🔐 Certificates..."),
-                                (XS::Hardware, "🧩 Hardware (PCI, GPU, SR-IOV)..."),
+                                (XS::Hardware, "🔩 Hardware (PCI, GPU, SR-IOV)..."),
                             ] {
                                 if ui.button(label).clicked() {
                                     self.xapi_admin.open(&self.state, None, None, Some(sec));
@@ -1575,7 +1607,7 @@ impl eframe::App for XcpCenterApp {
                                 (ui::dialogs::pve_admin::Section::Disks, "💽 Node Disks / ZFS / LVM..."),
                                 (ui::dialogs::pve_admin::Section::Network, "🔌 Node Network..."),
                                 (ui::dialogs::pve_admin::Section::System, "🕒 Node DNS / Time / Hosts..."),
-                                (ui::dialogs::pve_admin::Section::Bulk, "⏯ Start / Stop / Migrate All..."),
+                                (ui::dialogs::pve_admin::Section::Bulk, "▶ Start / Stop / Migrate All..."),
                             ] {
                                 if ui.button(label).clicked() {
                                     self.pve_admin.open(&self.state, node.as_deref(), Some(sec));
@@ -1754,14 +1786,14 @@ impl eframe::App for XcpCenterApp {
                                 }
                                 ui.close_menu();
                             }
-                            if ui.button("🧰 Proxmox Guest Tools (options, disks, firewall)...").clicked() {
+                            if ui.button("🔧 Proxmox Guest Tools (options, disks, firewall)...").clicked() {
                                 if let Some(v) = target_vm.clone() {
                                     self.open_pve_guest(&v, GS::Options);
                                 }
                                 ui.close_menu();
                             }
                             let is_qemu = target_vm.as_deref().map(|v| v.starts_with("pve:qemu:")).unwrap_or(false);
-                            for (sec, label) in [(GS::Hardware, "🖥 Hardware / Passthrough..."), (GS::CloudInit, "☁ Cloud-init..."), (GS::Agent, "🤖 Guest Agent...")] {
+                            for (sec, label) in [(GS::Hardware, "🖥 Hardware / Passthrough..."), (GS::CloudInit, "☁ Cloud-init..."), (GS::Agent, "💬 Guest Agent...")] {
                                 if ui.add_enabled(is_qemu, egui::Button::new(label)).clicked() {
                                     if let Some(v) = target_vm.clone() {
                                         self.open_pve_guest(&v, sec);
@@ -1959,7 +1991,7 @@ impl eframe::App for XcpCenterApp {
 
                     // --- TOOLS MENU ---
                     ui.menu_button("Tools", |ui| {
-                        if ui.button("🤖 AI assistant (MCP server)...").clicked() {
+                        if ui.button("💬 AI assistant (MCP server)...").clicked() {
                             self.mcp.settings_open = true;
                             ui.close_menu();
                         }
@@ -2436,12 +2468,18 @@ impl eframe::App for XcpCenterApp {
                     self.handle_remote_action(act);
                     return;
                 }
-                // Nothing connected: only "Disconnected" and a way to connect
-                if self.state.is_placeholder() && self.other_slots.is_empty() {
-                    ui.add_space(120.0);
+                // Nothing connected: the logo and a way to connect
+                if self.state.is_offline() && self.other_slots.iter().all(|s| s.state.is_offline()) {
+                    let area = ui.available_rect_before_wrap();
+                    let logo = (area.height() * 0.28).clamp(72.0, 200.0);
+                    let top = (area.height() - logo - 130.0).max(0.0) / 2.0;
+                    branding::mark_with_halo(ui, egui::pos2(area.center().x, area.top() + top + logo / 2.0), logo);
+                    ui.add_space(top + logo + 26.0);
                     ui.vertical_centered(|ui| {
-                        ui.label(RichText::new("🔴 Disconnected").strong().size(20.0).color(crate::ui::theme::rgb(210, 40, 40)));
-                        ui.add_space(14.0);
+                        ui.label(RichText::new("inXpire Hypervisor Control").strong().size(22.0).color(crate::ui::theme::rgb(28, 38, 52)));
+                        ui.add_space(4.0);
+                        ui.label(RichText::new("No pool connected").size(14.0).color(crate::ui::theme::rgb(96, 108, 124)));
+                        ui.add_space(18.0);
                         if ui.button(RichText::new("🔌 Connect...").strong().size(15.0)).clicked() {
                             self.add_server_dialog.reset_new();
                             self.add_server_dialog.is_open = true;
@@ -3862,8 +3900,10 @@ impl eframe::App for XcpCenterApp {
                         source: "Pool.disconnect".into(),
                         description: format!("Disconnected from pool '{}'", target_name),
                     });
-                    self.state.connected = false;
                     self.xen_client.send(XenCommand::Disconnect);
+                    self.close_active_consoles();
+                    self.state.clear_pool();
+                    self.selected = SelectedItem::None;
                 }
                 DeleteTargetKind::Host => {
                     self.state.events.insert(0, SystemEvent {

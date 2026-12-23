@@ -46,7 +46,7 @@ pub fn render_toolbar(
     let mut actions = ToolbarAction::default();
     let pve = state.is_proxmox();
     // Nothing connected: only connecting / adding a server makes sense
-    let offline = state.is_placeholder();
+    let offline = state.is_offline();
 
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;

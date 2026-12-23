@@ -60,7 +60,7 @@ pub fn render_general_tab(ui: &mut Ui, state: &ClusterState, selected: &Selected
                             ui.label(RichText::new(format!("{} of {} VMs in the Remote tab", in_remote, guests.len())).size(12.0).color(crate::ui::theme::rgb(20, 25, 35)));
                             ui.add_space(8.0);
                             let btn = ui
-                                .add_enabled(in_remote < guests.len(), egui::Button::new(RichText::new("⇄ Add all VMs to Remote").size(11.0)))
+                                .add_enabled(in_remote < guests.len(), egui::Button::new(RichText::new("🔗 Add all VMs to Remote").size(11.0)))
                                 .on_hover_text("Add every VM of this pool not yet in the Remote tab (RDP for Windows, SSH otherwise), under the pool name; VMs without an IP from the guest tools are skipped");
                             if btn.clicked() {
                                 action = GeneralAction::AddAllToRemote;
@@ -182,7 +182,7 @@ pub fn render_general_tab(ui: &mut Ui, state: &ClusterState, selected: &Selected
                                             }
                                         }
                                         None => {
-                                            let btn = ui.button(RichText::new("⇄ Add to Remote").size(11.0)).on_hover_text(
+                                            let btn = ui.button(RichText::new("🔗 Add to Remote").size(11.0)).on_hover_text(
                                                 "Add this VM to the Remote tab (RDP for Windows, SSH otherwise), under the pool name; you can move it in the tree afterwards",
                                             );
                                             if btn.clicked() {
@@ -399,7 +399,7 @@ fn ha_row(ui: &mut Ui, label: &str, val: &str) -> bool {
     clicked
 }
 
-/// "Tags:" grid row: one chip per tag (✕ removes it) and a field to add one.
+/// "Tags:" grid row: one chip per tag (✖ removes it) and a field to add one.
 /// Not `editable` (Proxmox objects other than guests): the tags, or "—".
 fn tags_row(ui: &mut Ui, item: &SelectedItem, tags: &[String], editable: bool, action: &mut GeneralAction) {
     ui.label(RichText::new("Tags:").strong().size(12.0).color(crate::ui::theme::rgb(50, 60, 75)));
@@ -415,7 +415,7 @@ fn tags_row(ui: &mut Ui, item: &SelectedItem, tags: &[String], editable: bool, a
                     .color(crate::ui::theme::rgb(0, 80, 160))
                     .background_color(crate::ui::theme::rgb(225, 238, 252)),
             );
-            if editable && ui.small_button("✕").on_hover_text(format!("Remove tag '{}'", t)).clicked() {
+            if editable && crate::ui::close_x(ui, true).on_hover_text(format!("Remove tag '{}'", t)).clicked() {
                 *action = GeneralAction::Tag { target: item.clone(), tag: t.clone(), add: false };
             }
             ui.add_space(4.0);

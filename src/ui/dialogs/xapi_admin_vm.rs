@@ -373,7 +373,7 @@ pub fn schedules(ui: &mut egui::Ui, d: &mut XapiAdminDialog, state: &ClusterStat
     ui.label(RichText::new("Assign a VM").strong());
     ui.horizontal(|ui| {
         vm_combo(ui, "xapi_vmss_vm", state, &mut v.vmss_vm);
-        ui.label("→");
+        ui.label("➡");
         let cur = list.iter().find(|s| s.opaque_ref == v.vmss_sel).map(|s| s.name.clone()).unwrap_or_else(|| "(none)".into());
         ComboBox::from_id_salt("xapi_vmss_sel").selected_text(cur).show_ui(ui, |ui| {
             ui.selectable_value(&mut v.vmss_sel, admin::NULL_REF.to_string(), "(none)");
@@ -494,7 +494,7 @@ pub fn vapps(ui: &mut egui::Ui, d: &mut XapiAdminDialog, state: &ClusterState, c
     ui.horizontal(|ui| {
         ui.label(RichText::new("Assign a VM").strong());
         vm_combo(ui, "xapi_app_vm", state, &mut v.app_vm);
-        ui.label("→");
+        ui.label("➡");
         let cur = list.iter().find(|a| a.opaque_ref == v.app_sel).map(|a| a.name.clone()).unwrap_or_else(|| "(none)".into());
         ComboBox::from_id_salt("xapi_app_sel").selected_text(cur).show_ui(ui, |ui| {
             ui.selectable_value(&mut v.app_sel, admin::NULL_REF.to_string(), "(none)");
@@ -621,7 +621,7 @@ pub fn usb(ui: &mut egui::Ui, d: &mut XapiAdminDialog, state: &ClusterState, cac
             match used {
                 Some(u) => {
                     ui.horizontal(|ui| {
-                        ui.label(format!("→ {}{}", vm_name(state, &u.vm), if u.attached { "" } else { " (attached at boot)" }));
+                        ui.label(format!("➡ {}{}", vm_name(state, &u.vm), if u.attached { "" } else { " (attached at boot)" }));
                         if ui.small_button("Detach").clicked() {
                             confirm = Some((format!("Detach {} from {}?", p.description, vm_name(state, &u.vm)), admin::vusb_destroy(&u.opaque_ref)));
                         }

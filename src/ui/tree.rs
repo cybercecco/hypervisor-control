@@ -139,6 +139,35 @@ pub fn matches_query(q: &str, name: &str, description: &str, tags: &[String]) ->
         || tags.iter().any(|t| t.to_lowercase().contains(q))
 }
 
+/// True when `q` can be (part of) an IP address: only digits, hex letters and separators, with at
+/// least one separator. A plain "10" stays a name search: it would match nearly every address.
+pub fn looks_like_ip(q: &str) -> bool {
+    q.contains(['.', ':']) && q.chars().any(|c| c.is_ascii_hexdigit()) && q.chars().all(|c| c.is_ascii_hexdigit() || matches!(c, '.' | ':'))
+}
+
+/// `q` (lower case, trimmed) is in address `ip`, starting at the start of a group:
+/// "10.0.0" finds 10.0.0.5 but not 110.0.0.5. A "/24" suffix of the address is ignored.
+pub fn ip_matches(q: &str, ip: &str) -> bool {
+    let ip = ip.split('/').next().unwrap_or("").trim().to_lowercase();
+    looks_like_ip(q)
+        && ip.parse::<std::net::IpAddr>().is_ok()
+        && ip.match_indices(q).any(|(i, _)| i == 0 || q.starts_with(['.', ':']) || matches!(ip.as_bytes()[i - 1], b'.' | b':'))
+}
+
+/// First address of `vm` (guest tools / agent, or one of its NICs) matching `q`.
+fn vm_ip_match(state: &ClusterState, vm: &crate::model::VmRecord, q: &str) -> Option<String> {
+    if !looks_like_ip(q) {
+        return None;
+    }
+    // Proxmox NICs list several addresses: "192.0.2.5, fe80::1"
+    std::iter::once(vm.ip_address.as_str())
+        .chain(vm.ip_addresses.iter().map(|s| s.as_str()))
+        .chain(state.vifs.iter().filter(|f| f.vm_ref == vm.opaque_ref).flat_map(|f| f.ip_address.split(',')))
+        .map(|ip| ip.trim())
+        .find(|ip| ip_matches(q, ip))
+        .map(|ip| ip.split('/').next().unwrap_or(ip).to_string())
+}
+
 /// Objects of one pool that stay visible while searching: the matches and their ancestors.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct PoolMatches {
@@ -149,6 +178,8 @@ pub struct PoolMatches {
     pub vms: std::collections::HashSet<String>,
     pub srs: std::collections::HashSet<String>,
     pub networks: std::collections::HashSet<String>,
+    /// VMs found by address: VM ref -> the matching IP, shown next to the name
+    pub vm_ips: std::collections::HashMap<String, String>,
 }
 
 impl PoolMatches {
@@ -166,13 +197,17 @@ pub fn search_pool(state: &ClusterState, pool_name: &str, query: &str) -> PoolMa
         ..Default::default()
     };
     for h in &state.hosts {
-        if matches_query(&q, &h.name_label, &h.name_description, &h.tags) {
+        if matches_query(&q, &h.name_label, &h.name_description, &h.tags) || ip_matches(&q, &h.address) {
             m.hosts.insert(h.opaque_ref.clone());
         }
     }
     // VMs and custom templates (built-in templates are not in the tree)
     for v in state.vms.iter().filter(|v| !v.is_default_template) {
-        if matches_query(&q, &v.name_label, &v.name_description, &v.tags) {
+        let ip = vm_ip_match(state, v, &q);
+        if ip.is_some() || matches_query(&q, &v.name_label, &v.name_description, &v.tags) {
+            if let Some(ip) = ip {
+                m.vm_ips.insert(v.opaque_ref.clone(), ip);
+            }
             m.vms.insert(v.opaque_ref.clone());
             // ancestor: the host it runs on (VMs on no host hang from the pool)
             if state.hosts.iter().any(|h| h.opaque_ref == v.host_ref) {
@@ -270,14 +305,13 @@ pub fn render_tree_multi(
     let mut result = (pools.first().map(|p| p.slot_id).unwrap_or(0), TreeAction::None);
     multi.order_next.clear();
 
-    // SEARCH: name, description and tags of VMs, hosts, storage, networks and pools
+    // SEARCH: name, IP, description and tags of VMs, hosts, storage, networks and pools
     // Fixed row: the field takes the width the panel already has and never widens it.
     let row_w = ui.available_width();
     ui.allocate_ui_with_layout(egui::vec2(row_w, 22.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
         ui.set_max_width(row_w);
         ui.spacing_mut().item_spacing.x = 4.0;
-        let clear = ui
-            .add_enabled(!filter_text.is_empty(), egui::Button::new("✕").min_size(egui::vec2(22.0, 20.0)))
+        let clear = crate::ui::close_x(ui, !filter_text.is_empty())
             .on_hover_text("Clear the search");
         if clear.clicked() {
             filter_text.clear();
@@ -287,7 +321,7 @@ pub fn render_tree_multi(
             [field_w, 20.0],
             egui::TextEdit::singleline(filter_text)
                 .id(egui::Id::new(SEARCH_FIELD_ID))
-                .hint_text("🔍 Search name, description, tag…")
+                .hint_text("🔍 Search name, IP, description, tag…")
                 .desired_width(field_w),
         );
         if resp.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -312,9 +346,19 @@ pub fn render_tree_multi(
     ui.add_space(4.0);
 
     ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-        if pools.iter().all(|p| p.state.is_placeholder()) {
-            ui.add_space(12.0);
-            ui.label(RichText::new("🔴 Disconnected").strong().color(crate::ui::theme::rgb(210, 40, 40)));
+        // Nothing connected: an empty tree with the logo
+        if pools.iter().all(|p| p.state.is_offline()) {
+            let area = ui.available_rect_before_wrap();
+            let size = (area.width() * 0.5).clamp(64.0, 130.0);
+            crate::branding::mark_with_halo(ui, area.center() - egui::vec2(0.0, 14.0), size);
+            ui.painter().text(
+                area.center() + egui::vec2(0.0, size / 2.0 + 10.0),
+                egui::Align2::CENTER_CENTER,
+                "No pool connected",
+                egui::FontId::proportional(13.0),
+                crate::ui::theme::rgb(110, 120, 135),
+            );
+            return;
         }
         let mut shown = 0;
         for pool in pools.iter().filter(|p| !p.state.is_placeholder()) {
@@ -597,7 +641,7 @@ fn render_pool(
                                         ui.close_menu();
                                     }
                                     if let Some(node) = crate::pve::map::parse_host_ref(&h_ref) {
-                                        if ui.button("🧰 Updates, Services, Syslog...").clicked() {
+                                        if ui.button("🔧 Updates, Services, Syslog...").clicked() {
                                             action = TreeAction::PveAdmin { node: node.to_string() };
                                             ui.close_menu();
                                         }
@@ -634,7 +678,7 @@ fn render_pool(
                             .body(|ui| {
                                 // VMs ON THIS HOST
                                 for vm in state.vms.iter().filter(|v| v.host_ref == host.opaque_ref && !v.is_template && vm_shown(&v.opaque_ref)) {
-                                    render_vm_row(ui, state, slot_id, vm, &host.opaque_ref, selected, dragged_vm, multi, &mut action, backups);
+                                    render_vm_row(ui, state, slot_id, vm, &host.opaque_ref, selected, dragged_vm, multi, &mut action, backups, matches.and_then(|m| m.vm_ips.get(&vm.opaque_ref)).map(|s| s.as_str()));
                                 }
                             });
                     }
@@ -642,7 +686,7 @@ fn render_pool(
                     // HALTED VMs NOT RESIDENT ON ANY HOST (shown under the pool, like XenCenter)
                     let host_refs: Vec<&str> = state.hosts.iter().map(|h| h.opaque_ref.as_str()).collect();
                     for vm in state.vms.iter().filter(|v| !v.is_template && !host_refs.contains(&v.host_ref.as_str()) && vm_shown(&v.opaque_ref)) {
-                        render_vm_row(ui, state, slot_id, vm, "", selected, dragged_vm, multi, &mut action, backups);
+                        render_vm_row(ui, state, slot_id, vm, "", selected, dragged_vm, multi, &mut action, backups, matches.and_then(|m| m.vm_ips.get(&vm.opaque_ref)).map(|s| s.as_str()));
                     }
 
                     ui.add_space(6.0);
@@ -844,6 +888,7 @@ fn render_vm_row(
     multi: &mut VmMultiSelect,
     action: &mut TreeAction,
     backups: Option<&crate::xo::XoState>,
+    found_ip: Option<&str>,
 ) {
                                     multi.order_next.push((slot_id, vm.opaque_ref.clone()));
                                     let bulk = multi.many(slot_id).map(|r| r.to_vec());
@@ -942,6 +987,11 @@ fn render_vm_row(
                                             ui.label(RichText::new("🛡").size(11.0).color(col)).on_hover_text(tip);
                                         }
 
+                                        // Found by address: show which one
+                                        if let Some(ip) = found_ip {
+                                            ui.label(RichText::new(ip).size(11.0).color(crate::ui::theme::rgb(0, 102, 204)));
+                                        }
+
                                         // DRAG START: user clicks and drags the VM
                                         if resp.drag_started() && !vm.is_template {
                                             *dragged_vm = Some(VmDragPayload {
@@ -997,7 +1047,7 @@ fn render_vm_row(
                                                     *action = TreeAction::PveGuestTools { vm_ref: v_ref.clone(), clone: true };
                                                     ui.close_menu();
                                                 }
-                                                if ui.button("🧰 Guest Tools (options, disks, firewall)...").clicked() {
+                                                if ui.button("🔧 Guest Tools (options, disks, firewall)...").clicked() {
                                                     *action = TreeAction::PveGuestTools { vm_ref: v_ref.clone(), clone: false };
                                                     ui.close_menu();
                                                 }
@@ -1209,6 +1259,40 @@ mod tests {
         assert!(matches_query("domain", "dc", "Active Directory Domain Controller", &[]));
         assert!(matches_query("prod", "a", "", &tags));
         assert!(!matches_query("db", "web-01", "frontend", &tags));
+    }
+
+    #[test]
+    fn test_ip_matches() {
+        assert!(ip_matches("10.0.0", "10.0.0.5"));
+        assert!(ip_matches("0.5", "10.0.0.5/24"));
+        assert!(ip_matches(".5", "10.0.0.5"));
+        assert!(ip_matches("fe80:", "FE80::1"));
+        assert!(!ip_matches("10.0.0.5", "110.0.0.5"));
+        assert!(!ip_matches("10", "10.0.0.5"), "a plain number is a name search");
+        assert!(!ip_matches(".", "---") && !ip_matches("web.lan", "10.0.0.5"));
+    }
+
+    #[test]
+    fn test_search_by_ip() {
+        let mut st = ClusterState::mock_cluster();
+        let i = st.vms.iter().position(|v| v.opaque_ref == "OpaqueRef:vm_3").unwrap();
+        st.vms[i].ip_address = "10.77.0.5".into();
+        st.vms[i].ip_addresses = vec!["10.77.0.5".into(), "10.88.0.5".into()];
+        let host = st.vms[i].host_ref.clone();
+        for (q, ip) in [("10.77.0.5", "10.77.0.5"), (" 10.88. ", "10.88.0.5")] {
+            let m = search_pool(&st, "p", q);
+            assert_eq!(m.vms, set(&["OpaqueRef:vm_3"]));
+            assert_eq!(m.hosts, set(&[host.as_str()]));
+            assert_eq!(m.vm_ips["OpaqueRef:vm_3"], ip);
+        }
+        // an address known only from the NIC, in a list
+        let mut nic = st.vifs[0].clone();
+        nic.vm_ref = "OpaqueRef:vm_3".into();
+        nic.ip_address = "10.99.0.7, fe80::abcd".into();
+        st.vifs.push(nic);
+        assert_eq!(search_pool(&st, "p", "10.99.0.7").vms, set(&["OpaqueRef:vm_3"]));
+        assert_eq!(search_pool(&st, "p", "FE80::AB").vms, set(&["OpaqueRef:vm_3"]));
+        assert!(!search_pool(&st, "p", "10.77.0.6").any());
     }
 
     #[test]

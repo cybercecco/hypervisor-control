@@ -759,7 +759,7 @@ fn render_card(ui: &mut Ui, c: &Chart, subtitle: &str, ts: &[u64], range_secs: u
                     }
                     for s in rows.iter().take(12) {
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new(if s.dashed { "┅" } else { "●" }).color(s.color));
+                            ui.label(RichText::new(if s.dashed { "--" } else { "⏺" }).color(s.color));
                             ui.label(format!("{}: {}", s.label, fmt_value(s.values[i], c.unit)));
                         });
                     }
