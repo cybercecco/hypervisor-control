@@ -1364,7 +1364,7 @@ impl XcpCenterApp {
                     }
                 }
             }
-            XenEvent::ConnectionFailed(err) => {
+            XenEvent::LoginRefused(err) | XenEvent::ConnectionFailed(err) => {
                 // Unknown certificate: ask the user to verify the fingerprint first.
                 if let Some((key, fp)) = net::parse_untrusted(err) {
                     self.trust_dialog.open(slot, key, fp);

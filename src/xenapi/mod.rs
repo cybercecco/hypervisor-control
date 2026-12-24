@@ -428,6 +428,9 @@ pub enum XenEvent {
     Disconnected,
     /// The pool / cluster stopped answering (after `LINK_ATTEMPTS` failed checks); the worker keeps retrying
     ConnectionLost(String),
+    /// The session expired and the server refused to open a new one (why); no more attempts until
+    /// the user connects again
+    LoginRefused(String),
     /// A lost pool / cluster answers again
     ConnectionRestored,
     HaMaxFailures(u64, Result<i64, String>),
@@ -616,11 +619,7 @@ fn worker_loop(cmd_rx: Receiver<XenCommand>, event_tx: Sender<XenEvent>) {
                     (Some(sess), Some(url)) => {
                         let _ = ops_tx.send((cmd, sess.clone(), url.clone()));
                     }
-                    _ => {
-                        if let XenCommand::HaComputeMax { seq, .. } = cmd {
-                            let _ = event_tx.send(XenEvent::HaMaxFailures(seq, Err("pool not connected".into())));
-                        }
-                    }
+                    _ => not_sent(cmd, &event_tx),
                 }
             }
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
@@ -640,6 +639,13 @@ fn worker_loop(cmd_rx: Receiver<XenCommand>, event_tx: Sender<XenEvent>) {
                                 session_ref = Some(s.clone());
                                 working_url = Some(u.clone());
                                 try_fetch_and_dispatch(&u, &s, &mut req_counter, &event_tx)
+                            }
+                            // Trying again every 3 s would only pile up failed logins on the server
+                            Some(Err(LoginError::AuthFailed(_))) => {
+                                session_ref = None;
+                                working_url = None;
+                                let _ = event_tx.send(XenEvent::LoginRefused("the server refused user name or password".into()));
+                                continue;
                             }
                             Some(Err(le)) => Err(format!("session expired, login failed: {}", le)),
                             None => Err(e),
@@ -671,6 +677,16 @@ fn worker_loop(cmd_rx: Receiver<XenCommand>, event_tx: Sender<XenEvent>) {
                 break;
             }
         }
+    }
+}
+
+/// A command arrived while no pool is connected.
+pub(crate) fn not_sent(cmd: XenCommand, event_tx: &Sender<XenEvent>) {
+    match cmd {
+        XenCommand::HaComputeMax { seq, .. } => {
+            let _ = event_tx.send(XenEvent::HaMaxFailures(seq, Err("pool not connected".into())));
+        }
+        cmd => power_not_sent(cmd, event_tx),
     }
 }
 
@@ -3356,13 +3372,13 @@ pub(crate) fn logout(api_url: &str, session: &str) {
 }
 
 /// Log in again with the saved settings, following a new pool master after a failover.
-fn relogin(c: &ConnectConfig, req: u64) -> Result<(String, String), String> {
+fn relogin(c: &ConnectConfig, req: u64) -> Result<(String, String), LoginError> {
     match attempt_login(&c.host, c.port, &c.username, &c.password, c.allow_untrusted_certs, req) {
         Ok(r) => Ok(r),
         Err(LoginError::HostIsSlave(master)) => {
-            attempt_login(&master, c.port, &c.username, &c.password, c.allow_untrusted_certs, req + 1).map_err(|e| e.to_string())
+            attempt_login(&master, c.port, &c.username, &c.password, c.allow_untrusted_certs, req + 1)
         }
-        Err(e) => Err(e.to_string()),
+        Err(e) => Err(e),
     }
 }
 
@@ -3403,14 +3419,16 @@ fn attempt_login(
     } else {
         vec![format!("https://{}:{}/jsonrpc", target_host, port)]
     };
+    let payload_json = serde_json::to_string(&payload).map_err(|e| LoginError::HttpError(e.to_string()))?;
+    login_on(urls, &payload_json)
+}
+
+/// Send the login to each address until one answers.
+fn login_on(urls: Vec<String>, payload_json: &str) -> Result<(String, String), LoginError> {
     let mut last_err = String::new();
     for url in urls {
-        let payload_json = match serde_json::to_string(&payload) {
-            Ok(j) => j,
-            Err(e) => return Err(LoginError::HttpError(e.to_string())),
-        };
         {
-            match crate::net::post_json(&url, &payload_json, 15) {
+            match crate::net::post_json(&url, payload_json, 15) {
                 Ok(response) => {
                     let body = response.as_str();
 
@@ -3434,7 +3452,8 @@ fn attempt_login(
                             return Err(LoginError::AuthFailed(msg));
                         }
                         Err(XenCallError::Failure(errs)) => {
-                            return Err(LoginError::AuthFailed(errs.join(": ")));
+                            // Not about the password (HOST_STILL_BOOTING...): worth trying again
+                            return Err(LoginError::HttpError(errs.join(": ")));
                         }
                         Err(XenCallError::Other(e)) => {
                             last_err = e;
@@ -3665,6 +3684,34 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn only_a_refused_password_counts_as_refused() {
+        // Two answers from a stand-in host: starting up, then wrong password
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            for err in ["HOST_STILL_BOOTING", "SESSION_AUTHENTICATION_FAILED"] {
+                let (mut s, _) = l.accept().unwrap();
+                let mut b = [0u8; 8192];
+                let mut raw = Vec::new();
+                while !raw.ends_with(b"}") {
+                    let n = s.read(&mut b).unwrap();
+                    raw.extend_from_slice(&b[..n]);
+                }
+                let body = format!(r#"{{"jsonrpc":"2.0","error":{{"code":1,"message":"{0}","data":["{0}"]}},"id":1}}"#, err);
+                let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body);
+            }
+        });
+        let url = format!("http://127.0.0.1:{}/jsonrpc", port);
+        let mut answers = Vec::new();
+        for _ in 0..2 {
+            answers.push(login_on(vec![url.clone()], "{\"a\":1}"));
+        }
+        assert!(matches!(&answers[0], Err(LoginError::HttpError(e)) if e.contains("BOOTING")));
+        assert!(matches!(&answers[1], Err(LoginError::AuthFailed(_))));
+    }
 
     #[test]
     fn test_link_watch() {

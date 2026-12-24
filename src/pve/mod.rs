@@ -145,6 +145,8 @@ pub fn run(cfg: ConnectConfig, cmd_rx: &Receiver<XenCommand>, event_tx: &Sender<
     if let Err(e) = refresh(&ctx, &host, &mut slow) {
         let _ = event_tx.send(XenEvent::Error(format!("Proxmox refresh failed: {}", e)));
     }
+    // The server refused the login: nothing more is sent until the user connects again
+    let mut refused = false;
     loop {
         match cmd_rx.recv_timeout(REFRESH) {
             Ok(XenCommand::Disconnect) => {
@@ -156,6 +158,8 @@ pub fn run(cfg: ConnectConfig, cmd_rx: &Receiver<XenCommand>, event_tx: &Sender<
                 set_session(&address, None);
                 return Some(c);
             }
+            Ok(cmd) if refused => crate::xenapi::not_sent(cmd, event_tx),
+            Err(RecvTimeoutError::Timeout) if refused => {}
             Ok(XenCommand::RefreshRecords) | Err(RecvTimeoutError::Timeout) => {
                 // An operation changed configurations: reload them now
                 if ctx.dirty.swap(false, Ordering::Relaxed) {
@@ -163,11 +167,9 @@ pub fn run(cfg: ConnectConfig, cmd_rx: &Receiver<XenCommand>, event_tx: &Sender<
                 }
                 // Each refresh also checks that the cluster answers; while lost, a quick TCP check first
                 let r = if link.is_lost() && !crate::xenapi::reachable(api.base()) {
-                    Err("host not reachable".to_string())
+                    Err(api::CheckError::Temporary("host not reachable".to_string()))
                 } else {
-                    api.keep_alive()
-                        .map_err(|e| format!("session renewal failed: {}", e))
-                        .and_then(|_| refresh(&ctx, &host, &mut slow))
+                    api.check(&cfg.username, &cfg.password, &mut || refresh(&ctx, &host, &mut slow))
                 };
                 match r {
                     Ok(()) => {
@@ -175,7 +177,12 @@ pub fn run(cfg: ConnectConfig, cmd_rx: &Receiver<XenCommand>, event_tx: &Sender<
                             let _ = event_tx.send(ev);
                         }
                     }
-                    Err(e) => {
+                    Err(api::CheckError::Refused(why)) => {
+                        refused = true;
+                        set_session(&address, None);
+                        let _ = event_tx.send(XenEvent::LoginRefused(why));
+                    }
+                    Err(api::CheckError::Temporary(e)) => {
                         if let Some(ev) = link.failed(&e) {
                             let _ = event_tx.send(ev);
                         } else if !link.is_lost() {

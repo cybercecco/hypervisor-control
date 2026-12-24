@@ -1198,6 +1198,8 @@ fn render_drag_preview(ui: &mut Ui, dragged_vm: &Option<VmDragPayload>) {
 pub fn pool_status(state: &ClusterState) -> (Color32, String) {
     if state.is_demo {
         (crate::ui::theme::rgb(120, 140, 170), "Demo data (not a real pool)".to_string())
+    } else if let Some(why) = &state.login_refused {
+        (crate::ui::theme::rgb(210, 50, 50), format!("Disconnected: {}, {}. Connect again to retry.", state.connection_address, why))
     } else if let Some(why) = &state.link_lost {
         (crate::ui::theme::rgb(210, 50, 50), format!("Disconnected: {} does not answer ({}). Retrying automatically.", state.connection_address, why))
     } else if state.connected {

@@ -14,16 +14,20 @@
 use serde_json::Value;
 use std::io::{Read, Write};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 /// Tickets last 2 hours on the server: renew well before.
 const TICKET_RENEW: Duration = Duration::from_secs(60 * 60);
+/// Older than this (the PC was asleep, the network away) a ticket is not sent for renewal: the
+/// server would count it as a login with a wrong password.
+const TICKET_DEAD: Duration = Duration::from_secs(110 * 60);
+const REFUSED: &str = "authentication failed (wrong user, password or token)";
 const IO_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Clone)]
 enum Auth {
     Token(String),
-    Ticket { user: String, ticket: String, csrf: String, issued: Instant },
+    Ticket { user: String, ticket: String, csrf: String, issued: SystemTime },
 }
 
 #[derive(Clone)]
@@ -176,7 +180,7 @@ fn unwrap_data(status: u16, reason: &str, body: &str) -> Result<Value, String> {
         return Ok(v.get("data").cloned().unwrap_or(Value::Null));
     }
     let mut msg = match status {
-        401 => "authentication failed (wrong user, password or token)".to_string(),
+        401 => REFUSED.to_string(),
         403 => format!("permission denied: {}", reason),
         _ => format!("HTTP {} {}", status, reason),
     };
@@ -187,6 +191,20 @@ fn unwrap_data(status: u16, reason: &str, body: &str) -> Result<Value, String> {
         }
     }
     Err(msg)
+}
+
+/// Why a periodic check of the cluster failed.
+#[derive(Debug, PartialEq)]
+pub enum CheckError {
+    /// No answer, server error: worth trying again
+    Temporary(String),
+    /// The server does not accept the login: trying again would only pile up failed logins there
+    Refused(String),
+}
+
+/// Age by the clock on the wall: a monotonic one stops while the PC sleeps.
+fn age(issued: SystemTime) -> Duration {
+    SystemTime::now().duration_since(issued).unwrap_or_default()
 }
 
 /// Outcome of a login attempt.
@@ -204,7 +222,10 @@ impl Api {
 
     /// Log in. `user` with `!` is an API token id (`password` = secret).
     pub fn login(host: &str, port: u16, user: &str, password: &str, otp: &str) -> Result<Login, String> {
-        let base = Self::base_for(host, port);
+        Self::login_at(Self::base_for(host, port), user, password, otp)
+    }
+
+    fn login_at(base: String, user: &str, password: &str, otp: &str) -> Result<Login, String> {
         if user.contains('!') {
             let api = Api { base, auth: Arc::new(Mutex::new(Auth::Token(format!("PVEAPIToken={}={}", user, password)))) };
             api.get("/version")?;
@@ -230,7 +251,7 @@ impl Api {
         }
         let ticket = data.get("ticket").and_then(|t| t.as_str()).ok_or("no ticket in login answer")?.to_string();
         let csrf = data.get("CSRFPreventionToken").and_then(|t| t.as_str()).unwrap_or("").to_string();
-        Ok(Login::Ok(Api { base, auth: Arc::new(Mutex::new(Auth::Ticket { user, ticket, csrf, issued: Instant::now() })) }))
+        Ok(Login::Ok(Api { base, auth: Arc::new(Mutex::new(Auth::Ticket { user, ticket, csrf, issued: SystemTime::now() })) }))
     }
 
     fn headers(&self, write: bool) -> Vec<(String, String)> {
@@ -246,17 +267,43 @@ impl Api {
         }
     }
 
+    /// One periodic check: keep the session valid, then `work`. A session the server no longer
+    /// accepts is opened again with the password, once; a refused password is never sent again.
+    pub fn check(&self, user: &str, password: &str, work: &mut dyn FnMut() -> Result<(), String>) -> Result<(), CheckError> {
+        let dead = matches!(&*self.auth.lock().unwrap_or_else(|p| p.into_inner()), Auth::Ticket { issued, .. } if age(*issued) >= TICKET_DEAD);
+        if !dead {
+            match self.keep_alive().map_err(|e| format!("session renewal failed: {}", e)).and_then(|_| work()) {
+                Ok(()) => return Ok(()),
+                Err(e) if !e.contains(REFUSED) => return Err(CheckError::Temporary(e)),
+                Err(_) => {}
+            }
+        }
+        if user.contains('!') {
+            return Err(CheckError::Refused("the server refused the API token".into()));
+        }
+        match Self::login_at(self.base.clone(), user, password, "") {
+            Ok(Login::Ok(new)) => {
+                let auth = new.auth.lock().unwrap_or_else(|p| p.into_inner()).clone();
+                *self.auth.lock().unwrap_or_else(|p| p.into_inner()) = auth;
+            }
+            Ok(Login::NeedOtp) => return Err(CheckError::Refused("the session expired and a new 2FA code is needed".into())),
+            Err(e) if e.contains(REFUSED) => return Err(CheckError::Refused("the server refused user name or password".into())),
+            Err(e) => return Err(CheckError::Temporary(format!("session expired, login failed: {}", e))),
+        }
+        work().map_err(|e| if e.contains(REFUSED) { CheckError::Refused("the server refuses the session just opened".into()) } else { CheckError::Temporary(e) })
+    }
+
     /// Renew a password ticket before it expires (no-op for API tokens).
-    pub fn keep_alive(&self) -> Result<(), String> {
+    fn keep_alive(&self) -> Result<(), String> {
         let (user, ticket) = match &*self.auth.lock().unwrap_or_else(|p| p.into_inner()) {
-            Auth::Ticket { user, ticket, issued, .. } if issued.elapsed() >= TICKET_RENEW => (user.clone(), ticket.clone()),
+            Auth::Ticket { user, ticket, issued, .. } if age(*issued) >= TICKET_RENEW => (user.clone(), ticket.clone()),
             _ => return Ok(()),
         };
         let (s, r, b) = http("POST", &format!("{}/access/ticket", self.base), &[], Some(&form(&[("username", &user), ("password", &ticket)])))?;
         let data = unwrap_data(s, &r, &b)?;
         let ticket = data.get("ticket").and_then(|t| t.as_str()).ok_or("no ticket in renewal answer")?.to_string();
         let csrf = data.get("CSRFPreventionToken").and_then(|t| t.as_str()).unwrap_or("").to_string();
-        *self.auth.lock().unwrap_or_else(|p| p.into_inner()) = Auth::Ticket { user, ticket, csrf, issued: Instant::now() };
+        *self.auth.lock().unwrap_or_else(|p| p.into_inner()) = Auth::Ticket { user, ticket, csrf, issued: SystemTime::now() };
         Ok(())
     }
 
@@ -383,6 +430,85 @@ fn multipart_parts(boundary: &str, fields: &[(&str, &str)], filename: &str) -> (
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Proxmox stand-in: password "good" when `accept`, only tickets it issued itself are valid.
+    /// Returns its address and the logins it saw as (accepted, refused).
+    fn server(accept: bool, tfa: bool) -> (String, Arc<Mutex<(u32, u32)>>) {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}/api2/json", l.local_addr().unwrap());
+        let seen = Arc::new(Mutex::new((0, 0)));
+        let count = seen.clone();
+        std::thread::spawn(move || {
+            for s in l.incoming() {
+                let mut s = s.unwrap();
+                let mut raw = Vec::new();
+                let mut b = [0u8; 4096];
+                let text = loop {
+                    let n = s.read(&mut b).unwrap();
+                    raw.extend_from_slice(&b[..n]);
+                    let t = String::from_utf8_lossy(&raw).into_owned();
+                    if let Some((h, body)) = t.split_once("\r\n\r\n") {
+                        let len = h.lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").and_then(|v| v.trim().parse::<usize>().ok())).unwrap_or(0);
+                        if body.len() >= len || n == 0 {
+                            break t;
+                        }
+                    }
+                };
+                let ok = if text.starts_with("POST") {
+                    let ok = accept && (text.ends_with("password=good") || text.ends_with("password=FRESH"));
+                    let mut c = count.lock().unwrap();
+                    if ok { c.0 += 1 } else { c.1 += 1 }
+                    ok
+                } else {
+                    text.contains("PVEAuthCookie=FRESH")
+                };
+                let body = if tfa { r#"{"data":{"ticket":"T","NeedTFA":1}}"# } else { r#"{"data":{"ticket":"FRESH","CSRFPreventionToken":"c"}}"# };
+                let (st, body) = if ok { ("200 OK", body) } else { ("401 authentication failure", "") };
+                let _ = write!(s, "HTTP/1.1 {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", st, body.len(), body);
+            }
+        });
+        (base, seen)
+    }
+
+    fn session(base: &str, ticket: &str, minutes: u64) -> Api {
+        let issued = SystemTime::now() - Duration::from_secs(minutes * 60);
+        Api { base: base.into(), auth: Arc::new(Mutex::new(Auth::Ticket { user: "root@pam".into(), ticket: ticket.into(), csrf: String::new(), issued })) }
+    }
+
+    fn check(api: &Api, password: &str) -> Result<(), CheckError> {
+        api.check("root@pam", password, &mut || api.get("/cluster/resources").map(|_| ()))
+    }
+
+    #[test]
+    fn expired_session_logs_in_again_without_failed_logins() {
+        // The PC slept all night: the old ticket must not be sent as a password
+        let (base, seen) = server(true, false);
+        let api = session(&base, "OLD", 900);
+        for _ in 0..3 {
+            assert_eq!(check(&api, "good"), Ok(()));
+        }
+        assert_eq!(*seen.lock().unwrap(), (1, 0));
+        // Refused although recent (server restarted with new keys)
+        let (base, seen) = server(true, false);
+        let api = session(&base, "OLD", 5);
+        assert_eq!(check(&api, "good"), Ok(()));
+        assert_eq!(*seen.lock().unwrap(), (1, 0));
+        // Normal renewal
+        let (base, seen) = server(true, false);
+        assert_eq!(check(&session(&base, "FRESH", 70), "good"), Ok(()));
+        assert_eq!(*seen.lock().unwrap(), (1, 0));
+    }
+
+    #[test]
+    fn refused_password_is_sent_once() {
+        let (base, seen) = server(false, false);
+        assert!(matches!(check(&session(&base, "OLD", 900), "changed"), Err(CheckError::Refused(_))));
+        assert_eq!(*seen.lock().unwrap(), (0, 1));
+        let (base, _) = server(true, true);
+        assert!(matches!(check(&session(&base, "OLD", 900), "good"), Err(CheckError::Refused(e)) if e.contains("2FA")));
+        // no server: worth trying again
+        assert!(matches!(check(&session("http://127.0.0.1:1/api2/json", "OLD", 900), "good"), Err(CheckError::Temporary(_))));
+    }
 
     #[test]
     fn multipart() {

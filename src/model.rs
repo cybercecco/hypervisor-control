@@ -517,6 +517,8 @@ pub struct ClusterState {
     pub pve: crate::pve::Extra,
     /// Set while the connected pool / cluster does not answer (why); the worker keeps retrying
     pub link_lost: Option<String>,
+    /// Set when the server refused the login of an open session (why); no more attempts
+    pub login_refused: Option<String>,
 }
 
 impl Default for ClusterState {
@@ -1604,6 +1606,7 @@ impl ClusterState {
             is_demo: true,
             pve: Default::default(),
             link_lost: None,
+            login_refused: None,
             power_ops: Default::default(),
         }
     }
@@ -1672,6 +1675,7 @@ impl ClusterState {
             is_demo: false,
             pve: Default::default(),
             link_lost: None,
+            login_refused: None,
             power_ops: Default::default(),
         }
     }
@@ -1706,6 +1710,7 @@ impl ClusterState {
                 self.is_slave_redirected = *is_slave_redirected;
                 self.api_url = api_url.clone();
                 self.link_lost = None;
+                self.login_refused = None;
                 self.push_event(now, "SUCCESS", "session.login", format!("Authenticated session on {}", address));
             }
             XenEvent::ConnectionLost(reason) => {
@@ -1713,9 +1718,16 @@ impl ClusterState {
                 self.link_lost = Some(reason.clone());
                 self.push_event(now, "ERROR", "connection", format!("{} is not reachable: {} — shown as disconnected, retrying", self.connection_address, reason));
             }
+            XenEvent::LoginRefused(why) => {
+                self.connected = false;
+                self.link_lost = None;
+                self.login_refused = Some(why.clone());
+                self.push_event(now, "ERROR", "connection", format!("{}: {} — disconnected, connect again to retry", self.connection_address, why));
+            }
             XenEvent::ConnectionRestored => {
                 self.connected = true;
                 self.link_lost = None;
+                self.login_refused = None;
                 self.push_event(now, "SUCCESS", "connection", format!("{} answers again: connection restored", self.connection_address));
             }
             XenEvent::Disconnected => self.clear_pool(),

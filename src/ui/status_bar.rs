@@ -12,7 +12,9 @@ pub fn render_status_bar(ui: &mut Ui, state: &ClusterState) {
         }
 
         // Connection Indicator
-        let (conn_text, conn_color) = if state.link_lost.is_some() {
+        let (conn_text, conn_color) = if state.login_refused.is_some() {
+            ("🔴 Disconnected — login refused, connect again", crate::ui::theme::rgb(210, 40, 40))
+        } else if state.link_lost.is_some() {
             ("🔴 Disconnected — not reachable, retrying", crate::ui::theme::rgb(210, 40, 40))
         } else if state.connected {
             if state.is_slave_redirected {
