@@ -33,7 +33,7 @@ pub struct SshTarget {
     pub rows: u16,
 }
 
-enum Input {
+pub(crate) enum Input {
     Data(Vec<u8>),
     Resize(u16, u16),
 }
@@ -114,6 +114,23 @@ impl SshSession {
         Ok(Self { status, parser, version, tx, size: Mutex::new((t.cols, t.rows)), running })
     }
 
+    /// A connected session showing `text`, without a server; what is typed comes out of the receiver.
+    #[cfg(test)]
+    pub(crate) fn fake(text: &str) -> (Self, mpsc::UnboundedReceiver<Input>) {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let mut parser = vt100::Parser::new(nz(24), nz(80), SCROLLBACK);
+        parser.process(text.as_bytes());
+        let s = Self {
+            status: Arc::new(Mutex::new(VncStatus::Connected { width: 80, height: 24, name: "SSH".into() })),
+            parser: Arc::new(Mutex::new(parser)),
+            version: Arc::new(AtomicU64::new(1)),
+            tx,
+            size: Mutex::new((80, 24)),
+            running: Arc::new(AtomicBool::new(true)),
+        };
+        (s, rx)
+    }
+
     pub fn status(&self) -> VncStatus {
         self.status.lock().map(|s| s.clone()).unwrap_or(VncStatus::Disconnected { error: None })
     }
@@ -160,27 +177,20 @@ fn set(status: &Arc<Mutex<VncStatus>>, s: VncStatus) {
     }
 }
 
-/// Connect, log in, open a shell and pump data until the end. Returns why it ended.
-async fn run_session(
-    t: SshTarget,
-    status: Arc<Mutex<VncStatus>>,
-    parser: Arc<Mutex<vt100::Parser>>,
-    version: Arc<AtomicU64>,
-    mut rx: mpsc::UnboundedReceiver<Input>,
-    running: Arc<AtomicBool>,
-) -> String {
+/// Connect, check the host key and log in.
+async fn login(t: &SshTarget) -> Result<client::Handle<Handler>, String> {
     let pin_error = Arc::new(Mutex::new(None));
     let handler = Handler { host: t.host.clone(), port: t.port, pin_error: pin_error.clone() };
     let config = Arc::new(client::Config { keepalive_interval: Some(Duration::from_secs(30)), ..Default::default() });
 
     let connected = tokio::time::timeout(Duration::from_secs(12), client::connect(config, (t.host.clone(), t.port), handler)).await;
     let mut session = match connected {
-        Err(_) => return format!("No answer from {}:{} in 12 s: is it reachable from this PC (VPN, routing) and is SSH running?", t.host, t.port),
+        Err(_) => return Err(format!("No answer from {}:{} in 12 s: is it reachable from this PC (VPN, routing) and is SSH running?", t.host, t.port)),
         Ok(Err(e)) => {
             if let Some(p) = pin_error.lock().ok().and_then(|g| g.clone()) {
-                return p;
+                return Err(p);
             }
-            return format!("Cannot connect to {}:{}: {}", t.host, t.port, e);
+            return Err(format!("Cannot connect to {}:{}: {}", t.host, t.port, e));
         }
         Ok(Ok(s)) => s,
     };
@@ -232,8 +242,51 @@ async fn run_session(
         }
     }
     if !ok {
-        return format!("Login refused by {}: {}", t.host, why);
+        return Err(format!("Login refused by {}: {}", t.host, why));
     }
+    Ok(session)
+}
+
+/// Run one command and wait for its exit code (blocking: call it from a thread). `on_output`
+/// gets the output as it arrives, `stdin` is sent and closed.
+pub fn exec(t: SshTarget, command: String, stdin: Vec<u8>, timeout: Duration, mut on_output: impl FnMut(&[u8])) -> Result<u32, String> {
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| format!("SSH runtime: {}", e))?;
+    let work = async {
+        let session = login(&t).await?;
+        let mut channel = session.channel_open_session().await.map_err(|e| format!("Cannot open a session channel: {}", e))?;
+        channel.exec(true, command).await.map_err(|e| format!("The server refused the command: {}", e))?;
+        if !stdin.is_empty() {
+            channel.data(&stdin[..]).await.map_err(|e| format!("Connection lost: {}", e))?;
+        }
+        let _ = channel.eof().await;
+        let mut exit = None;
+        while let Some(msg) = channel.wait().await {
+            match msg {
+                ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. } => on_output(&data),
+                ChannelMsg::ExitStatus { exit_status } => exit = Some(exit_status),
+                ChannelMsg::Failure => return Err("The server refused to run the command.".into()),
+                _ => {}
+            }
+        }
+        let _ = session.disconnect(russh::Disconnect::ByApplication, "", "en").await;
+        exit.ok_or_else(|| "Connection lost before the command ended.".to_string())
+    };
+    rt.block_on(async { tokio::time::timeout(timeout, work).await.unwrap_or_else(|_| Err(format!("No end after {} minutes: stopped waiting.", timeout.as_secs() / 60))) })
+}
+
+/// Connect, log in, open a shell and pump data until the end. Returns why it ended.
+async fn run_session(
+    t: SshTarget,
+    status: Arc<Mutex<VncStatus>>,
+    parser: Arc<Mutex<vt100::Parser>>,
+    version: Arc<AtomicU64>,
+    mut rx: mpsc::UnboundedReceiver<Input>,
+    running: Arc<AtomicBool>,
+) -> String {
+    let session = match login(&t).await {
+        Ok(s) => s,
+        Err(e) => return e,
+    };
 
     let channel = match session.channel_open_session().await {
         Ok(c) => c,

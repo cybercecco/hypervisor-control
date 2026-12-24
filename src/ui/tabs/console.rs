@@ -30,7 +30,10 @@ pub enum ConsoleAction {
     SendCad(String),
     OpenWebConsole(String),
     LaunchRdp(String),
-    LaunchSsh(String),
+    /// ssh in the terminal of this PC
+    SystemSsh(Box<VmRecord>),
+    /// Open the machine in the Remote tab, with the login saved there (asks for it the first time)
+    OpenRemote { vm: Box<VmRecord>, protocol: crate::config::RemoteProtocol },
     StartVm(String),
     CopyText(String),
     EjectCd(String),
@@ -205,7 +208,12 @@ pub struct VmConsoleSession {
     #[allow(dead_code)]
     pub vm_ref: String,
     pub scale: bool,
+    /// Shown in a window of its own
     pub undocked: bool,
+    /// Pool of the VM (its window stays when another pool becomes the active one)
+    pool_uuid: String,
+    /// Bring its window to the front
+    raise: bool,
     pub fullscreen: bool,
     pub is_focused: bool,
     pub selected_iso: String,
@@ -257,6 +265,8 @@ impl VmConsoleSession {
             vm_ref: vm.opaque_ref.clone(),
             scale: true,
             undocked: false,
+            pool_uuid: String::new(),
+            raise: false,
             fullscreen: false,
             is_focused: false,
             selected_iso: "< empty >".to_string(),
@@ -296,6 +306,14 @@ impl VmConsoleSession {
         }
     }
 
+    /// Move the console to a window of its own, or back to the Console tab.
+    pub fn undock(&mut self, on: bool, pool_uuid: &str) {
+        self.undocked = on;
+        self.raise = on;
+        self.fullscreen = false;
+        self.pool_uuid = pool_uuid.to_string();
+    }
+
     /// Show the VM console or Remote Desktop; the screen texture is refreshed.
     fn set_rdp_mode(&mut self, on: bool) {
         self.rdp_mode = on;
@@ -312,18 +330,27 @@ pub struct ConsoleManager {
     pub sessions: std::collections::HashMap<String, VmConsoleSession>,
     /// Remote Desktop logins remembered on this PC, by VM uuid (from the config)
     pub rdp_logins: std::collections::HashMap<String, RdpLogin>,
+    /// VMs with a Remote connection, and its protocol
+    pub linked: std::collections::HashSet<(String, crate::config::RemoteProtocol)>,
 }
 
 impl ConsoleManager {
     /// A console is shown fullscreen (the window shows only its screen).
     pub fn fullscreen_active(&self) -> bool {
-        self.sessions.values().any(|s| s.fullscreen)
+        self.sessions.values().any(|s| s.fullscreen && !s.undocked)
     }
 
     pub fn clear_fullscreen(&mut self) {
-        for s in self.sessions.values_mut() {
+        for s in self.sessions.values_mut().filter(|s| !s.undocked) {
             s.fullscreen = false;
         }
+    }
+
+    /// Consoles in a window of their own: session key and pool.
+    pub fn undocked(&self) -> Vec<(String, String)> {
+        let mut v: Vec<_> = self.sessions.iter().filter(|(_, s)| s.undocked).map(|(k, s)| (k.clone(), s.pool_uuid.clone())).collect();
+        v.sort();
+        v
     }
 
     pub fn get_or_create(&mut self, vm: &VmRecord, host_name: &str) -> &mut VmConsoleSession {
@@ -333,11 +360,61 @@ impl ConsoleManager {
     }
 }
 
-pub fn render_console_tab(
+/// Window of an undocked console; `state`: the pool of its VM. Closing it docks the console.
+pub fn console_window(ctx: &egui::Context, state: &ClusterState, key: &str, console_manager: &mut ConsoleManager) -> ConsoleAction {
+    let host = state.hosts.iter().find(|h| h.dom0_ref == key);
+    let vm = state.vms.iter().find(|v| v.opaque_ref == key);
+    let (item, name) = match (vm, host) {
+        (Some(v), _) => (SelectedItem::Vm(v.opaque_ref.clone()), v.name_label.clone()),
+        (_, Some(h)) => (SelectedItem::Host(h.opaque_ref.clone()), h.name_label.clone()),
+        _ => {
+            // The VM was deleted
+            if let Some(s) = console_manager.sessions.get_mut(key) {
+                s.undock(false, "");
+            }
+            return ConsoleAction::None;
+        }
+    };
+    let title = format!("{} - Console", name);
+    let mut action = ConsoleAction::None;
+    ctx.show_viewport_immediate(egui::ViewportId::from_hash_of(("console_window", key)), crate::branding::session_window(&title), |ctx, class| {
+        let full = |m: &ConsoleManager| m.sessions.get(key).is_some_and(|s| s.fullscreen);
+        let was = full(console_manager);
+        if class == egui::ViewportClass::Embedded {
+            // No separate windows on this system
+            egui::Window::new(&title).id(egui::Id::new(("console_window", key))).default_size([760.0, 560.0]).show(ctx, |ui| action = render_console(ui, state, &item, console_manager, true));
+            return;
+        }
+        let frame = egui::Frame::default().fill(if was { Color32::BLACK } else { crate::ui::theme::rgb(250, 251, 253) }).inner_margin(egui::Margin::same(if was { 0.0 } else { 6.0 }));
+        egui::CentralPanel::default().frame(frame).show(ctx, |ui| action = render_console(ui, state, &item, console_manager, true));
+        let now = full(console_manager);
+        if now != was {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(now));
+        }
+        if let Some(s) = console_manager.sessions.get_mut(key) {
+            if std::mem::take(&mut s.raise) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            }
+            if ctx.input(|i| i.viewport().close_requested()) {
+                s.undock(false, "");
+            }
+        }
+    });
+    action
+}
+
+pub fn render_console_tab(ui: &mut Ui, state: &ClusterState, selected: &SelectedItem, console_manager: &mut ConsoleManager) -> ConsoleAction {
+    render_console(ui, state, selected, console_manager, false)
+}
+
+/// `windowed`: drawn in the console's own window.
+fn render_console(
     ui: &mut Ui,
     state: &ClusterState,
     selected: &SelectedItem,
     console_manager: &mut ConsoleManager,
+    windowed: bool,
 ) -> ConsoleAction {
     let mut action = ConsoleAction::None;
 
@@ -370,7 +447,34 @@ pub fn render_console_tab(
                     .unwrap_or("Pool Host");
 
                 let saved_login = console_manager.rdp_logins.get(&state.vm_key(vm)).cloned();
+                let has_link = |p| console_manager.linked.contains(&(state.vm_key(vm), p));
+                let (ssh_linked, vnc_linked) = (has_link(crate::config::RemoteProtocol::Ssh), has_link(crate::config::RemoteProtocol::Vnc));
                 let session = console_manager.get_or_create(vm, host_name);
+
+                // Undocked: the tab only says where the console is
+                let same_pool = session.pool_uuid == state.pool.uuid;
+                if session.undocked && !windowed && same_pool {
+                    ui.vertical_centered(|ui| {
+                        ui.add_space(80.0);
+                        ui.label(RichText::new(format!("The console of '{}' is in its own window", vm.name_label)).size(16.0).color(crate::ui::theme::rgb(80, 92, 110)));
+                        ui.add_space(10.0);
+                        if ui.button("Show the window").clicked() {
+                            session.raise = true;
+                        }
+                        ui.add_space(4.0);
+                        if ui.button("Dock it here").clicked() {
+                            session.undock(false, "");
+                        }
+                    });
+                    return action;
+                }
+
+                // Alt+Shift+U: undock / dock
+                if (is_running || session.undocked) && ui.input_mut(|i| i.consume_key(egui::Modifiers::ALT | egui::Modifiers::SHIFT, Key::U)) {
+                    let on = !session.undocked;
+                    session.undock(on, &state.pool.uuid);
+                    ui.ctx().request_repaint();
+                }
 
                 // Update cursor blinking
                 let now = ui.input(|i| i.time);
@@ -498,7 +602,7 @@ pub fn render_console_tab(
                 // =========================================================================
                 // 1. ORIGINAL XCP-NG CENTER TOP CONSOLE TOOLBAR (matching picture-4.png!)
                 // =========================================================================
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
 
                     // DVD Drive ISO selector (e.g. "DVD Drive 1: < empty >")
@@ -552,14 +656,19 @@ pub fn render_console_tab(
 
                     // Undock (Alt+Shift+U)
                     let btn_undock = egui::Button::new(
-                        RichText::new(if session.undocked { "Dock" } else { "Undock (Alt+Shift+U)" }).size(12.0).color(crate::ui::theme::rgb(20, 30, 45)),
+                        RichText::new(if session.undocked { "Dock (Alt+Shift+U)" } else { "Undock (Alt+Shift+U)" }).size(12.0).color(crate::ui::theme::rgb(20, 30, 45)),
                     )
                     .fill(crate::ui::theme::rgb(238, 241, 246))
                     .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(205, 212, 222)))
                     .rounding(Rounding::same(3.0));
 
-                    if ui.add_enabled(is_running, btn_undock).clicked() {
-                        session.undocked = !session.undocked;
+                    if ui.add_enabled(is_running || session.undocked, btn_undock)
+                        .on_hover_text(if session.undocked { "Back to the Console tab (closing this window does the same)" } else { "Show this console in a window of its own" })
+                        .clicked()
+                    {
+                        let on = !session.undocked;
+                        session.undock(on, &state.pool.uuid);
+                        ui.ctx().request_repaint();
                     }
 
                     // Switch to Remote Desktop / Open SSH Console
@@ -605,7 +714,8 @@ pub fn render_console_tab(
                                 }
                             });
                         }
-                    } else {
+                    }
+                    if !is_windows || ssh_linked {
                         let btn_ssh = egui::Button::new(
                             RichText::new("Open SSH Console").size(12.0).color(crate::ui::theme::rgb(20, 30, 45)),
                         )
@@ -613,13 +723,24 @@ pub fn render_console_tab(
                         .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(205, 212, 222)))
                         .rounding(Rounding::same(3.0));
 
-                        let target_ip = if has_ip { vm.ip_address.clone() } else { "127.0.0.1".into() };
-                        if ui.add_enabled(is_running && has_ip, btn_ssh)
-                            .on_hover_text("Open terminal connection via SSH")
+                        let resp = ui.add_enabled(is_running && (has_ip || ssh_linked), btn_ssh)
+                            .on_hover_text("SSH session in the Remote tab, with the login saved there");
+                        if resp.clicked() {
+                            action = ConsoleAction::OpenRemote { vm: Box::new(vm.clone()), protocol: crate::config::RemoteProtocol::Ssh };
+                        }
+                        if ui.add_enabled(is_running && (has_ip || ssh_linked), egui::Button::new(RichText::new("System terminal").size(12.0)))
+                            .on_hover_text("ssh in the terminal of this PC (it asks for the password: the one saved in Remote is not passed on)")
                             .clicked()
                         {
-                            action = ConsoleAction::LaunchSsh(target_ip);
+                            action = ConsoleAction::SystemSsh(Box::new(vm.clone()));
                         }
+                    }
+                    if vnc_linked
+                        && ui.add_enabled(is_running, egui::Button::new(RichText::new("Open VNC").size(12.0)))
+                            .on_hover_text("VNC server of the guest, in the Remote tab, with the password saved there")
+                            .clicked()
+                    {
+                        action = ConsoleAction::OpenRemote { vm: Box::new(vm.clone()), protocol: crate::config::RemoteProtocol::Vnc };
                     }
 
                     // Fullscreen (Ctrl+Enter)
@@ -728,6 +849,7 @@ pub fn render_console_tab(
                     // Click outside the screen releases keyboard capture
                     session.is_focused = false;
                 }
+                crate::ui::hold_keyboard(ui, response.id, response.clicked() || response.drag_started(), &mut session.is_focused);
 
                 let painter = ui.painter().clone();
 
@@ -898,7 +1020,7 @@ pub fn render_console_tab(
                             if p.remember {
                                 action = ConsoleAction::SaveRdpLogin(login.clone());
                             } else if saved_login.is_some() {
-                                action = ConsoleAction::ForgetRdpLogin(vm.uuid.clone());
+                                action = ConsoleAction::ForgetRdpLogin(state.vm_key(vm));
                             }
                             session.rdp_login = Some(login);
                             session.rdp_session = None;
@@ -1361,6 +1483,7 @@ fn dom0_console_vm(host: &crate::model::HostRecord) -> Option<VmRecord> {
         is_template: false,
         is_default_template: false,
         ip_addresses: Vec::new(),
+        agent: Default::default(),
         console_url: host.dom0_console_url.clone(),
         console_protocol: if host.dom0_console_url == "pve:shell" { "pve".into() } else { "rfb".into() },
         ha_restart_priority: String::new(),
@@ -1424,5 +1547,43 @@ mod tests {
         assert_eq!(char_to_keysym('a'), 0x61);
         assert_eq!(char_to_keysym('à'), 0xE0);
         assert_eq!(char_to_keysym('€'), 0x0100_20AC);
+    }
+
+    #[test]
+    fn a_console_moves_to_its_window_and_back() {
+        use super::*;
+        let mut state = ClusterState::mock_cluster();
+        state.connected = false; // no real console session
+        let vm = state.vms.iter().find(|v| v.power_state == VmPowerState::Running).cloned().unwrap();
+        let sel = SelectedItem::Vm(vm.opaque_ref.clone());
+        let mut m = ConsoleManager::default();
+        let ctx = egui::Context::default();
+        let texts = |m: &mut ConsoleManager, key: Option<Key>| {
+            let modifiers = egui::Modifiers::ALT | egui::Modifiers::SHIFT;
+            let events = key.map(|key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }).into_iter().collect();
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 800.0))), events, ..Default::default() };
+            let out = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| render_console_tab(ui, &state, &sel, m));
+            });
+            out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().contains("in its own window")))
+        };
+        assert!(!texts(&mut m, None));
+        texts(&mut m, Some(Key::U));
+        assert_eq!(m.undocked(), [(vm.opaque_ref.clone(), state.pool.uuid.clone())]);
+        assert!(texts(&mut m, None), "the tab says where the console is");
+        // fullscreen of the window is not fullscreen of the main one
+        m.sessions.get_mut(&vm.opaque_ref).unwrap().fullscreen = true;
+        assert!(!m.fullscreen_active());
+        m.clear_fullscreen();
+        assert!(m.sessions[&vm.opaque_ref].fullscreen);
+        let _ = ctx.run(Default::default(), |ctx| {
+            console_window(ctx, &state, &vm.opaque_ref, &mut m);
+        });
+        assert_eq!(m.undocked().len(), 1);
+        // VM deleted: the window goes
+        let _ = ctx.run(Default::default(), |ctx| {
+            console_window(ctx, &ClusterState::empty("x"), &vm.opaque_ref, &mut m);
+        });
+        assert!(m.undocked().is_empty());
     }
 }

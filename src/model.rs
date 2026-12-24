@@ -26,8 +26,26 @@ impl std::fmt::Display for VmPowerState {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Agent of the virtualization inside a guest (XCP-ng guest tools, QEMU guest agent).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub enum GuestAgent {
+    /// Not known: VM not running, container, no answer yet
+    #[default]
+    Unknown,
+    /// Answering (version, if reported)
+    Running(String),
+    /// XCP-ng: the VM runs and reports no agent
+    Missing,
+    /// Proxmox: enabled in the VM options, but not answering
+    NoAnswer,
+    /// Proxmox: turned off in the VM options
+    Disabled,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct VmRecord {
+    #[serde(default)]
+    pub agent: GuestAgent,
     pub opaque_ref: String,
     pub uuid: String,
     pub name_label: String,
@@ -679,6 +697,7 @@ impl ClusterState {
                 is_template: false,
                 is_default_template: false,
                 ip_addresses: Vec::new(),
+                agent: Default::default(),
                 console_url: "https://192.0.2.101/console?uuid=a001-0001-0001-0001".into(),
                 console_protocol: "rfb".into(),
                 ha_restart_priority: String::new(),
@@ -706,6 +725,7 @@ impl ClusterState {
                 is_template: false,
                 is_default_template: false,
                 ip_addresses: Vec::new(),
+                agent: Default::default(),
                 console_url: "https://192.0.2.101/console?uuid=a002-0002-0002-0002".into(),
                 console_protocol: "rfb".into(),
                 ha_restart_priority: String::new(),
@@ -733,6 +753,7 @@ impl ClusterState {
                 is_template: false,
                 is_default_template: false,
                 ip_addresses: Vec::new(),
+                agent: Default::default(),
                 console_url: "https://192.0.2.102/console?uuid=a003-0003-0003-0003".into(),
                 console_protocol: "rfb".into(),
                 ha_restart_priority: String::new(),
@@ -760,6 +781,7 @@ impl ClusterState {
                 is_template: false,
                 is_default_template: false,
                 ip_addresses: Vec::new(),
+                agent: Default::default(),
                 console_url: "https://192.168.1.102/console?uuid=a004-0004-0004-0004".into(),
                 console_protocol: "rfb".into(),
                 ha_restart_priority: String::new(),
@@ -787,6 +809,7 @@ impl ClusterState {
                 is_template: false,
                 is_default_template: false,
                 ip_addresses: Vec::new(),
+                agent: Default::default(),
                 console_url: "https://192.168.1.102/console?uuid=a005-0005-0005-0005".into(),
                 console_protocol: "rfb".into(),
                 ha_restart_priority: String::new(),

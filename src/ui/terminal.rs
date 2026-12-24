@@ -107,6 +107,100 @@ fn paste_bytes(out: &mut Vec<u8>, t: &str, brackets: bool) {
     }
 }
 
+/// Text selected with the mouse. Lines count from the top of the scrollback, so the selection
+/// stays on its text while the view scrolls. Columns are borders between cells.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Selection {
+    anchor: (usize, u16),
+    head: (usize, u16),
+    /// Screen it was made on (vim, less... have their own)
+    alternate: bool,
+    /// Output seen when made: with the scrollback full, new output moves the lines
+    version: u64,
+}
+
+impl Selection {
+    fn ordered(&self) -> ((usize, u16), (usize, u16)) {
+        (self.anchor.min(self.head), self.anchor.max(self.head))
+    }
+    fn is_empty(&self) -> bool {
+        self.anchor == self.head
+    }
+    /// Columns selected on `line`.
+    fn columns(&self, line: usize, cols: u16) -> Option<(u16, u16)> {
+        let (a, b) = self.ordered();
+        if line < a.0 || line > b.0 {
+            return None;
+        }
+        let from = if line == a.0 { a.1.min(cols) } else { 0 };
+        let to = if line == b.0 { b.1.min(cols) } else { cols };
+        (from < to).then_some((from, to))
+    }
+}
+
+/// Show `line` (from the top of the scrollback) somewhere on the screen; returns its row.
+fn reveal(screen: &mut vt100::Screen, line: usize) -> u16 {
+    let len = screen.scrollback_len();
+    screen.set_scrollback(len.saturating_sub(line));
+    (line + screen.scrollback()).saturating_sub(len) as u16
+}
+
+/// Text of a selection: wrapped lines are joined, blanks at the end of a line dropped.
+fn selected_text(screen: &mut vt100::Screen, sel: &Selection) -> String {
+    let view = screen.scrollback();
+    let (rows, cols) = (screen.size().0.get(), screen.size().1.get());
+    let (a, b) = sel.ordered();
+    let last = b.0.min(screen.scrollback_len() + rows as usize - 1);
+    let mut out = String::new();
+    for line in a.0..=last {
+        let row = reveal(screen, line);
+        let mut text = String::new();
+        let (from, to) = sel.columns(line, cols).unwrap_or((0, 0));
+        for c in from..to {
+            let Some(cell) = screen.cell(row, c) else { break };
+            if !cell.is_wide_continuation() {
+                text.push_str(if cell.contents().is_empty() { " " } else { cell.contents() });
+            }
+        }
+        if line < last && screen.row_wrapped(row) {
+            out.push_str(&text);
+        } else {
+            out.push_str(text.trim_end());
+            if line < last {
+                out.push('\n');
+            }
+        }
+    }
+    screen.set_scrollback(view);
+    out
+}
+
+/// Word (path, address, option...) around a cell, for the double click.
+fn word_at(screen: &mut vt100::Screen, line: usize, col: u16) -> (u16, u16) {
+    let view = screen.scrollback();
+    let cols = screen.size().1.get();
+    let row = reveal(screen, line);
+    let part = |c: u16| screen.cell(row, c).is_some_and(|k| k.is_wide_continuation() || k.contents().chars().next().is_some_and(|ch| ch.is_alphanumeric() || "-_./:~@%+=#?&\\".contains(ch)));
+    let col = col.min(cols - 1);
+    let (mut from, mut to) = (col, col + 1);
+    if part(col) {
+        while from > 0 && part(from - 1) {
+            from -= 1;
+        }
+        while to < cols && part(to) {
+            to += 1;
+        }
+    }
+    screen.set_scrollback(view);
+    (from, to)
+}
+
+/// Size of a character cell.
+pub(crate) fn cell_size(ctx: &egui::Context) -> (f32, f32) {
+    let font = FontId::monospace(FONT_SIZE);
+    ctx.fonts(|f| (f.glyph_width(&font, 'M'), f.row_height(&font)))
+}
+
 pub fn draw_ssh(ui: &mut Ui, rect: Rect, resp: &egui::Response, s: &mut RemoteSession, fs_key: bool, _now: f64, action: &mut RemoteAction) {
     let SessionKind::Ssh(ssh) = &s.kind else { return };
     let ssh = ssh.clone();
@@ -126,7 +220,7 @@ pub fn draw_ssh(ui: &mut Ui, rect: Rect, resp: &egui::Response, s: &mut RemoteSe
     }
 
     let font = FontId::monospace(FONT_SIZE);
-    let (cw, ch) = ui.fonts(|f| (f.glyph_width(&font, 'M'), f.row_height(&font)));
+    let (cw, ch) = cell_size(ui.ctx());
     let inner = rect.shrink(4.0);
     let cols = ((inner.width() / cw).floor() as u16).max(10);
     let rows = ((inner.height() / ch).floor() as u16).max(2);
@@ -141,6 +235,64 @@ pub fn draw_ssh(ui: &mut Ui, rect: Rect, resp: &egui::Response, s: &mut RemoteSe
             let lines = (dy / ch).round() as i64;
             scroll = (scroll as i64 + lines).clamp(0, 100_000) as usize;
         }
+    }
+
+    // Mouse selection: drag, double click = word, triple click = line; copied when released
+    let sel_id = egui::Id::new(("ssh_selection", s.conn_id.as_str()));
+    let mut sel: Option<Selection> = ui.ctx().data(|d| d.get_temp(sel_id)).unwrap_or(None);
+    let mut copy: Option<String> = None;
+    let version = ssh.version.load(std::sync::atomic::Ordering::Relaxed);
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
+    }
+    if let Ok(mut p) = ssh.parser.lock() {
+        let screen = p.screen_mut();
+        screen.set_scrollback(scroll);
+        let (len, alternate) = (screen.scrollback_len(), screen.alternate_screen());
+        if sel.is_some_and(|x| x.alternate != alternate || (!alternate && len >= screen.scrollback_capacity() && x.version != version)) {
+            sel = None;
+        }
+        let dragging = resp.dragged_by(egui::PointerButton::Primary);
+        let (origin, pointer) = ui.input(|i| (i.pointer.press_origin(), i.pointer.interact_pos()));
+        if let (true, Some(q)) = (dragging, pointer) {
+            // Beyond the top or bottom edge the view scrolls
+            if q.y < inner.min.y {
+                screen.set_scrollback(scroll + 1);
+            } else if q.y > inner.max.y {
+                screen.set_scrollback(scroll.saturating_sub(1));
+            }
+        }
+        scroll = screen.scrollback();
+        let size = screen.size();
+        let line_at = |q: Pos2| len - scroll.min(len) + (((q.y - inner.min.y) / ch).floor().max(0.0) as usize).min(size.0.get() as usize - 1);
+        let border_at = |q: Pos2| (((q.x - inner.min.x) / cw).round().max(0.0) as u16).min(size.1.get());
+        if resp.drag_started_by(egui::PointerButton::Primary) {
+            sel = origin.map(|q| Selection { anchor: (line_at(q), border_at(q)), head: (line_at(q), border_at(q)), alternate, version });
+        } else if resp.triple_clicked() {
+            sel = pointer.map(|q| Selection { anchor: (line_at(q), 0), head: (line_at(q), size.1.get()), alternate, version });
+        } else if resp.double_clicked() {
+            sel = pointer.map(|q| {
+                let line = line_at(q);
+                let (from, to) = word_at(screen, line, ((q.x - inner.min.x) / cw).max(0.0) as u16);
+                Selection { anchor: (line, from), head: (line, to), alternate, version }
+            });
+        } else if resp.clicked() {
+            sel = None;
+        }
+        if let (true, Some(x), Some(q)) = (dragging, sel.as_mut(), pointer) {
+            x.head = (line_at(q), border_at(q));
+        }
+        if resp.drag_stopped_by(egui::PointerButton::Primary) || resp.double_clicked() || resp.triple_clicked() {
+            copy = sel.filter(|x| !x.is_empty()).map(|x| selected_text(screen, &x));
+        }
+        // Ctrl+Shift+C (Cmd+C on macOS); plain Ctrl+C is the interrupt
+        let copy_key = ui.input(|i| i.focused && (i.modifiers.shift || i.modifiers.mac_cmd) && i.events.contains(&egui::Event::Copy));
+        if s.focused && copy_key {
+            copy = sel.filter(|x| !x.is_empty()).map(|x| selected_text(screen, &x));
+        }
+    }
+    if let Some(t) = copy.filter(|t| !t.trim().is_empty()) {
+        ui.ctx().copy_text(t);
     }
 
     // Keyboard
@@ -164,8 +316,8 @@ pub fn draw_ssh(ui: &mut Ui, rect: Rect, resp: &egui::Response, s: &mut RemoteSe
                         }
                     }
                     // egui turns Ctrl+C / Ctrl+X into clipboard events: in a terminal they are signals
-                    egui::Event::Copy => out.push(0x03),
-                    egui::Event::Cut => out.push(0x18),
+                    egui::Event::Copy if !i.modifiers.shift && !i.modifiers.mac_cmd => out.push(0x03),
+                    egui::Event::Cut if !i.modifiers.shift && !i.modifiers.mac_cmd => out.push(0x18),
                     egui::Event::Paste(t) => paste_bytes(&mut out, t, paste_brackets),
                     _ => {}
                 }
@@ -181,6 +333,7 @@ pub fn draw_ssh(ui: &mut Ui, rect: Rect, resp: &egui::Response, s: &mut RemoteSe
     }
     if !out.is_empty() {
         scroll = 0;
+        sel = None;
         ssh.send(&out);
     }
 
@@ -227,6 +380,11 @@ pub fn draw_ssh(ui: &mut Ui, rect: Rect, resp: &egui::Response, s: &mut RemoteSe
                     painter.text(Pos2::new(x, y), egui::Align2::LEFT_TOP, text, font.clone(), fg);
                 }
             }
+            let line = (screen.scrollback_len() + r as usize).saturating_sub(scroll);
+            if let Some((from, to)) = sel.and_then(|x| x.columns(line, scols.get())) {
+                let min = Pos2::new(inner.min.x + from as f32 * cw, y);
+                painter.rect_filled(Rect::from_min_size(min, Vec2::new((to - from) as f32 * cw, ch)), 0.0, Color32::from_rgba_premultiplied(22, 54, 100, 110));
+            }
         }
         // Cursor (not while looking at the scrollback)
         if scroll == 0 && !screen.hide_cursor() {
@@ -244,7 +402,10 @@ pub fn draw_ssh(ui: &mut Ui, rect: Rect, resp: &egui::Response, s: &mut RemoteSe
         painter.rect_filled(b, 3.0, Color32::from_rgba_premultiplied(40, 40, 0, 220));
         painter.text(b.center(), egui::Align2::CENTER_CENTER, format!("scrollback -{} lines", scroll), FontId::proportional(11.0), Color32::from_rgb(255, 230, 150));
     }
-    ui.ctx().data_mut(|d| d.insert_temp(scroll_id, scroll));
+    ui.ctx().data_mut(|d| {
+        d.insert_temp(scroll_id, scroll);
+        d.insert_temp(sel_id, sel);
+    });
     if !s.focused {
         crate::ui::remote::focus_banner(&painter, rect);
     }
@@ -264,6 +425,27 @@ mod tests {
         assert_eq!(key_bytes(Key::C, egui::Modifiers::CTRL, false).unwrap(), vec![3]);
         assert_eq!(key_bytes(Key::Delete, none, false).unwrap(), b"\x1b[3~");
         assert!(key_bytes(Key::A, none, false).is_none());
+    }
+
+    #[test]
+    fn selection_reads_scrollback_and_wrapped_lines() {
+        let nz = |n| std::num::NonZeroU16::new(n).unwrap();
+        let mut p = vt100::Parser::new(nz(3), nz(10), 100);
+        p.process(b"one\r\ntwo\r\n/etc/host s\r\n0123456789abc\r\nend");
+        let screen = p.screen_mut();
+        let len = screen.scrollback_len();
+        assert_eq!(len, 4);
+        let sel = |a, b| Selection { anchor: a, head: b, alternate: false, version: 0 };
+        // backwards works too; lines above the view, the view is left as it was
+        assert_eq!(selected_text(screen, &sel((1, 3), (0, 1))), "ne\ntwo");
+        assert_eq!(screen.scrollback(), 0);
+        // "/etc/host s" and "0123456789abc" are wrapped at 10 columns
+        assert_eq!(selected_text(screen, &sel((2, 0), (3, 10))), "/etc/host s");
+        assert_eq!(selected_text(screen, &sel((4, 5), (99, 10))), "56789abc\nend");
+        assert_eq!(word_at(screen, 2, 3), (0, 9));
+        assert_eq!(word_at(screen, 6, 7), (7, 8), "blank");
+        assert_eq!(sel((1, 2), (3, 4)).columns(2, 10), Some((0, 10)));
+        assert_eq!(sel((1, 2), (3, 4)).columns(4, 10), None);
     }
 
     #[test]

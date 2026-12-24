@@ -191,7 +191,7 @@ pub struct GuestIface {
     pub ips: Vec<String>,
 }
 
-fn usable_ip(ip: &str) -> bool {
+pub(crate) fn usable_ip(ip: &str) -> bool {
     !(ip.is_empty() || ip.starts_with("127.") || ip == "::1" || ip.starts_with("169.254.") || ip.to_ascii_lowercase().starts_with("fe80:"))
 }
 
@@ -369,6 +369,7 @@ pub fn build(inp: &Inputs) -> Records {
             is_template: u(g, "template") == 1,
             is_default_template: false,
             ip_addresses: Vec::new(),
+            agent: Default::default(),
             console_url: String::new(),
             console_protocol: "pve".into(),
             ha_restart_priority: String::new(),

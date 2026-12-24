@@ -2463,46 +2463,22 @@ fn try_fetch_and_dispatch(
 
     // 3b. VM GUEST METRICS (IP and OS name)
     *req_counter += 1;
-    let mut vm_guest_metrics_map: std::collections::HashMap<String, (String, String, Vec<String>)> = std::collections::HashMap::new();
+    // Addresses of each guest, with the number of their network card
+    let mut guest_nics: std::collections::HashMap<String, Vec<(String, String)>> = std::collections::HashMap::new();
+    let mut vm_nics: std::collections::HashMap<String, Vec<(String, String)>> = std::collections::HashMap::new();
+    let mut vm_guest_metrics_map: std::collections::HashMap<String, (String, String, Vec<String>, String)> = std::collections::HashMap::new();
     if let Ok(serde_json::Value::Object(map)) = execute_call(base_url, "VM_guest_metrics.get_all_records", vec![sess_val.clone()], *req_counter) {
         for (gm_ref, gm_val) in map {
-            let mut ip = String::new();
-            let mut all_ips: Vec<String> = Vec::new();
-            if let Some(networks) = gm_val.get("networks").and_then(|n| n.as_object()) {
-                // Every address, NIC order: "0/ip", "0/ipv4/0", "1/ip", ...
-                let mut keyed: Vec<(&String, String)> = networks
-                    .iter()
-                    .filter(|(k, _)| k.ends_with("/ip") || k.contains("/ipv4/"))
-                    .map(|(k, v)| (k, parse_str(Some(v), "")))
-                    .filter(|(_, v)| !v.is_empty())
-                    .collect();
-                keyed.sort_by(|a, b| a.0.cmp(b.0));
-                for (_, v) in keyed {
-                    if !all_ips.contains(&v) {
-                        all_ips.push(v);
-                    }
-                }
-                if let Some(ip_val) = networks.get("0/ip") {
-                    ip = parse_str(Some(ip_val), "");
-                } else if let Some(ip_val) = networks.get("0/ipv4/0") {
-                    ip = parse_str(Some(ip_val), "");
-                } else {
-                    for (k, v) in networks {
-                        if k.ends_with("/ip") || k.contains("ipv4") {
-                            ip = parse_str(Some(v), "");
-                            if !ip.is_empty() {
-                                break;
-                            }
-                        }
-                    }
-                }
-            }
+            let nics = guest_addresses(gm_val.get("networks"));
+            let all_ips: Vec<String> = nics.iter().map(|(_, a)| a.clone()).collect();
+            let ip = main_address(&all_ips);
             let os_name = if let Some(os) = gm_val.get("os_version").and_then(|o| o.as_object()) {
                 parse_str(os.get("name"), "")
             } else {
                 String::new()
             };
-            vm_guest_metrics_map.insert(gm_ref, (ip, os_name, all_ips));
+            guest_nics.insert(gm_ref.clone(), nics);
+            vm_guest_metrics_map.insert(gm_ref, (ip, os_name, all_ips, agent_version(&gm_val)));
         }
     }
 
@@ -2608,7 +2584,10 @@ fn try_fetch_and_dispatch(
                     || v_val.get("other_config").and_then(|o| o.get("default_template")).and_then(|d| d.as_str()) == Some("true"));
 
             let guest_metrics_ref = parse_str(v_val.get("guest_metrics"), "");
-            let (real_ip, real_os, real_ips) = vm_guest_metrics_map.get(&guest_metrics_ref).cloned().unwrap_or_default();
+            if let Some(n) = guest_nics.remove(&guest_metrics_ref) {
+                vm_nics.insert(v_ref.clone(), n);
+            }
+            let (real_ip, real_os, real_ips, agent_ver) = vm_guest_metrics_map.get(&guest_metrics_ref).cloned().unwrap_or_default();
             let mut detected_os = real_os;
 
             // If guest metrics didn't provide OS name (e.g. guest tools not installed/running yet),
@@ -2673,6 +2652,11 @@ fn try_fetch_and_dispatch(
                 os_name,
                 ip_address: real_ip,
                 ip_addresses: real_ips,
+                agent: match (power_state == crate::model::VmPowerState::Running, agent_ver.is_empty()) {
+                    (false, _) => crate::model::GuestAgent::Unknown,
+                    (true, true) => crate::model::GuestAgent::Missing,
+                    (true, false) => crate::model::GuestAgent::Running(agent_ver),
+                },
                 host_ref,
                 // Filled in below from the VM's disks (VBD -> VDI virtual size)
                 disk_size_bytes: 0,
@@ -2817,10 +2801,11 @@ fn try_fetch_and_dispatch(
             let vm_ref = parse_str(v_val.get("VM"), "");
             let network_ref = parse_str(v_val.get("network"), "");
 
-            // Look up guest IP if VM is found
-            let ip_address = vms.iter().find(|vm| vm.opaque_ref == vm_ref)
-                .map(|vm| vm.ip_address.clone())
-                .unwrap_or_else(|| "".into());
+            // Addresses the guest reports on this network card
+            let ip_address = vm_nics
+                .get(&vm_ref)
+                .map(|n| n.iter().filter(|(d, _)| *d == device).map(|(_, a)| a.as_str()).collect::<Vec<_>>().join(", "))
+                .unwrap_or_default();
 
             vifs.push(crate::model::VifRecord {
                 opaque_ref: v_ref,
@@ -3780,5 +3765,72 @@ mod tests {
             XenCallError::AuthFailed(_) => (),
             other => panic!("Expected AuthFailed, got {:?}", other),
         }
+    }
+}
+
+/// `networks` of a VM_guest_metrics record ("0/ip", "0/ipv4/0", "1/ipv6/0", ...) as (card number,
+/// address), in card order, IPv4 first. Cards with no address are reported as empty strings.
+fn guest_addresses(networks: Option<&serde_json::Value>) -> Vec<(String, String)> {
+    let Some(map) = networks.and_then(|n| n.as_object()) else { return Vec::new() };
+    let mut found: Vec<(u32, bool, &String, String)> = map
+        .iter()
+        .filter_map(|(k, v)| {
+            let (card, kind) = k.split_once('/')?;
+            let addr = v.as_str()?.split('/').next()?.trim().to_string();
+            let known = kind == "ip" || kind.starts_with("ipv4") || kind.starts_with("ipv6");
+            (known && crate::pve::map::usable_ip(&addr) && addr != "0.0.0.0").then(|| (card.parse().unwrap_or(u32::MAX), addr.contains(':'), k, addr))
+        })
+        .collect();
+    found.sort();
+    let mut out: Vec<(String, String)> = Vec::new();
+    for (_, _, k, addr) in found {
+        let card = k.split('/').next().unwrap_or("").to_string();
+        if !out.iter().any(|(c, a)| *c == card && *a == addr) {
+            out.push((card, addr));
+        }
+    }
+    out
+}
+
+/// The address shown for the VM: the first IPv4, else the first IPv6.
+fn main_address(all: &[String]) -> String {
+    all.iter().find(|a| a.contains('.')).or(all.first()).cloned().unwrap_or_default()
+}
+
+/// Version of the management agent in a VM_guest_metrics record ("" = not installed): the kernel
+/// drivers alone leave `PV_drivers_version` empty.
+fn agent_version(gm: &serde_json::Value) -> String {
+    let v = |k: &str| gm.get("PV_drivers_version").map(|m| parse_str(m.get(k), "")).unwrap_or_default();
+    let parts: Vec<String> = ["major", "minor", "micro"].iter().map(|k| v(k)).filter(|s| !s.is_empty()).collect();
+    match v("build") {
+        b if !parts.is_empty() && !b.is_empty() => format!("{}-{}", parts.join("."), b),
+        _ => parts.join("."),
+    }
+}
+
+#[cfg(test)]
+mod agent_tests {
+    #[test]
+    fn agent_version_from_guest_metrics() {
+        let gm = |v: serde_json::Value| super::agent_version(&serde_json::json!({ "PV_drivers_version": v, "PV_drivers_detected": true }));
+        assert_eq!(gm(serde_json::json!({"major": "8", "minor": "4", "micro": "0", "build": "1"})), "8.4.0-1");
+        assert_eq!(gm(serde_json::json!({"major": "7", "minor": "20", "micro": "0"})), "7.20.0");
+        assert_eq!(gm(serde_json::json!({})), "", "drivers without the agent");
+    }
+
+    #[test]
+    fn addresses_from_any_card() {
+        let read = |v: serde_json::Value| super::guest_addresses(Some(&v));
+        let pair = |c: &str, a: &str| (c.to_string(), a.to_string());
+        // first card without address: the second one counts
+        let v = read(serde_json::json!({"0/ip": "", "0/ipv4/0": "", "0/ipv6/0": "fe80::1", "1/ip": "192.0.2.7", "1/ipv4/0": "192.0.2.7"}));
+        assert_eq!(v, vec![pair("1", "192.0.2.7")]);
+        // no DHCP answer on the first card
+        assert_eq!(read(serde_json::json!({"0/ip": "169.254.3.4", "10/ip": "192.0.2.10", "2/ip": "192.0.2.2"})), vec![pair("2", "192.0.2.2"), pair("10", "192.0.2.10")]);
+        // IPv6 only, and IPv4 preferred
+        let all = |v: serde_json::Value| read(v).into_iter().map(|(_, a)| a).collect::<Vec<_>>();
+        assert_eq!(super::main_address(&all(serde_json::json!({"0/ipv6/0": "2001:db8::5"}))), "2001:db8::5");
+        assert_eq!(super::main_address(&all(serde_json::json!({"0/ipv6/0": "2001:db8::5", "1/ip": "192.0.2.9"}))), "192.0.2.9");
+        assert!(read(serde_json::json!({})).is_empty());
     }
 }

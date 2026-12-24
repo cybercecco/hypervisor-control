@@ -93,6 +93,7 @@ struct Slow {
     vm_configs: HashMap<String, Value>,
     snapshots: HashMap<String, Value>,
     guest_net: HashMap<String, Vec<map::GuestIface>>,
+    agents: HashMap<String, crate::model::GuestAgent>,
     extra: Extra,
 }
 
@@ -282,6 +283,7 @@ fn refresh(ctx: &Ctx, login_host: &str, slow: &mut Slow) -> Result<(), String> {
         let mut cfgs = HashMap::new();
         let mut snaps = HashMap::new();
         let mut guest_net = HashMap::new();
+        let mut agents = HashMap::new();
         for g in &list {
             let kind = sv(g, "type");
             if kind != "qemu" && kind != "lxc" {
@@ -291,10 +293,17 @@ fn refresh(ctx: &Ctx, login_host: &str, slow: &mut Slow) -> Result<(), String> {
             let running = sv(g, "status") == "running";
             if let Ok(c) = api.get(&format!("/nodes/{}/{}/{}/config", enc(&node), kind, vmid)) {
                 // Runtime addresses: QEMU guest agent (only if enabled) or the container's interfaces
-                if running && kind == "qemu" && agent_enabled(&c) {
-                    if let Ok(v) = api.get(&format!("/nodes/{}/qemu/{}/agent/network-get-interfaces", enc(&node), vmid)) {
+                if running && kind == "qemu" {
+                    use crate::model::GuestAgent;
+                    let agent = if !agent_enabled(&c) {
+                        GuestAgent::Disabled
+                    } else if let Ok(v) = api.get(&format!("/nodes/{}/qemu/{}/agent/network-get-interfaces", enc(&node), vmid)) {
                         guest_net.insert(map::vm_ref(&kind, vmid), map::parse_agent_ifaces(&v));
-                    }
+                        GuestAgent::Running(String::new())
+                    } else {
+                        GuestAgent::NoAnswer
+                    };
+                    agents.insert(map::vm_ref(&kind, vmid), agent);
                 }
                 cfgs.insert(map::vm_ref(&kind, vmid), c);
             }
@@ -312,10 +321,11 @@ fn refresh(ctx: &Ctx, login_host: &str, slow: &mut Slow) -> Result<(), String> {
         slow.vm_configs = cfgs;
         slow.snapshots = snaps;
         slow.guest_net = guest_net;
+        slow.agents = agents;
         slow.extra = fetch_extra(api, &list);
     }
 
-    let r = map::build(&map::Inputs {
+    let mut r = map::build(&map::Inputs {
         login_host,
         cluster_status: &cluster_status,
         resources: &resources,
@@ -327,6 +337,9 @@ fn refresh(ctx: &Ctx, login_host: &str, slow: &mut Slow) -> Result<(), String> {
         snapshots: &slow.snapshots,
         guest_net: &slow.guest_net,
     });
+    for vm in r.vms.iter_mut().filter(|v| v.power_state == crate::model::VmPowerState::Running) {
+        vm.agent = slow.agents.get(&vm.opaque_ref).cloned().unwrap_or_default();
+    }
     let _ = ctx.events.send(XenEvent::RecordsUpdated {
         pool: r.pool,
         hosts: r.hosts,

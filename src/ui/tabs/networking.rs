@@ -581,7 +581,7 @@ fn render_vm_networking(
                         // IP Address
                         let ip_display = if !vif.ip_address.is_empty() {
                             vif.ip_address.as_str()
-                        } else if !vm.ip_address.is_empty() {
+                        } else if vm_vifs.len() == 1 && !vm.ip_address.is_empty() {
                             vm.ip_address.as_str()
                         } else {
                             "DHCP / Unknown"

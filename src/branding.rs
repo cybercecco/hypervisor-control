@@ -24,6 +24,20 @@ fn decode(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
     Some((w, h, img.into_raw()))
 }
 
+/// Window of a session or console detached from the main one.
+pub fn session_window(title: &str) -> egui::ViewportBuilder {
+    static ICON: std::sync::OnceLock<Option<std::sync::Arc<egui::IconData>>> = std::sync::OnceLock::new();
+    let b = egui::ViewportBuilder::default()
+        .with_app_id("inxpire-xcp-control")
+        .with_title(format!("{} - inXpire Hypervisor Control", title))
+        .with_inner_size([1100.0, 740.0])
+        .with_min_inner_size([480.0, 320.0]);
+    match ICON.get_or_init(|| window_icon().map(std::sync::Arc::new)) {
+        Some(icon) => b.with_icon(icon.clone()),
+        None => b,
+    }
+}
+
 /// Window / taskbar / dock icon.
 pub fn window_icon() -> Option<egui::IconData> {
     decode(ICON_256).map(|(width, height, rgba)| egui::IconData { rgba, width, height })

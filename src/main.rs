@@ -183,7 +183,57 @@ fn main() {
             app.app_config.remotes = vec![config::RemoteConnection { id: "demo".into(), name: "DEMO-DC01".into(), host: "127.0.0.1".into(), port: 9, customer: "ACME".into(), ..Default::default() }];
             app.remote.filter = text;
             app.remote.connect(&app.app_config.remotes[0].clone());
+            if std::env::var("IHC_DETACH_DEMO").is_ok() {
+                app.remote.detach("demo");
+            }
         }
+    }
+    // Debug screenshot runs: "Add to Remote" of a demo VM (IHC_ADD_REMOTE_DEMO=1; =noip: address unknown)
+    #[cfg(debug_assertions)]
+    if let (true, Ok(mode)) = (app.screenshot_path.is_some(), std::env::var("IHC_ADD_REMOTE_DEMO")) {
+        app.state = ClusterState::mock_cluster();
+        app.add_server_dialog.is_open = false;
+        let mut vm = app.state.vms.iter().find(|v| v.power_state == VmPowerState::Running).cloned().unwrap();
+        if mode == "noip" {
+            vm.ip_address.clear();
+            vm.ip_addresses.clear();
+        }
+        app.selected = SelectedItem::Vm(vm.opaque_ref.clone());
+        app.active_tab = DetailTab::General;
+        app.app_config.remote_folders = vec!["ACME/Servers".into()];
+        let c = app.remote_for_vm(&vm, None);
+        app.app_config.remotes = vec![config::RemoteConnection { id: "demo".into(), name: "DEMO".into(), host: c.host.clone(), protocol: c.protocol, customer: "ACME".into(), ..Default::default() }];
+        app.remote.editor = Some(ui::remote::Editor::for_vm(c, false));
+    }
+    // Debug screenshot runs: a demo console in its own window (IHC_UNDOCK_DEMO=1)
+    #[cfg(debug_assertions)]
+    if app.screenshot_path.is_some() && std::env::var("IHC_UNDOCK_DEMO").is_ok() {
+        app.state = ClusterState::mock_cluster();
+        app.state.connected = false;
+        app.add_server_dialog.is_open = false;
+        let vm = app.state.vms.iter().find(|v| v.power_state == VmPowerState::Running).cloned().unwrap();
+        let s = app.console_manager.get_or_create(&vm, "");
+        s.undock(true, &app.state.pool.uuid);
+        app.selected = SelectedItem::Vm(vm.opaque_ref);
+        app.active_tab = DetailTab::Console;
+    }
+    // Debug screenshot runs: guest agent missing (IHC_AGENT_DEMO=1; =windows: a Windows VM; =old: agent to update)
+    #[cfg(debug_assertions)]
+    if let (true, Ok(mode)) = (app.screenshot_path.is_some(), std::env::var("IHC_AGENT_DEMO")) {
+        app.state = ClusterState::mock_cluster();
+        app.add_server_dialog.is_open = false;
+        let win = mode == "windows";
+        let i = app.state.vms.iter().position(|v| v.power_state == VmPowerState::Running && ui::dialogs::guest_agent::is_windows(v) == win).unwrap();
+        app.state.vms[i].agent = if mode == "old" { model::GuestAgent::Running("7.4.50-1".into()) } else { model::GuestAgent::Missing };
+        if mode == "old" {
+            app.state.vms[i].ip_address.clear();
+        }
+        app.state.vms[i].uptime_seconds = 9000;
+        let vm = app.state.vms[i].clone();
+        app.app_config.remotes = vec![config::RemoteConnection { username: "admin".into(), password: "x".into(), ..app.remote_for_vm(&vm, Some(config::RemoteProtocol::Ssh)) }];
+        app.guest_agent.open(app.active_slot_id, &app.state, &vm);
+        app.selected = SelectedItem::Vm(vm.opaque_ref);
+        app.active_tab = DetailTab::General;
     }
     // Debug screenshot runs: a VM being started (IHC_POWER_DEMO=1) or whose start failed (=failed)
     #[cfg(debug_assertions)]
@@ -274,6 +324,7 @@ struct XcpCenterApp {
     trust_dialog: TrustCertDialog,
     pve_create: ui::dialogs::pve_create::PveCreateDialog,
     pve_ha: ui::dialogs::pve_ha::PveHaDialog,
+    guest_agent: ui::dialogs::guest_agent::GuestAgentDialog,
     pve_backups: ui::tabs::backups::PveBackupsUi,
     pve_files: ui::dialogs::pve_files::PveFilesDialog,
     pve_admin: ui::dialogs::pve_admin::PveAdminDialog,
@@ -377,6 +428,7 @@ impl XcpCenterApp {
             trust_dialog: TrustCertDialog::default(),
             pve_create: Default::default(),
             pve_ha: Default::default(),
+            guest_agent: Default::default(),
             pve_backups: Default::default(),
             pve_files: Default::default(),
             pve_admin: Default::default(),
@@ -714,18 +766,21 @@ impl XcpCenterApp {
             self.state.push_event(&now, "INFO", "remote", format!("'{}' is already in Remote: {}", vm.name_label, r.path_label()));
             return;
         }
-        let Some(c) = self.remote_for_vm(&vm) else {
-            self.state.push_event(&now, "ERROR", "remote", format!("'{}' has no IP address from the guest tools: add it to Remote by hand", vm.name_label));
-            return;
-        };
-        let (label, proto) = (c.path_label(), c.protocol);
-        self.remote.selected = Some(c.id.clone());
-        self.app_config.remotes.push(c);
-        match self.save_config() {
-            Ok(_) => self.state.push_event(&now, "SUCCESS", "remote", format!("'{}' added to Remote: {} ({})", vm.name_label, label, proto.label())),
-            Err(e) => self.state.push_event(&now, "ERROR", "remote", format!("Remote connection not saved: {}", e)),
+        // The window asks where to put it (and the address, when the guest tools do not tell it)
+        self.remote.editor = Some(ui::remote::Editor::for_vm(self.remote_for_vm(&vm, None), false));
+    }
+
+    /// Console "Open SSH Console" / "Open VNC": the VM's connection in the Remote tab, with the
+    /// login saved there; the first time a window asks for the login and the folder.
+    fn open_vm_in_remote(&mut self, vm: &model::VmRecord, protocol: config::RemoteProtocol) {
+        let key = self.state.vm_key(vm);
+        match self.app_config.remotes.iter().find(|r| r.vm_uuid == key && r.protocol == protocol).cloned() {
+            Some(c) => {
+                self.left_mode = LeftMode::Remote;
+                self.remote.connect(&c);
+            }
+            None => self.remote.editor = Some(ui::remote::Editor::for_vm(self.remote_for_vm(vm, Some(protocol)), true)),
         }
-        self.refresh_rdp_logins();
     }
 
     /// Pool / cluster General tab: every VM not yet in Remote, saved once.
@@ -737,15 +792,15 @@ impl XcpCenterApp {
             if self.app_config.remotes.iter().any(|r| r.vm_uuid == self.state.vm_key(vm)) {
                 continue;
             }
-            match self.remote_for_vm(vm) {
-                Some(mut c) => {
-                    // unique ids inside one loop
-                    c.id = format!("{}_{}", c.id, added);
-                    self.app_config.remotes.push(c);
-                    added += 1;
-                }
-                None => no_ip.push(vm.name_label.clone()),
+            let mut c = self.remote_for_vm(vm, None);
+            if c.host.is_empty() {
+                no_ip.push(vm.name_label.clone());
+                continue;
             }
+            // unique ids inside one loop
+            c.id = format!("{}_{}", c.id, added);
+            self.app_config.remotes.push(c);
+            added += 1;
         }
         if added > 0 {
             match self.save_config() {
@@ -761,17 +816,17 @@ impl XcpCenterApp {
         }
     }
 
-    /// The Remote connection a VM becomes (None: no usable IP).
-    fn remote_for_vm(&self, vm: &model::VmRecord) -> Option<config::RemoteConnection> {
+    /// The Remote connection a VM becomes (empty host: no usable IP); RDP for Windows, else SSH.
+    fn remote_for_vm(&self, vm: &model::VmRecord, protocol: Option<config::RemoteProtocol>) -> config::RemoteConnection {
         let ip = vm
             .ip_addresses
             .iter()
             .cloned()
             .chain(vm.ip_address.split([',', ' ', ';']).map(|s| s.trim().to_string()))
             .find(|s| !s.is_empty() && s != "---" && net::is_safe_host(s));
-        let host = ip?;
+        let host = ip.unwrap_or_default();
         let windows = vm.os_name.to_lowercase().contains("windows") || vm.name_label.to_lowercase().contains("win");
-        let protocol = if windows { config::RemoteProtocol::Rdp } else { config::RemoteProtocol::Ssh };
+        let protocol = protocol.unwrap_or(if windows { config::RemoteProtocol::Rdp } else { config::RemoteProtocol::Ssh });
         let mut c = config::RemoteConnection {
             id: format!("rm_{:x}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)),
             name: vm.name_label.clone(),
@@ -783,12 +838,12 @@ impl XcpCenterApp {
             vm_uuid: self.state.vm_key(vm),
             ..Default::default()
         };
-        if let Some(l) = self.console_manager.rdp_logins.get(&self.state.vm_key(vm)).filter(|_| windows) {
+        if let Some(l) = self.console_manager.rdp_logins.get(&self.state.vm_key(vm)).filter(|_| protocol == config::RemoteProtocol::Rdp) {
             c.username = l.username.clone();
             c.domain = l.domain.clone();
             c.password = l.password.clone();
         }
-        Some(c)
+        c
     }
 
     /// Remote Desktop logins known for VMs: the console's own, plus those of
@@ -809,13 +864,14 @@ impl XcpCenterApp {
         for r in self.app_config.remotes.iter_mut().filter(|r| model::is_ambiguous_vm_key(&r.vm_uuid)) {
             r.vm_uuid.clear();
         }
-        let mut m: std::collections::HashMap<String, config::RdpLogin> = std::collections::HashMap::new();
-        for r in self.app_config.remotes.iter().filter(|r| !r.vm_uuid.is_empty() && r.protocol == config::RemoteProtocol::Rdp && !r.username.is_empty()) {
-            m.insert(r.vm_uuid.clone(), config::RdpLogin { vm_uuid: r.vm_uuid.clone(), username: r.username.clone(), domain: r.domain.clone(), password: r.password.clone() });
+        let m = config::shared_rdp_logins(&self.app_config.rdp_logins, &self.app_config.remotes, &self.app_config.remote_creds);
+        // A login changed in Remote replaces the one a console used so far
+        for c in self.console_manager.sessions.values_mut() {
+            if c.rdp_login.as_ref().is_some_and(|l| m.get(&l.vm_uuid).is_some_and(|new| self.console_manager.rdp_logins.get(&l.vm_uuid) != Some(new))) {
+                c.rdp_login = None;
+            }
         }
-        for l in &self.app_config.rdp_logins {
-            m.insert(l.vm_uuid.clone(), l.clone());
-        }
+        self.console_manager.linked = self.app_config.remotes.iter().filter(|r| !r.vm_uuid.is_empty()).map(|r| (r.vm_uuid.clone(), r.protocol)).collect();
         self.console_manager.rdp_logins = m;
     }
 
@@ -827,6 +883,7 @@ impl XcpCenterApp {
             A::None => {}
             A::Save(c) => {
                 let title = c.title().to_string();
+                let connect = self.remote.connect_after.take().filter(|id| *id == c.id).map(|_| c.clone());
                 if !c.vm_uuid.is_empty() && c.protocol == config::RemoteProtocol::Rdp {
                     // Same login for the VM console
                     self.app_config.rdp_logins.retain(|l| l.vm_uuid != c.vm_uuid);
@@ -843,6 +900,11 @@ impl XcpCenterApp {
                     Err(e) => self.state.push_event(&now, "ERROR", "remote", format!("Remote connection not saved: {}", e)),
                 }
                 self.refresh_rdp_logins();
+                if let Some(c) = connect {
+                    self.left_mode = LeftMode::Remote;
+                    self.remote.creds = self.app_config.remote_creds.clone();
+                    self.remote.connect(&c);
+                }
             }
             A::Delete(id) => {
                 self.remote.close(&id);
@@ -861,6 +923,7 @@ impl XcpCenterApp {
                 self.app_config.remotes = remotes;
                 self.app_config.remote_folders = folders;
                 self.app_config.remote_creds = creds;
+                self.refresh_rdp_logins();
                 match self.save_config() {
                     Ok(_) => self.state.push_event(&now, "INFO", "remote", what),
                     Err(e) => self.state.push_event(&now, "ERROR", "remote", format!("Remote tree not saved: {}", e)),
@@ -870,12 +933,17 @@ impl XcpCenterApp {
                 self.app_config.remote_creds.retain(|c| c.folder != path);
                 let n = creds.len();
                 self.app_config.remote_creds.extend(creds);
+                self.refresh_rdp_logins();
                 let what = if n == 0 { format!("Credentials of folder '{}' removed", path) } else { format!("Credentials of folder '{}' saved ({} protocol(s))", path, n) };
                 match self.save_config() {
                     Ok(_) => self.state.push_event(&now, "INFO", "remote", what),
                     Err(e) => self.state.push_event(&now, "ERROR", "remote", format!("Folder credentials not saved: {}", e)),
                 }
             }
+            A::SystemSsh(c) => match launch::ssh(c.username.trim(), c.host.trim(), c.port()) {
+                Ok(()) => self.state.push_event(&now, "INFO", "SSH.launch", format!("ssh to {}@{} opened in the system terminal", c.username, c.host)),
+                Err(e) => self.state.push_event(&now, "ERROR", "SSH.launch", e),
+            },
             A::TrustCert { key, fingerprint } => {
                 self.remote.fullscreen = false;
                 self.trust_dialog.open(REMOTE_TRUST_SLOT, key, fingerprint);
@@ -884,6 +952,81 @@ impl XcpCenterApp {
     }
 
     /// Act on what the console tab asked for (normal layout and fullscreen).
+    /// "Install the guest agent" window, on the pool of its VM.
+    fn guest_agent_window(&mut self, ctx: &egui::Context) {
+        use ui::dialogs::guest_agent::AgentAction as A;
+        let Some(slot) = self.guest_agent.slot() else { return };
+        let empty = ClusterState::empty("");
+        let act = {
+            let state = if slot == self.active_slot_id { &self.state } else { self.other_slots.iter().find(|s| s.id == slot).map(|s| &s.state).unwrap_or(&empty) };
+            ui::dialogs::guest_agent::render(ctx, &mut self.guest_agent, state, &self.app_config.remotes, &self.app_config.remote_creds)
+        };
+        let now = chrono_now_string();
+        let send = |app: &Self, slot: u64, cmd: XenCommand| {
+            if slot == app.active_slot_id {
+                app.xen_client.send(cmd);
+            } else if let Some(s) = app.other_slots.iter().find(|s| s.id == slot) {
+                s.client.send(cmd);
+            }
+        };
+        match act {
+            A::None => {}
+            A::AddSsh(vm) => {
+                let active = self.active_slot_id;
+                self.activate_slot(slot);
+                let c = self.remote_for_vm(&vm, Some(config::RemoteProtocol::Ssh));
+                self.activate_slot(active);
+                self.remote.editor = Some(ui::remote::Editor::for_vm(c, false));
+            }
+            A::TrustHost { key, fingerprint } => self.trust_dialog.open(REMOTE_TRUST_SLOT, key, fingerprint),
+            A::EnableOption { slot, vm_ref } => {
+                let node = self.slot_state(slot).and_then(|s| s.vms.iter().find(|v| v.opaque_ref == vm_ref)).and_then(|v| v.host_ref.strip_prefix("pve:node:")).map(String::from);
+                let vmid = vm_ref.strip_prefix("pve:qemu:").and_then(|n| n.parse::<u64>().ok());
+                match (node, vmid) {
+                    (Some(node), Some(vmid)) => send(self, slot, XenCommand::PveCall(pve::guest::enable_agent(&node, vmid))),
+                    _ => self.state.push_event(&now, "ERROR", "guest.agent", "Cannot turn on the guest agent option: VM not found".into()),
+                }
+            }
+            A::InsertIso { slot, vbd_ref, vdi_ref } => send(self, slot, XenCommand::VbdInsert { vbd_ref, vdi_ref }),
+            A::EjectIso { slot, vbd_ref } => send(self, slot, XenCommand::VbdEject { vbd_ref }),
+            A::OpenUrl(url) => {
+                if let Err(e) = launch::open_url(url) {
+                    self.state.push_event(&now, "ERROR", "guest.agent", e);
+                }
+            }
+            A::OpenConsole { slot, vm_ref } => {
+                self.activate_slot(slot);
+                self.selected = SelectedItem::Vm(vm_ref);
+                self.left_mode = LeftMode::Hypervisor;
+                self.active_tab = DetailTab::Console;
+            }
+            A::Finished { vm, result } => {
+                match result {
+                    Ok(s) => self.state.push_event(&now, "SUCCESS", "guest.agent", format!("{}: {}", vm, s)),
+                    Err(e) => self.state.push_event(&now, "ERROR", "guest.agent", format!("{}: {}", vm, e)),
+                }
+                send(self, slot, XenCommand::RefreshRecords);
+            }
+        }
+    }
+
+    /// Undocked consoles, each in its window, of any connected pool.
+    fn console_windows(&mut self, ctx: &egui::Context) {
+        use ui::tabs::console::ConsoleAction as C;
+        let active = self.active_slot_id;
+        for (key, pool) in self.console_manager.undocked() {
+            let Some(slot) = self.all_slot_ids().into_iter().find(|id| self.slot_state(*id).is_some_and(|s| s.pool.uuid == pool)) else { continue };
+            // The console acts on its own pool, whichever the main window shows
+            self.activate_slot(slot);
+            let act = ui::tabs::console::console_window(ctx, &self.state, &key, &mut self.console_manager);
+            if matches!(act, C::TrustCert { .. } | C::OpenRemote { .. }) {
+                ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Focus);
+            }
+            self.handle_console_action(ctx, act);
+            self.activate_slot(active);
+        }
+    }
+
     fn handle_console_action(&mut self, ctx: &egui::Context, con_act: ui::tabs::console::ConsoleAction) {
         match con_act {
             ui::tabs::console::ConsoleAction::SendCad(vm_ref) => {
@@ -935,21 +1078,18 @@ impl XcpCenterApp {
                     });
                 }
             }
-            ui::tabs::console::ConsoleAction::LaunchSsh(ip) => {
-                self.state.events.insert(0, SystemEvent {
-                    timestamp: chrono_now_string(),
-                    level: "INFO",
-                    source: "SSH.launch".into(),
-                    description: format!("Launching SSH terminal to {}", ip),
-                });
-                if let Err(e) = launch::ssh("root", &ip) {
-                    self.state.events.insert(0, SystemEvent {
-                        timestamp: chrono_now_string(),
-                        level: "ERROR",
-                        source: "SSH.launch".into(),
-                        description: e,
-                    });
-                }
+            ui::tabs::console::ConsoleAction::SystemSsh(vm) => {
+                // Address and user of its Remote connection, else root on the VM address
+                let key = self.state.vm_key(&vm);
+                let c = match self.app_config.remotes.iter().find(|r| r.vm_uuid == key && r.protocol == config::RemoteProtocol::Ssh) {
+                    Some(r) => r.with_inherited(&self.app_config.remote_creds).0,
+                    None => config::RemoteConnection { username: "root".into(), ..self.remote_for_vm(&vm, Some(config::RemoteProtocol::Ssh)) },
+                };
+                self.handle_remote_action(ui::remote::RemoteAction::SystemSsh(Box::new(c)));
+            }
+            ui::tabs::console::ConsoleAction::OpenRemote { vm, protocol } => {
+                self.console_manager.clear_fullscreen();
+                self.open_vm_in_remote(&vm, protocol);
             }
             ui::tabs::console::ConsoleAction::StartVm(vm_ref) => self.handle_vm_power_for(&vm_ref, "start"),
             ui::tabs::console::ConsoleAction::CopyText(txt) => {
@@ -965,7 +1105,12 @@ impl XcpCenterApp {
                 let who = if login.domain.is_empty() { login.username.clone() } else { format!("{}\\{}", login.domain, login.username) };
                 self.app_config.rdp_logins.retain(|l| l.vm_uuid != login.vm_uuid);
                 // The Remote connection of the same VM gets the same login
+                let creds = &self.app_config.remote_creds;
                 for r in self.app_config.remotes.iter_mut().filter(|r| r.vm_uuid == login.vm_uuid && r.protocol == config::RemoteProtocol::Rdp) {
+                    let used = r.with_inherited(creds).0;
+                    if (&used.username, &used.domain, &used.password) == (&login.username, &login.domain, &login.password) {
+                        continue; // already its login (its own or the folder's)
+                    }
                     r.username = login.username.clone();
                     r.domain = login.domain.clone();
                     r.password = login.password.clone();
@@ -1309,7 +1454,9 @@ impl eframe::App for XcpCenterApp {
         rdp::poll_clipboard();
 
         // Ctrl+F: search field above the tree (not on the console tab: there the keys go to the guest)
-        if self.active_tab != DetailTab::Console && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F)) {
+        // nor while a remote session has the keyboard (Ctrl+F is "forward" in a shell)
+        let session_keys = self.left_mode == LeftMode::Remote && self.remote.captures_keyboard();
+        if self.active_tab != DetailTab::Console && !session_keys && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F)) {
             ctx.memory_mut(|m| m.request_focus(egui::Id::new(ui::tree::SEARCH_FIELD_ID)));
         }
 
@@ -1337,6 +1484,13 @@ impl eframe::App for XcpCenterApp {
         if self.remote.creds != self.app_config.remote_creds {
             self.remote.creds = self.app_config.remote_creds.clone();
         }
+        let act = ui::remote::detached_windows(ctx, &self.app_config.remotes, &mut self.remote);
+        if matches!(act, ui::remote::RemoteAction::TrustCert { .. }) {
+            // The question is asked in the main window
+            ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Focus);
+        }
+        self.handle_remote_action(act);
+        self.console_windows(ctx);
         let remote_full = self.left_mode == LeftMode::Remote && self.remote.fullscreen;
         let console_full = self.left_mode == LeftMode::Hypervisor && self.active_tab == DetailTab::Console && self.console_manager.fullscreen_active();
         if (console_full || remote_full) != self.console_fullscreen {
@@ -1348,7 +1502,7 @@ impl eframe::App for XcpCenterApp {
                 .frame(egui::Frame::default().fill(Color32::BLACK).inner_margin(Margin::same(0.0)))
                 .show(ctx, |ui| {
                     if remote_full {
-                        let act = ui::remote::render_view(ui, &self.app_config.remotes, &mut self.remote);
+                        let act = ui::remote::render_view(ui, &self.app_config.remotes, &self.app_config.remote_folders, &mut self.remote);
                         self.handle_remote_action(act);
                     } else {
                         let act = ui::tabs::console::render_console_tab(ui, &self.state, &self.selected, &mut self.console_manager);
@@ -2022,7 +2176,7 @@ impl eframe::App for XcpCenterApp {
                         if ui.button("💻 Launch Secure Shell (SSH)").clicked() {
                             if let Some(h_ref) = self.get_target_host_ref() {
                                 if let Some(h) = self.state.hosts.iter().find(|host| host.opaque_ref == h_ref) {
-                                    let _ = launch::ssh("root", &h.address);
+                                    let _ = launch::ssh("root", &h.address, 22);
                                 }
                             }
                             ui.close_menu();
@@ -2464,9 +2618,15 @@ impl eframe::App for XcpCenterApp {
             .frame(egui::Frame::default().fill(crate::ui::theme::rgb(250, 251, 253)).inner_margin(Margin::same(10.0)))
             .show(ctx, |ui| {
                 if self.left_mode == LeftMode::Remote {
-                    let act = ui::remote::render_view(ui, &self.app_config.remotes, &mut self.remote);
+                    let act = ui::remote::render_view(ui, &self.app_config.remotes, &self.app_config.remote_folders, &mut self.remote);
                     self.handle_remote_action(act);
                     return;
+                }
+                // "Add to Remote" window over the pool view
+                if self.remote.editor.is_some() {
+                    let mut act = ui::remote::RemoteAction::None;
+                    ui::remote::editor_window(ui.ctx(), &self.app_config.remotes, &self.app_config.remote_folders, &mut self.remote, &mut act);
+                    self.handle_remote_action(act);
                 }
                 // Nothing connected: the logo and a way to connect
                 if self.state.is_offline() && self.other_slots.iter().all(|s| s.state.is_offline()) {
@@ -2555,10 +2715,15 @@ impl eframe::App for XcpCenterApp {
                                 | GeneralAction::AddToRemote { .. }
                                 | GeneralAction::AddAllToRemote
                                 | GeneralAction::OpenInRemote { .. }
+                                | GeneralAction::InstallAgent { .. }
                                 | GeneralAction::OpenHa
                         );
                         if matches!(gen_act, GeneralAction::OpenHa) {
                             self.open_ha();
+                        } else if let GeneralAction::InstallAgent { vm_ref } = &gen_act {
+                            if let Some(vm) = self.state.vms.iter().find(|v| &v.opaque_ref == vm_ref) {
+                                self.guest_agent.open(self.active_slot_id, &self.state, vm);
+                            }
                         } else if let GeneralAction::AddToRemote { vm_ref } = &gen_act {
                             self.add_vm_to_remote(vm_ref);
                         } else if matches!(gen_act, GeneralAction::AddAllToRemote) {
@@ -3656,6 +3821,7 @@ impl eframe::App for XcpCenterApp {
             self.xen_client.send(XenCommand::PveCall(call));
         }
 
+        self.guest_agent_window(ctx);
         match render_trust_dialog(ctx, &mut self.trust_dialog) {
             TrustAction::None => {}
             TrustAction::Reject => {
@@ -4362,6 +4528,7 @@ impl XcpCenterApp {
             is_template: false,
             is_default_template: false,
             ip_addresses: Vec::new(),
+            agent: Default::default(),
             console_url: String::new(),
             console_protocol: "rfb".into(),
             ha_restart_priority: String::new(),

@@ -78,6 +78,8 @@ Drag a VM from the tree and drop it:
 #### Console
 
 - **Console tab:** opens the VNC console of the selected VM, container, or host control domain (dom0 / node shell).
+- **Separate windows:** *Undock* opens a console or a Remote session in its own window, to keep several in view; SSH can also open in the system terminal.
+- **Guest agent:** the General tab shows whether the XCP-ng guest tools / QEMU guest agent are running; on Linux it installs or updates them over SSH with the login saved in Remote.
 - **Keyboard:** keys travel as physical keys, so non-US layouts work.
 - **Aspect ratio** stays correct when the window is resized.
 - **Ctrl+Alt+Del:** *VM → Send Ctrl+Alt+Del*.
@@ -274,6 +276,8 @@ Trascinare una VM dall'albero e rilasciarla:
 #### Console
 
 - **Tab Console:** apre la console VNC della VM, del container o della control domain dell'host (dom0 / shell del nodo).
+- **Finestre separate:** *Undock* apre una console o una sessione Remote in una finestra propria, per averne più di una in vista; SSH si apre anche nel terminale di sistema.
+- **Guest agent:** la tab General mostra se i guest tools XCP-ng / QEMU guest agent sono attivi; su Linux li installa o li aggiorna via SSH con il login salvato in Remote.
 - **Tastiera:** i tasti viaggiano come tasti fisici, quindi le tastiere non americane funzionano.
 - **Proporzioni:** restano corrette quando si ridimensiona la finestra.
 - **Ctrl+Alt+Del:** *VM → Send Ctrl+Alt+Del*.
@@ -402,13 +406,13 @@ BSD-2-Clause — vedi [LICENSE](LICENSE). © 2026 inXpire S.r.l.
 
 ---
 
-### ⬇ Download — version 0.9.44
+### ⬇ Download — version 0.9.49
 
 | Platform / Piattaforma | Direct link / Link diretto |
 |---|---|
-| Debian / Ubuntu (amd64) | [inxpire-xcp-control_0.9.44_amd64.deb](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.44/inxpire-xcp-control_0.9.44_amd64.deb) |
-| macOS (Apple Silicon + Intel) | [inXpire-Hypervisor-Control-0.9.44.dmg](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.44/inXpire-Hypervisor-Control-0.9.44.dmg) |
-| Windows (x64) | [inxpire-xcp-control.exe](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.44/inxpire-xcp-control.exe) |
-| Checksums | [SHA256SUMS.txt](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.44/SHA256SUMS.txt) |
+| Debian / Ubuntu (amd64) | [inxpire-xcp-control_0.9.49_amd64.deb](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.49/inxpire-xcp-control_0.9.49_amd64.deb) |
+| macOS (Apple Silicon + Intel) | [inXpire-Hypervisor-Control-0.9.49.dmg](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.49/inXpire-Hypervisor-Control-0.9.49.dmg) |
+| Windows (x64) | [inxpire-xcp-control.exe](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.49/inxpire-xcp-control.exe) |
+| Checksums | [SHA256SUMS.txt](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.49/SHA256SUMS.txt) |
 
 All versions / Tutte le versioni: [Releases](https://github.com/cybercecco/hypervisor-control/releases)

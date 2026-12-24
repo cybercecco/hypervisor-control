@@ -105,7 +105,7 @@ impl McpConfig {
 }
 
 /// Protocol of a Remote connection.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RemoteProtocol {
     #[default]
@@ -250,6 +250,20 @@ impl std::fmt::Debug for RemoteConnection {
             .field("folder", &self.folder)
             .finish()
     }
+}
+
+/// Remote Desktop login of each VM (by VM key), the same in the VM console and in Remote: the
+/// one of the Remote connection linked to the VM (its own, or inherited from its folder), else
+/// the one remembered by the console.
+pub fn shared_rdp_logins(saved: &[RdpLogin], remotes: &[RemoteConnection], creds: &[RemoteConnection]) -> std::collections::HashMap<String, RdpLogin> {
+    let mut m: std::collections::HashMap<String, RdpLogin> = saved.iter().map(|l| (l.vm_uuid.clone(), l.clone())).collect();
+    for r in remotes.iter().filter(|r| !r.vm_uuid.is_empty() && r.protocol == RemoteProtocol::Rdp) {
+        let c = r.with_inherited(creds).0;
+        if !c.username.is_empty() {
+            m.insert(c.vm_uuid.clone(), RdpLogin { vm_uuid: c.vm_uuid, username: c.username, domain: c.domain, password: c.password });
+        }
+    }
+    m
 }
 
 /// A Remote Desktop login for one VM (by uuid).
@@ -661,20 +675,30 @@ fn backup_before_write(path: &std::path::Path, new: &[u8]) {
     }
     let Some(dir) = path.parent().map(|p| p.join("backups")) else { return };
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    // The sync saves every 30 seconds: spaced out, the newest copies reach further back
+    if backup_times(&dir).iter().any(|t| now.saturating_sub(*t) < BACKUP_EVERY_SECS) {
+        return;
+    }
     let copy = std::fs::create_dir_all(&dir).map_err(|e| e.to_string()).and_then(|_| write_private_file(&dir.join(format!("connections-{}.json", now)), &old));
     if let Err(e) = copy {
         eprintln!("WARNING: configuration backup not written in {:?}: {}", dir, e);
         return;
     }
-    let times: Vec<u64> = std::fs::read_dir(&dir)
+    for t in backups_to_drop(backup_times(&dir)) {
+        let _ = std::fs::remove_file(dir.join(format!("connections-{}.json", t)));
+    }
+}
+
+const BACKUP_EVERY_SECS: u64 = 600;
+
+/// Unix times of the backups in `dir`.
+fn backup_times(dir: &std::path::Path) -> Vec<u64> {
+    std::fs::read_dir(dir)
         .into_iter()
         .flatten()
         .flatten()
         .filter_map(|e| e.file_name().to_str()?.strip_prefix("connections-")?.strip_suffix(".json")?.parse().ok())
-        .collect();
-    for t in backups_to_drop(times) {
-        let _ = std::fs::remove_file(dir.join(format!("connections-{}.json", t)));
-    }
+        .collect()
 }
 
 /// Backups (unix times) not worth keeping: neither among the newest, nor the last of a recent day.
@@ -709,6 +733,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn console_and_remote_share_the_rdp_login() {
+        let saved = |vm: &str, u: &str| RdpLogin { vm_uuid: vm.into(), username: u.into(), ..Default::default() };
+        let conn = |vm: &str, u: &str, protocol| RemoteConnection { vm_uuid: vm.into(), username: u.into(), customer: "Acme".into(), protocol, ..Default::default() };
+        let folder = RemoteConnection { folder: "Acme".into(), username: "folder".into(), password: "pw".into(), protocol: RemoteProtocol::Rdp, ..Default::default() };
+        let remotes = [conn("a", "own", RemoteProtocol::Rdp), conn("b", "", RemoteProtocol::Rdp), conn("c", "root", RemoteProtocol::Ssh)];
+        let m = shared_rdp_logins(&[saved("a", "old"), saved("c", "console"), saved("d", "only")], &remotes, &[folder]);
+        assert_eq!(m["a"].username, "own");
+        assert_eq!((m["b"].username.as_str(), m["b"].password.as_str()), ("folder", "pw"), "inherited from the folder");
+        assert_eq!(m["c"].username, "console", "an SSH login is not a Remote Desktop login");
+        assert_eq!(m["d"].username, "only");
+    }
+
+    #[test]
     fn tests_never_use_the_real_configuration() {
         let tmp = std::env::temp_dir();
         assert!(AppConfig::config_dir().starts_with(&tmp));
@@ -730,6 +767,9 @@ mod tests {
         let kept: Vec<_> = std::fs::read_dir(dir.join("backups")).unwrap().flatten().collect();
         assert_eq!(kept.len(), 1);
         assert_eq!(std::fs::read_to_string(kept[0].path()).unwrap(), "first");
+        std::fs::write(&file, "second").unwrap();
+        backup_before_write(&file, b"third");
+        assert_eq!(std::fs::read_dir(dir.join("backups")).unwrap().count(), 1, "one copy every 10 minutes");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

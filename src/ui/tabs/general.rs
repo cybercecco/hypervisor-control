@@ -12,8 +12,23 @@ pub enum GeneralAction {
     /// Pool / cluster: every VM of it into the Remote tab
     AddAllToRemote,
     OpenInRemote { remote_id: String },
+    /// Guest tools / QEMU guest agent not there: install it
+    InstallAgent { vm_ref: String },
     /// High Availability window of the pool / cluster
     OpenHa,
+}
+
+/// Why a running VM whose agent answers has no address.
+fn no_address_reason(vm: &crate::model::VmRecord, proxmox: bool) -> Option<&'static str> {
+    let crate::model::GuestAgent::Running(_) = &vm.agent else { return None };
+    if vm.power_state != VmPowerState::Running || !matches!(vm.ip_address.as_str(), "" | "---") {
+        return None;
+    }
+    Some(if crate::ui::dialogs::guest_agent::outdated(vm, proxmox) {
+        "The agent runs but reports no address. This version does not know network cards named enX0, used by recent Linux systems: update it."
+    } else {
+        "The agent runs but reports no address: check the network inside the VM."
+    })
 }
 
 pub fn render_general_tab(ui: &mut Ui, state: &ClusterState, selected: &SelectedItem, remotes: &[crate::config::RemoteConnection]) -> GeneralAction {
@@ -168,6 +183,45 @@ pub fn render_general_tab(ui: &mut Ui, state: &ClusterState, selected: &Selected
                             prop_row(ui, "Assigned Home Server:", host_name);
                             prop_row(ui, "Operating System:", &vm.os_name);
                             prop_row(ui, "IP Address:", &vm.ip_address);
+                            if let Some(why) = no_address_reason(vm, state.is_proxmox()) {
+                                ui.label("");
+                                ui.add(egui::Label::new(RichText::new(why).size(11.5).color(crate::ui::theme::rgb(190, 110, 0))).wrap());
+                                ui.end_row();
+                            }
+
+                            if !vm.is_container() && !vm.is_template {
+                                use crate::model::GuestAgent as A;
+                                let name = if state.is_proxmox() { "QEMU guest agent" } else { "Guest tools" };
+                                let (green, amber, gray) = (crate::ui::theme::rgb(20, 140, 60), crate::ui::theme::rgb(190, 110, 0), crate::ui::theme::rgb(110, 120, 135));
+                                let (text, color, install) = match &vm.agent {
+                                    A::Running(v) if v.is_empty() => (format!("{} running", name), green, false),
+                                    A::Running(v) => (format!("{} running (version {})", name, v), green, false),
+                                    // The agent reports a little after the guest has started
+                                    A::Missing if (1..120).contains(&vm.uptime_seconds) => ("VM just started: waiting for the agent".to_string(), gray, false),
+                                    A::Missing => (format!("{} not installed", name), amber, true),
+                                    A::NoAnswer => (format!("{} not answering: not installed or stopped", name), amber, true),
+                                    A::Disabled => (format!("{} turned off in the VM options", name), amber, true),
+                                    A::Unknown if vm.power_state != VmPowerState::Running => ("Known when the VM is running".to_string(), gray, false),
+                                    A::Unknown => ("Not checked yet".to_string(), gray, false),
+                                };
+                                ui.label(RichText::new("Guest Agent:").strong().size(12.0).color(crate::ui::theme::rgb(50, 60, 75)));
+                                ui.horizontal(|ui| {
+                                    ui.label(RichText::new(text).size(12.0).color(color));
+                                    if crate::ui::dialogs::guest_agent::outdated(vm, state.is_proxmox()) {
+                                        ui.add_space(8.0);
+                                        if ui.button(RichText::new("Update...").size(11.0)).on_hover_text("Too old to report the address of network cards named enX0. Update it with the login this VM has in the Remote tab").clicked() {
+                                            action = GeneralAction::InstallAgent { vm_ref: vm.opaque_ref.clone() };
+                                        }
+                                    }
+                                    if install {
+                                        ui.add_space(8.0);
+                                        if ui.button(RichText::new("Install...").size(11.0)).on_hover_text("Install it with the login this VM has in the Remote tab").clicked() {
+                                            action = GeneralAction::InstallAgent { vm_ref: vm.opaque_ref.clone() };
+                                        }
+                                    }
+                                });
+                                ui.end_row();
+                            }
 
                             // Remote tab: where this VM is, or a button to add it
                             if !vm.is_template {
@@ -183,7 +237,7 @@ pub fn render_general_tab(ui: &mut Ui, state: &ClusterState, selected: &Selected
                                         }
                                         None => {
                                             let btn = ui.button(RichText::new("🔗 Add to Remote").size(11.0)).on_hover_text(
-                                                "Add this VM to the Remote tab (RDP for Windows, SSH otherwise), under the pool name; you can move it in the tree afterwards",
+                                                "Add this VM to the Remote tab (RDP for Windows, SSH otherwise), in the folder you choose",
                                             );
                                             if btn.clicked() {
                                                 action = GeneralAction::AddToRemote { vm_ref: vm.opaque_ref.clone() };
@@ -438,4 +492,24 @@ fn tags_row(ui: &mut Ui, item: &SelectedItem, tags: &[String], editable: bool, a
         }
     });
     ui.end_row();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::GuestAgent;
+
+    #[test]
+    fn reason_for_a_missing_address() {
+        let mut vm = ClusterState::mock_cluster().vms.into_iter().find(|v| v.power_state == VmPowerState::Running).unwrap();
+        vm.os_name = "Ubuntu 24.04".into();
+        vm.agent = GuestAgent::Running("7.20.2-1".into());
+        assert_eq!(no_address_reason(&vm, false), None, "it has an address");
+        vm.ip_address = String::new();
+        assert!(no_address_reason(&vm, false).unwrap().contains("enX0"));
+        vm.agent = GuestAgent::Running("7.31.0".into());
+        assert!(!no_address_reason(&vm, false).unwrap().contains("enX0"));
+        vm.agent = GuestAgent::Missing;
+        assert_eq!(no_address_reason(&vm, false), None);
+    }
 }

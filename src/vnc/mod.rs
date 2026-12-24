@@ -100,6 +100,8 @@ impl VncFramebuffer {
 
 pub enum VncCommand {
     Key { down: bool, keysym: u32 },
+    /// Text copied on this PC, for the remote clipboard
+    CutText(String),
     /// Physical key as an XT scancode (QEMU Extended Key Event), layout independent
     ScanKey { down: bool, xt: u32 },
     Pointer { button_mask: u8, x: u16, y: u16 },
@@ -119,11 +121,25 @@ pub enum VncTarget {
     Direct { host: String, port: u16, password: String },
 }
 
+/// Longest clipboard text taken from a server.
+const MAX_CUT_TEXT: usize = 16 * 1024 * 1024;
+
+/// RFB ClientCutText: Latin-1 text (other characters become '?'), lines ended by LF.
+fn cut_text_msg(t: &str) -> Vec<u8> {
+    let text: Vec<u8> = t.replace("\r\n", "\n").chars().map(|c| u8::try_from(c as u32).unwrap_or(b'?')).collect();
+    let mut m = vec![6, 0, 0, 0];
+    m.extend((text.len() as u32).to_be_bytes());
+    m.extend(text);
+    m
+}
+
 pub struct VncSession {
     pub vm_ref: String,
     pub status: Arc<Mutex<VncStatus>>,
     pub framebuffer: Arc<Mutex<VncFramebuffer>>,
     tx: Sender<VncCommand>,
+    /// Text copied on the remote machine, not taken yet
+    cut_text: Arc<Mutex<Option<String>>>,
     running: Arc<AtomicBool>,
     /// Server confirmed the QEMU Extended Key Event pseudo-encoding (-258)
     ext_keys: Arc<AtomicBool>,
@@ -152,6 +168,8 @@ impl VncSession {
         let running = Arc::new(AtomicBool::new(true));
         let ext_keys = Arc::new(AtomicBool::new(false));
         let thread_ext_keys = Arc::clone(&ext_keys);
+        let cut_text = Arc::new(Mutex::new(None));
+        let thread_cut_text = Arc::clone(&cut_text);
 
         let thread_status = Arc::clone(&status);
         let thread_fb = Arc::clone(&framebuffer);
@@ -165,6 +183,7 @@ impl VncSession {
                 rx,
                 thread_running,
                 thread_ext_keys,
+                thread_cut_text,
             );
         });
 
@@ -175,6 +194,7 @@ impl VncSession {
             tx,
             running,
             ext_keys,
+            cut_text,
         }
     }
 
@@ -189,6 +209,15 @@ impl VncSession {
 
     pub fn send_key(&self, down: bool, keysym: u32) {
         let _ = self.tx.send(VncCommand::Key { down, keysym });
+    }
+
+    pub fn send_cut_text(&self, text: &str) {
+        let _ = self.tx.send(VncCommand::CutText(text.to_string()));
+    }
+
+    /// Text just copied on the remote machine.
+    pub fn take_cut_text(&self) -> Option<String> {
+        self.cut_text.lock().ok()?.take()
     }
 
     pub fn send_cad(&self) {
@@ -349,6 +378,7 @@ fn run_vnc_client(
     rx: Receiver<VncCommand>,
     running: Arc<AtomicBool>,
     ext_keys: Arc<AtomicBool>,
+    cut_text: Arc<Mutex<Option<String>>>,
 ) {
     let (connect_res, password) = match target {
         VncTarget::Xapi { host, port, console_location, session_id } => (connect_xapi(host, port, console_location, session_id), None),
@@ -521,6 +551,10 @@ fn run_vnc_client(
                         stream.write_all(&qemu_ext_key_msg(down, 0, xt)).ok();
                         stream.flush().ok();
                     }
+                }
+                VncCommand::CutText(t) => {
+                    stream.write_all(&cut_text_msg(&t)).ok();
+                    stream.flush().ok();
                 }
                 VncCommand::Pointer { button_mask, x, y } => {
                     let ptr_msg: [u8; 6] = [
@@ -755,6 +789,10 @@ fn run_vnc_client(
 
                         }
                         let text_len = u32::from_be_bytes([cut_hdr[3], cut_hdr[4], cut_hdr[5], cut_hdr[6]]) as usize;
+                        if text_len > MAX_CUT_TEXT {
+                            end_reason = Some(format!("Clipboard text too long ({} bytes)", text_len));
+                            break 'session;
+                        }
                         let mut text_buf = vec![0u8; text_len];
                         if let Err(e) = read_exact_with_timeout(&mut stream, &mut text_buf, &running) {
 
@@ -762,6 +800,10 @@ fn run_vnc_client(
 
                             break 'session;
 
+                        }
+                        // RFB clipboard text is Latin-1
+                        if let Ok(mut t) = cut_text.lock() {
+                            *t = Some(text_buf.iter().map(|b| *b as char).collect());
                         }
                     }
                     other => {
@@ -1052,3 +1094,11 @@ mod tests {
     }
 }
 
+
+#[cfg(test)]
+mod cut_text_tests {
+    #[test]
+    fn clipboard_text_is_latin1() {
+        assert_eq!(super::cut_text_msg("a\r\n\u{e8}\u{20ac}"), [6, 0, 0, 0, 0, 0, 0, 4, b'a', b'\n', 0xe8, b'?']);
+    }
+}

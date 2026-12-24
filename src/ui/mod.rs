@@ -10,6 +10,27 @@ pub mod theme;
 /// Hover text of the XCP-ng-only controls when a Proxmox cluster is selected.
 pub const PVE_NA: &str = "Not available on Proxmox in this version (use the Proxmox web UI meanwhile)";
 
+/// A console (SSH, RDP, VNC) that has the keyboard also takes egui's focus, and keeps Tab, arrows
+/// and Esc for itself: otherwise they move through the menus and buttons of the app as well.
+/// When another widget (a text field) takes the focus, the console gives the keyboard up.
+pub fn hold_keyboard(ui: &egui::Ui, id: egui::Id, clicked: bool, captured: &mut bool) {
+    ui.memory_mut(|m| {
+        if !*captured {
+            m.surrender_focus(id);
+            return;
+        }
+        match m.focused() {
+            Some(other) if other != id && !clicked => {
+                *captured = false;
+                return;
+            }
+            Some(own) if own == id => {}
+            _ => m.request_focus(id),
+        }
+        m.set_focus_lock_filter(id, egui::EventFilter { tab: true, horizontal_arrows: true, vertical_arrows: true, escape: true });
+    });
+}
+
 /// Small red "✖" that closes a session, clears a search or removes a tag.
 pub fn close_x(ui: &mut egui::Ui, enabled: bool) -> egui::Response {
     let text = egui::RichText::new("✖").size(12.0);

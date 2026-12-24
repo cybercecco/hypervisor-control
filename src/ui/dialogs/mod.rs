@@ -4,6 +4,7 @@ pub mod new_sr;
 pub mod confirm_delete;
 pub mod properties;
 pub mod ha;
+pub mod guest_agent;
 pub mod cross_pool_copy;
 pub mod trust_cert;
 pub mod xo_files;

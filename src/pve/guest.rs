@@ -99,6 +99,11 @@ pub fn set_hardware(node: &str, vmid: u64, h: &Hardware, efi_storage: &str) -> R
     Ok(Call::new(format!("Hardware of {}", what("qemu", vmid)), Method::Put, format!("{}/config", guest_path(node, "qemu", vmid)), p))
 }
 
+/// Turn on the guest agent option (the device appears at the next start of the VM).
+pub fn enable_agent(node: &str, vmid: u64) -> Call {
+    Call::new(format!("Guest agent option of {}", what("qemu", vmid)), Method::Put, format!("{}/config", guest_path(node, "qemu", vmid)), vec![("agent", "enabled=1".into())])
+}
+
 /// Host PCI devices (`/nodes/<n>/hardware/pci`).
 pub fn q_pci(node: &str) -> Query {
     Query { key: format!("pci:{}", node), path: format!("/nodes/{}/hardware/pci", enc(node)) }

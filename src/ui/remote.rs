@@ -24,6 +24,8 @@ pub enum RemoteAction {
     Reorganize { remotes: Vec<RemoteConnection>, folders: Vec<String>, creds: Vec<RemoteConnection>, what: String },
     /// Logins of a folder (all protocols) replaced by these
     SaveFolderCreds { path: String, creds: Vec<RemoteConnection> },
+    /// SSH in the terminal of this PC
+    SystemSsh(Box<RemoteConnection>),
     /// A host offered a certificate / key not pinned yet
     TrustCert { key: String, fingerprint: String },
 }
@@ -50,6 +52,14 @@ pub struct RemoteSession {
     wheel_acc: f32,
     /// Set by the "Reconnect" button of the not-connected page.
     pub(crate) reconnect_req: bool,
+    /// Shown in a window of its own
+    detached: bool,
+    /// Its window is fullscreen
+    window_full: bool,
+    /// Bring its window to the front
+    raise: bool,
+    /// The keyboard was here at the last frame (clipboard exchange with a VNC server)
+    had_keys: bool,
 }
 
 impl RemoteSession {
@@ -79,9 +89,18 @@ pub struct Editor {
     port_text: String,
     show_secret: bool,
     error: Option<String>,
+    /// Open the session once saved (asked from the VM console)
+    connect: bool,
 }
 
 impl Editor {
+    /// A VM to add to Remote: the window asks where it goes.
+    pub fn for_vm(conn: RemoteConnection, connect: bool) -> Self {
+        let mut ed = Self::new(conn, true);
+        ed.connect = connect;
+        ed
+    }
+
     fn new(conn: RemoteConnection, is_new: bool) -> Self {
         Self {
             tags_text: conn.tags.join(", "),
@@ -90,12 +109,17 @@ impl Editor {
             is_new,
             show_secret: false,
             error: None,
+            connect: false,
         }
     }
 }
 
 #[derive(Default)]
 pub struct RemoteState {
+    /// Connection to open as soon as it is saved
+    pub connect_after: Option<String>,
+    /// Asked from the tree: ssh in the terminal of this PC
+    system_ssh: Option<Box<RemoteConnection>>,
     pub selected: Option<String>,
     pub filter: String,
     /// Open sessions, in tab order
@@ -416,11 +440,20 @@ impl RemoteState {
         matches_ip(&map.get(c.host.trim())?.ips, q)
     }
 
+    /// The session shown takes the keyboard: app shortcuts must not.
+    pub fn captures_keyboard(&self) -> bool {
+        self.active.as_ref().and_then(|id| self.sessions.iter().find(|s| &s.conn_id == id && !s.detached)).is_some_and(|s| s.focused && matches!(s.status(), VncStatus::Connected { .. }))
+    }
+
     /// Open (or show) the session of a connection.
     pub fn connect(&mut self, c: &RemoteConnection) {
         self.selected = Some(c.id.clone());
-        if self.sessions.iter().any(|s| s.conn_id == c.id) {
-            self.active = Some(c.id.clone());
+        if let Some(s) = self.sessions.iter_mut().find(|s| s.conn_id == c.id) {
+            if s.detached {
+                s.raise = true;
+            } else {
+                self.active = Some(c.id.clone());
+            }
             return;
         }
         let kind = open(c.with_inherited(&self.creds).0);
@@ -435,8 +468,34 @@ impl RemoteState {
             rdp_pending: None,
             wheel_acc: 0.0,
             reconnect_req: false,
+            detached: false,
+            window_full: false,
+            raise: false,
+            had_keys: false,
         });
         self.active = Some(c.id.clone());
+    }
+
+    fn last_docked(&self) -> Option<String> {
+        self.sessions.iter().rev().find(|s| !s.detached).map(|s| s.conn_id.clone())
+    }
+
+    /// Move a session to a window of its own.
+    pub fn detach(&mut self, id: &str) {
+        let Some(s) = self.sessions.iter_mut().find(|s| s.conn_id == id) else { return };
+        (s.detached, s.raise, s.window_full) = (true, true, false);
+        if self.active.as_deref() == Some(id) {
+            self.active = self.last_docked();
+            self.fullscreen = false;
+        }
+    }
+
+    /// Put a session back in the main window.
+    pub fn dock(&mut self, id: &str) {
+        let Some(s) = self.sessions.iter_mut().find(|s| s.conn_id == id) else { return };
+        (s.detached, s.window_full) = (false, false);
+        self.active = Some(id.to_string());
+        self.selected = self.active.clone();
     }
 
     pub fn close(&mut self, id: &str) {
@@ -445,7 +504,7 @@ impl RemoteState {
             self.sessions.remove(i);
         }
         if self.active.as_deref() == Some(id) {
-            self.active = self.sessions.last().map(|s| s.conn_id.clone());
+            self.active = self.last_docked();
         }
         if self.active.is_none() {
             self.fullscreen = false;
@@ -726,6 +785,9 @@ pub fn render_tree(ui: &mut Ui, remotes: &[RemoteConnection], folders: &[String]
     cred_window(ui.ctx(), remotes, folders, st, &mut action);
     export_window(ui.ctx(), remotes, folders, st);
     import_window(ui.ctx(), remotes, folders, st, &mut action);
+    if let Some(c) = st.system_ssh.take() {
+        action = RemoteAction::SystemSsh(c);
+    }
     action
 }
 
@@ -1288,6 +1350,15 @@ fn draw_node(ui: &mut Ui, node: &Node, path: &mut Vec<String>, st: &mut RemoteSt
                     st.connect(c);
                     ui.close_menu();
                 }
+                if ui.button("Connect in a new window").clicked() {
+                    st.connect(c);
+                    st.detach(&c.id);
+                    ui.close_menu();
+                }
+                if c.protocol == RemoteProtocol::Ssh && ui.button("Open in the system terminal").on_hover_text(SYSTEM_SSH_HINT).clicked() {
+                    st.system_ssh = Some(Box::new(c.with_inherited(&st.creds).0));
+                    ui.close_menu();
+                }
                 if ui.button("✏ Edit...").clicked() {
                     st.editor = Some(Editor::new((*c).clone(), false));
                     ui.close_menu();
@@ -1394,7 +1465,7 @@ fn folder_window(ctx: &egui::Context, remotes: &[RemoteConnection], folders: &[S
 // Central area: details, session tabs, the session itself
 // =============================================================================
 
-pub fn render_view(ui: &mut Ui, remotes: &[RemoteConnection], st: &mut RemoteState) -> RemoteAction {
+pub fn render_view(ui: &mut Ui, remotes: &[RemoteConnection], folders: &[String], st: &mut RemoteState) -> RemoteAction {
     let mut action = RemoteAction::None;
     let now = ui.input(|i| i.time);
 
@@ -1402,7 +1473,7 @@ pub fn render_view(ui: &mut Ui, remotes: &[RemoteConnection], st: &mut RemoteSta
     if !st.fullscreen && !st.sessions.is_empty() {
         let mut close: Option<String> = None;
         ui.horizontal_wrapped(|ui| {
-            for s in &st.sessions {
+            for s in &mut st.sessions {
                 let active = st.active.as_deref() == Some(s.conn_id.as_str());
                 let dot = match s.status() {
                     VncStatus::Connected { .. } => crate::ui::theme::rgb(20, 160, 60),
@@ -1413,8 +1484,15 @@ pub fn render_view(ui: &mut Ui, remotes: &[RemoteConnection], st: &mut RemoteSta
                 let mut tab = egui::text::LayoutJob::default();
                 tab.append("⏺ ", 0.0, egui::TextFormat::simple(font.clone(), dot));
                 tab.append(&s.title, 0.0, egui::TextFormat::simple(font, if active { ui.visuals().selection.stroke.color } else { ui.visuals().text_color() }));
+                if s.detached {
+                    tab.append("  (window)", 0.0, egui::TextFormat::simple(egui::FontId::proportional(10.5), crate::ui::theme::map(Color32::GRAY)));
+                }
                 if ui.selectable_label(active, tab).clicked() {
-                    st.active = Some(s.conn_id.clone());
+                    if s.detached {
+                        s.raise = true;
+                    } else {
+                        st.active = Some(s.conn_id.clone());
+                    }
                     st.selected = Some(s.conn_id.clone());
                 }
                 if crate::ui::close_x(ui, true).on_hover_text("Close this session").clicked() {
@@ -1429,7 +1507,7 @@ pub fn render_view(ui: &mut Ui, remotes: &[RemoteConnection], st: &mut RemoteSta
         ui.separator();
     }
 
-    let active = st.active.clone().filter(|id| st.sessions.iter().any(|s| &s.conn_id == id));
+    let active = st.active.clone().filter(|id| st.sessions.iter().any(|s| &s.conn_id == id && !s.detached));
     match active {
         Some(id) => {
             let conn = remotes.iter().find(|c| c.id == id).cloned();
@@ -1437,16 +1515,16 @@ pub fn render_view(ui: &mut Ui, remotes: &[RemoteConnection], st: &mut RemoteSta
         }
         None => {
             st.fullscreen = false;
-            details_view(ui, remotes, st);
+            details_view(ui, remotes, st, &mut action);
         }
     }
 
-    editor_window(ui.ctx(), remotes, st, &mut action);
+    editor_window(ui.ctx(), remotes, folders, st, &mut action);
     delete_window(ui.ctx(), remotes, st, &mut action);
     action
 }
 
-fn details_view(ui: &mut Ui, remotes: &[RemoteConnection], st: &mut RemoteState) {
+fn details_view(ui: &mut Ui, remotes: &[RemoteConnection], st: &mut RemoteState, action: &mut RemoteAction) {
     let Some(c) = st.selected.as_ref().and_then(|id| remotes.iter().find(|r| &r.id == id)).cloned() else {
         ui.add_space(80.0);
         ui.vertical_centered(|ui| {
@@ -1498,6 +1576,13 @@ fn details_view(ui: &mut Ui, remotes: &[RemoteConnection], st: &mut RemoteState)
         if ui.button(RichText::new("▶ Connect").strong()).clicked() {
             st.connect(&c);
         }
+        if ui.button("Connect in a new window").clicked() {
+            st.connect(&c);
+            st.detach(&c.id);
+        }
+        if c.protocol == RemoteProtocol::Ssh && ui.button("Open in the system terminal").on_hover_text(SYSTEM_SSH_HINT).clicked() {
+            *action = RemoteAction::SystemSsh(Box::new(c.with_inherited(&st.creds).0));
+        }
         if ui.button("✏ Edit...").clicked() {
             st.editor = Some(Editor::new(c.clone(), false));
         }
@@ -1507,18 +1592,85 @@ fn details_view(ui: &mut Ui, remotes: &[RemoteConnection], st: &mut RemoteState)
     });
 }
 
+const SYSTEM_SSH_HINT: &str = "ssh in the terminal of this PC. It asks for the password: the one saved here is not passed on";
+
+/// The sessions detached from the main window, each in its own: call at every frame.
+pub fn detached_windows(ctx: &egui::Context, remotes: &[RemoteConnection], st: &mut RemoteState) -> RemoteAction {
+    let mut action = RemoteAction::None;
+    let ids: Vec<String> = st.sessions.iter().filter(|s| s.detached).map(|s| s.conn_id.clone()).collect();
+    for id in ids {
+        let Some(s) = st.sessions.iter_mut().find(|s| s.conn_id == id) else { continue };
+        let raise = std::mem::take(&mut s.raise);
+        let title = s.title.clone();
+        let conn = remotes.iter().find(|c| c.id == id);
+        ctx.show_viewport_immediate(egui::ViewportId::from_hash_of(("remote_window", id.as_str())), crate::branding::session_window(&title), |ctx, class| {
+            let full = st.sessions.iter().any(|s| s.conn_id == id && s.window_full);
+            let now = ctx.input(|i| i.time);
+            if class == egui::ViewportClass::Embedded {
+                // No separate windows on this system
+                egui::Window::new(&title).id(egui::Id::new(("remote_window", id.as_str()))).default_size([760.0, 520.0]).show(ctx, |ui| session_view(ui, st, &id, conn, now, &mut action));
+                return;
+            }
+            let frame = egui::Frame::default().fill(if full { Color32::BLACK } else { crate::ui::theme::rgb(250, 251, 253) }).inner_margin(egui::Margin::same(if full { 0.0 } else { 6.0 }));
+            egui::CentralPanel::default().frame(frame).show(ctx, |ui| session_view(ui, st, &id, conn, now, &mut action));
+            if raise {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            }
+            if ctx.input(|i| i.viewport().close_requested()) {
+                st.dock(&id);
+            }
+        });
+    }
+    action
+}
+
+/// A session with its bar, in the main window or in its own.
 fn session_view(ui: &mut Ui, st: &mut RemoteState, id: &str, conn: Option<&RemoteConnection>, now: f64, action: &mut RemoteAction) {
-    let fullscreen = st.fullscreen;
+    let Some(s) = st.sessions.iter().find(|s| s.conn_id == id) else { return };
+    let detached = s.detached;
+    let was = if detached { s.window_full } else { st.fullscreen };
+    let mut full = was;
+    session_body(ui, st, id, conn, &mut full, now, action);
+    if full == was {
+        return;
+    }
+    if !detached {
+        st.fullscreen = full;
+    } else if let Some(s) = st.sessions.iter_mut().find(|s| s.conn_id == id && s.detached) {
+        s.window_full = full;
+        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Fullscreen(full));
+    }
+}
+
+/// VNC clipboard: text copied on the remote machine goes to this PC, and the text of this PC to
+/// the remote machine when its session takes the keyboard. (RDP has its own channel.)
+fn vnc_clipboard(ctx: &egui::Context, v: &VncSession, capture: bool, had_keys: &mut bool) {
+    if let Some(t) = v.take_cut_text().filter(|t| capture && !t.is_empty()) {
+        ctx.copy_text(t);
+    }
+    if capture && !*had_keys {
+        if let Some(t) = arboard::Clipboard::new().ok().and_then(|mut c| c.get_text().ok()).filter(|t| !t.is_empty()) {
+            v.send_cut_text(&t);
+        }
+    }
+    *had_keys = capture;
+}
+
+fn session_body(ui: &mut Ui, st: &mut RemoteState, id: &str, conn: Option<&RemoteConnection>, full: &mut bool, now: f64, action: &mut RemoteAction) {
+    let fullscreen = *full;
     let Some(idx) = st.sessions.iter().position(|s| s.conn_id == id) else { return };
 
     // Ctrl+Enter: fullscreen on/off (not passed to the remote machine)
     let fs_key = ui.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, Key::Enter));
     if fs_key {
-        st.fullscreen = !st.fullscreen;
+        *full = !*full;
     }
 
     let mut reconnect = false;
     let mut disconnect = false;
+    let mut window = false;
+    let detached = st.sessions[idx].detached;
     if !fullscreen {
         let s = &st.sessions[idx];
         let status = s.status();
@@ -1550,7 +1702,15 @@ fn session_view(ui: &mut Ui, st: &mut RemoteState, id: &str, conn: Option<&Remot
                     reconnect = true;
                 }
                 if ui.button("Fullscreen (Ctrl+Enter)").clicked() {
-                    st.fullscreen = true;
+                    *full = true;
+                }
+                if ui.button(if detached { "Back to the main window" } else { "Detach" }).on_hover_text(if detached { "Closing this window does the same" } else { "Show this session in a window of its own" }).clicked() {
+                    window = true;
+                }
+                if let (SessionKind::Ssh(_), Some(c)) = (&s.kind, conn) {
+                    if ui.button("System terminal").on_hover_text(SYSTEM_SSH_HINT).clicked() {
+                        *action = RemoteAction::SystemSsh(Box::new(c.with_inherited(&st.creds).0));
+                    }
                 }
                 if let SessionKind::Screen(live) = &s.kind {
                     let label = if live.is_rdp() { "Ctrl+Alt+End" } else { "Ctrl+Alt+Del" };
@@ -1564,6 +1724,16 @@ fn session_view(ui: &mut Ui, st: &mut RemoteState, id: &str, conn: Option<&Remot
     }
     if disconnect {
         st.close(id);
+        return;
+    }
+    if window {
+        if detached {
+            st.dock(id);
+        } else {
+            st.detach(id);
+            *full = false;
+        }
+        ui.ctx().request_repaint();
         return;
     }
     if reconnect {
@@ -1583,6 +1753,7 @@ fn session_view(ui: &mut Ui, st: &mut RemoteState, id: &str, conn: Option<&Remot
     } else if s.focused && !resp.hovered() && ui.input(|i| i.pointer.any_pressed()) {
         s.focused = false;
     }
+    crate::ui::hold_keyboard(ui, resp.id, resp.clicked() || resp.drag_started(), &mut s.focused);
     match &s.kind {
         SessionKind::Ssh(_) => crate::ui::terminal::draw_ssh(ui, rect, &resp, s, fs_key, now, action),
         _ => draw_screen(ui, rect, &resp, s, fs_key, now, action),
@@ -1594,17 +1765,17 @@ fn session_view(ui: &mut Ui, st: &mut RemoteState, id: &str, conn: Option<&Remot
         return;
     }
 
-    if st.fullscreen {
+    if *full {
         // Bar at the top edge to leave fullscreen
         let at_top = ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| p.y <= rect.min.y + 6.0);
-        let show_id = egui::Id::new("remote_fs_bar_until");
+        let show_id = egui::Id::new(("remote_fs_bar_until", id));
         let mut until: f64 = ui.ctx().data(|d| d.get_temp(show_id)).unwrap_or(0.0);
         if at_top || fs_key {
             until = now + 3.0;
             ui.ctx().data_mut(|d| d.insert_temp(show_id, until));
         }
         if now < until {
-            egui::Area::new(egui::Id::new("remote_fs_bar"))
+            egui::Area::new(egui::Id::new(("remote_fs_bar", id)))
                 .anchor(egui::Align2::CENTER_TOP, Vec2::new(0.0, 4.0))
                 .order(egui::Order::Foreground)
                 .show(ui.ctx(), |ui| {
@@ -1613,7 +1784,7 @@ fn session_view(ui: &mut Ui, st: &mut RemoteState, id: &str, conn: Option<&Remot
                             ui.label(RichText::new(&st.sessions[idx].title).strong());
                             ui.separator();
                             if ui.button("Exit fullscreen (Ctrl+Enter)").clicked() {
-                                st.fullscreen = false;
+                                *full = false;
                             }
                             if let SessionKind::Screen(live) = &st.sessions[idx].kind {
                                 if ui.button(if live.is_rdp() { "Ctrl+Alt+End" } else { "Ctrl+Alt+Del" }).clicked() {
@@ -1724,6 +1895,9 @@ fn draw_screen(ui: &mut Ui, rect: Rect, resp: &egui::Response, s: &mut RemoteSes
             }
 
             let capture = s.focused && ui.input(|i| i.focused);
+            if let Live::Vnc(v) = &live {
+                vnc_clipboard(ui.ctx(), v, capture, &mut s.had_keys);
+            }
             if !capture {
                 for xt in s.pressed.drain() {
                     live.send_scancode(false, xt);
@@ -1880,18 +2054,32 @@ fn tidy_reason(s: &str) -> String {
 // Editor and delete confirmation
 // =============================================================================
 
-fn editor_window(ctx: &egui::Context, remotes: &[RemoteConnection], st: &mut RemoteState, action: &mut RemoteAction) {
+/// Folders a connection can go in: the saved ones and those of the connections, with their parents.
+fn destinations(remotes: &[RemoteConnection], folders: &[String]) -> Vec<String> {
+    let mut v: std::collections::BTreeSet<String> = Default::default();
+    for p in remotes.iter().map(|r| r.path()).chain(folders.iter().map(|f| split_folder(f))) {
+        for n in 1..=p.len() {
+            v.insert(p[..n].join("/"));
+        }
+    }
+    v.into_iter().collect()
+}
+
+/// Connection already in Remote for the same machine, not linked to a VM yet.
+fn same_machine<'a>(remotes: &'a [RemoteConnection], c: &RemoteConnection) -> Option<&'a RemoteConnection> {
+    let host = c.host.trim();
+    remotes.iter().find(|r| r.vm_uuid.is_empty() && r.protocol == c.protocol && !host.is_empty() && r.host.trim().eq_ignore_ascii_case(host))
+}
+
+pub fn editor_window(ctx: &egui::Context, remotes: &[RemoteConnection], folders: &[String], st: &mut RemoteState, action: &mut RemoteAction) {
     let Some(ed) = st.editor.as_mut() else { return };
     let mut open = true;
     let mut save = false;
     let mut cancel = false;
-    let customers: Vec<String> = {
-        let mut v: Vec<String> = remotes.iter().map(|r| r.customer.clone()).filter(|c| !c.is_empty()).collect();
-        v.sort();
-        v.dedup();
-        v
-    };
-    egui::Window::new(if ed.is_new { "➕ New remote connection" } else { "✏ Edit remote connection" })
+    let mut link: Option<RemoteConnection> = None;
+    let places = destinations(remotes, folders);
+    let of_vm = ed.is_new && !ed.conn.vm_uuid.is_empty();
+    egui::Window::new(if of_vm { "🔗 Add the VM to Remote" } else if ed.is_new { "➕ New remote connection" } else { "✏ Edit remote connection" })
         .open(&mut open)
         .collapsible(false)
         .resizable(true)
@@ -1899,9 +2087,39 @@ fn editor_window(ctx: &egui::Context, remotes: &[RemoteConnection], st: &mut Rem
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
             let c = &mut ed.conn;
+            if of_vm {
+                if c.host.trim().is_empty() {
+                    ui.colored_label(crate::ui::theme::rgb(180, 100, 0), "The guest tools report no IP address for this VM: type its address or host name.");
+                }
+                if let Some(r) = same_machine(remotes, c) {
+                    ui.horizontal(|ui| {
+                        ui.label(format!("Same address already in Remote: {}", r.path_label()));
+                        if ui.button("🔗 Use that one").on_hover_text("Link the existing connection, with its login, to this VM instead of adding a new one").clicked() {
+                            link = Some(RemoteConnection { vm_uuid: c.vm_uuid.clone(), ..r.clone() });
+                        }
+                    });
+                }
+                ui.add_space(4.0);
+            }
             egui::Grid::new("remote_editor").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
                 ui.label("Name:");
                 ui.add(egui::TextEdit::singleline(&mut c.name).hint_text("shown in the tree (default: host)").desired_width(320.0));
+                ui.end_row();
+                ui.label("Put it in:");
+                egui::ComboBox::from_id_salt("remote_place_pick").selected_text(c.path().join(" / ")).width(320.0).height(320.0).show_ui(ui, |ui| {
+                    let here = c.path().join("/");
+                    for p in &places {
+                        if ui.selectable_label(&here == p, p.replace('/', " / ")).clicked() {
+                            place(c, &split_folder(p));
+                        }
+                    }
+                });
+                ui.end_row();
+                ui.label("Customer:");
+                ui.add(egui::TextEdit::singleline(&mut c.customer).hint_text("or type a new one").desired_width(320.0));
+                ui.end_row();
+                ui.label("Folder:");
+                ui.add(egui::TextEdit::singleline(&mut c.folder).hint_text("sub-folders under the customer, e.g. Site A/Servers").desired_width(320.0));
                 ui.end_row();
                 ui.label("Host / IP:");
                 ui.add(egui::TextEdit::singleline(&mut c.host).desired_width(320.0));
@@ -1972,21 +2190,6 @@ fn editor_window(ctx: &egui::Context, remotes: &[RemoteConnection], st: &mut Rem
                     ui.add(egui::TextEdit::singleline(&mut c.key_passphrase).password(!ed.show_secret).hint_text("if the key is protected").desired_width(320.0));
                     ui.end_row();
                 }
-                ui.label("Customer:");
-                ui.horizontal(|ui| {
-                    ui.add(egui::TextEdit::singleline(&mut c.customer).desired_width(220.0));
-                    egui::ComboBox::from_id_salt("remote_customer_pick").selected_text("pick").width(90.0).show_ui(ui, |ui| {
-                        for cu in &customers {
-                            if ui.selectable_label(&c.customer == cu, cu).clicked() {
-                                c.customer = cu.clone();
-                            }
-                        }
-                    });
-                });
-                ui.end_row();
-                ui.label("Folder:");
-                ui.add(egui::TextEdit::singleline(&mut c.folder).hint_text("sub-folders under the customer, e.g. Site A/Servers").desired_width(320.0));
-                ui.end_row();
                 ui.label("Tags:");
                 ui.add(egui::TextEdit::singleline(&mut ed.tags_text).hint_text("comma separated").desired_width(320.0));
                 ui.end_row();
@@ -2000,7 +2203,7 @@ fn editor_window(ctx: &egui::Context, remotes: &[RemoteConnection], st: &mut Rem
             }
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                if ui.button(RichText::new("💾 Save").strong()).clicked() {
+                if ui.button(RichText::new(if ed.connect { "💾 Save and connect" } else { "💾 Save" }).strong()).clicked() {
                     save = true;
                 }
                 if ui.button("Cancel").clicked() {
@@ -2008,7 +2211,16 @@ fn editor_window(ctx: &egui::Context, remotes: &[RemoteConnection], st: &mut Rem
                 }
             });
         });
-    if save {
+    if let Some(r) = link {
+        st.selected = Some(r.id.clone());
+        st.connect_after = ed.connect.then(|| r.id.clone());
+        *action = RemoteAction::Save(r);
+        st.editor = None;
+    } else if save {
+        let no_login = {
+            let c = ed.conn.with_inherited(&st.creds).0;
+            c.protocol == RemoteProtocol::Ssh && c.username.trim().is_empty()
+        };
         let ed = st.editor.as_mut().unwrap();
         let port = ed.port_text.trim();
         let parsed_port = if port.is_empty() { Some(0) } else { port.parse::<u16>().ok() };
@@ -2017,6 +2229,8 @@ fn editor_window(ctx: &egui::Context, remotes: &[RemoteConnection], st: &mut Rem
             ed.error = Some("Enter a valid host name or IP address.".into());
         } else if parsed_port.is_none() {
             ed.error = Some("The port must be a number from 1 to 65535 (empty = default).".into());
+        } else if ed.connect && no_login {
+            ed.error = Some("Enter the user name, or choose a folder that has an SSH login.".into());
         } else {
             let mut c = ed.conn.clone();
             c.host = host;
@@ -2026,6 +2240,7 @@ fn editor_window(ctx: &egui::Context, remotes: &[RemoteConnection], st: &mut Rem
             c.folder = c.folder.split('/').map(str::trim).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("/");
             c.tags = ed.tags_text.split(',').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect();
             st.selected = Some(c.id.clone());
+            st.connect_after = ed.connect.then(|| c.id.clone());
             *action = RemoteAction::Save(c);
             st.editor = None;
         }
@@ -2085,6 +2300,129 @@ mod tests {
         assert!(matches(&c, "ssh"));
         assert!(matches(&c, "10.0.0"));
         assert!(!matches(&c, "rdp"));
+    }
+
+    #[test]
+    fn a_vm_can_go_in_any_folder() {
+        let mut r = RemoteConnection { id: "1".into(), host: "srv.example".into(), customer: "Acme".into(), folder: "Site A/Servers".into(), protocol: RemoteProtocol::Ssh, ..Default::default() };
+        let d = destinations(&[r.clone()], &["Beta/Lab".into()]);
+        assert_eq!(d, ["Acme", "Acme/Site A", "Acme/Site A/Servers", "Beta", "Beta/Lab"]);
+        let vm = RemoteConnection { host: " SRV.example".into(), vm_uuid: "vm".into(), protocol: RemoteProtocol::Ssh, ..Default::default() };
+        assert_eq!(same_machine(&[r.clone()], &vm).map(|c| c.id.as_str()), Some("1"));
+        assert!(same_machine(&[r.clone()], &RemoteConnection { protocol: RemoteProtocol::Rdp, ..vm.clone() }).is_none());
+        r.vm_uuid = "other".into();
+        assert!(same_machine(&[r.clone()], &vm).is_none(), "already another VM");
+        assert!(same_machine(&[RemoteConnection { protocol: RemoteProtocol::Ssh, ..Default::default() }], &RemoteConnection { host: String::new(), ..vm }).is_none());
+    }
+
+    /// One frame of an SSH session next to a button, as in the app.
+    fn ssh_frame(ctx: &egui::Context, st: &mut RemoteState, events: Vec<egui::Event>) -> egui::FullOutput {
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 500.0))), events, focused: true, ..Default::default() };
+        ctx.run(input, |ctx| {
+            egui::TopBottomPanel::top("menu").show(ctx, |ui| ui.button("Menu"));
+            egui::CentralPanel::default().show(ctx, |ui| session_view(ui, st, "a", None, 0.0, &mut RemoteAction::None));
+        })
+    }
+
+    fn ssh_state(text: &str) -> (RemoteState, tokio::sync::mpsc::UnboundedReceiver<crate::ssh::Input>) {
+        let (ssh, rx) = SshSession::fake(text);
+        let s = RemoteSession { conn_id: "a".into(), title: "a".into(), kind: SessionKind::Ssh(Arc::new(ssh)), texture: None, last_version: 0, focused: true, pressed: HashSet::new(), rdp_pending: None, wheel_acc: 0.0, reconnect_req: false, detached: false, window_full: false, raise: false, had_keys: false };
+        (RemoteState { sessions: vec![s], active: Some("a".into()), ..Default::default() }, rx)
+    }
+
+    fn key(key: Key, modifiers: egui::Modifiers) -> egui::Event {
+        egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }
+    }
+
+    fn sent(rx: &mut tokio::sync::mpsc::UnboundedReceiver<crate::ssh::Input>) -> Vec<u8> {
+        let mut out = Vec::new();
+        while let Ok(c) = rx.try_recv() {
+            if let crate::ssh::Input::Data(b) = c {
+                out.extend(b);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn tab_stays_in_the_ssh_console() {
+        let (mut st, mut rx) = ssh_state("$ ");
+        let ctx = egui::Context::default();
+        for _ in 0..3 {
+            ssh_frame(&ctx, &mut st, vec![]);
+        }
+        let own = ctx.memory(|m| m.focused()).expect("the console has the focus");
+        for k in [Key::Tab, Key::ArrowUp, Key::Escape, Key::Tab] {
+            ssh_frame(&ctx, &mut st, vec![key(k, egui::Modifiers::NONE)]);
+            assert_eq!(ctx.memory(|m| m.focused()), Some(own), "{:?} moved the focus to the app", k);
+        }
+        assert_eq!(sent(&mut rx), b"\t\x1b[A\x1b\t");
+        // a text field takes the keyboard away from the console
+        ctx.memory_mut(|m| m.request_focus(egui::Id::new("field")));
+        ssh_frame(&ctx, &mut st, vec![key(Key::Tab, egui::Modifiers::NONE)]);
+        assert!(!st.sessions[0].focused);
+        assert!(sent(&mut rx).is_empty());
+    }
+
+    #[test]
+    fn a_session_moves_to_its_window_and_back() {
+        let (mut st, _rx) = ssh_state("$ ");
+        let (ssh, _rx2) = SshSession::fake("$ ");
+        st.sessions.push(RemoteSession { conn_id: "b".into(), title: "b".into(), kind: SessionKind::Ssh(Arc::new(ssh)), texture: None, last_version: 0, focused: false, pressed: HashSet::new(), rdp_pending: None, wheel_acc: 0.0, reconnect_req: false, detached: false, window_full: false, raise: false, had_keys: false });
+        st.fullscreen = true;
+        st.detach("a");
+        assert_eq!(st.active.as_deref(), Some("b"), "the main window shows another session");
+        assert!(!st.fullscreen);
+        st.detach("b");
+        assert_eq!(st.active, None);
+        assert!(!st.captures_keyboard());
+        // connecting again brings the window up, instead of a second session
+        st.connect(&RemoteConnection { id: "a".into(), ..Default::default() });
+        assert_eq!((st.sessions.len(), st.active.as_deref()), (2, None));
+        let ctx = egui::Context::default();
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 700.0))), ..Default::default() };
+        let _ = ctx.run(input, |ctx| {
+            detached_windows(ctx, &[], &mut st);
+        });
+        assert!(st.sessions.iter().all(|s| s.detached && matches!(s.status(), VncStatus::Connected { .. })));
+        st.dock("a");
+        assert_eq!(st.active.as_deref(), Some("a"));
+        st.close("a");
+        assert_eq!(st.active, None, "b is still in its window");
+    }
+
+    #[test]
+    fn dragging_in_the_ssh_console_copies() {
+        let (mut st, mut rx) = ssh_state("hello world\r\nsecond line");
+        let ctx = egui::Context::default();
+        for _ in 0..3 {
+            ssh_frame(&ctx, &mut st, vec![]);
+        }
+        let area = ctx.read_response(ctx.memory(|m| m.focused()).unwrap()).unwrap().rect.shrink(4.0);
+        let (cw, ch) = crate::ui::terminal::cell_size(&ctx);
+        let at = |row: f32, col: f32| area.min + Vec2::new(col * cw, (row + 0.5) * ch);
+        let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        let (a, b) = (at(0.0, 6.0), at(1.0, 6.0));
+        ssh_frame(&ctx, &mut st, vec![egui::Event::PointerMoved(a)]);
+        ssh_frame(&ctx, &mut st, vec![button(a, true)]);
+        ssh_frame(&ctx, &mut st, vec![egui::Event::PointerMoved(b)]);
+        ssh_frame(&ctx, &mut st, vec![egui::Event::PointerMoved(b)]);
+        let o = ssh_frame(&ctx, &mut st, vec![button(b, false)]);
+        assert_eq!(o.platform_output.copied_text, "world\nsecond");
+        // Ctrl+Shift+C copies again, Ctrl+C is still the interrupt
+        let shift = egui::Modifiers { shift: true, ..egui::Modifiers::CTRL };
+        let mut raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 500.0))), events: vec![egui::Event::Copy], modifiers: shift, focused: true, ..Default::default() };
+        let mut run = |raw: egui::RawInput| {
+            ctx.run(raw, |ctx| {
+                egui::TopBottomPanel::top("menu").show(ctx, |ui| ui.button("Menu"));
+                egui::CentralPanel::default().show(ctx, |ui| session_view(ui, &mut st, "a", None, 0.0, &mut RemoteAction::None));
+            })
+        };
+        assert_eq!(run(raw.clone()).platform_output.copied_text, "world\nsecond");
+        assert!(sent(&mut rx).is_empty());
+        raw.modifiers = egui::Modifiers::CTRL;
+        assert_eq!(run(raw).platform_output.copied_text, "");
+        assert_eq!(sent(&mut rx), [3]);
     }
 
     #[test]
