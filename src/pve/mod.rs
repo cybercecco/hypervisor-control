@@ -83,6 +83,9 @@ const REFRESH: Duration = Duration::from_secs(5);
 const SLOW_REFRESH: Duration = Duration::from_secs(30);
 const TASK_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
+/// An agent is asked again for its version after this time.
+const AGENT_INFO_REFRESH: Duration = Duration::from_secs(180);
+
 /// Data refreshed on the slow cycle.
 #[derive(Default)]
 struct Slow {
@@ -94,6 +97,8 @@ struct Slow {
     snapshots: HashMap<String, Value>,
     guest_net: HashMap<String, Vec<map::GuestIface>>,
     agents: HashMap<String, crate::model::GuestAgent>,
+    /// Version and distribution told by each agent, and when
+    agent_info: HashMap<String, (Instant, String, String)>,
     extra: Extra,
 }
 
@@ -284,6 +289,7 @@ fn refresh(ctx: &Ctx, login_host: &str, slow: &mut Slow) -> Result<(), String> {
         let mut snaps = HashMap::new();
         let mut guest_net = HashMap::new();
         let mut agents = HashMap::new();
+        let mut agent_info = HashMap::new();
         for g in &list {
             let kind = sv(g, "type");
             if kind != "qemu" && kind != "lxc" {
@@ -298,8 +304,19 @@ fn refresh(ctx: &Ctx, login_host: &str, slow: &mut Slow) -> Result<(), String> {
                     let agent = if !agent_enabled(&c) {
                         GuestAgent::Disabled
                     } else if let Ok(v) = api.get(&format!("/nodes/{}/qemu/{}/agent/network-get-interfaces", enc(&node), vmid)) {
-                        guest_net.insert(map::vm_ref(&kind, vmid), map::parse_agent_ifaces(&v));
-                        GuestAgent::Running(String::new())
+                        let vref = map::vm_ref(&kind, vmid);
+                        guest_net.insert(vref.clone(), map::parse_agent_ifaces(&v));
+                        let info = match slow.agent_info.remove(&vref) {
+                            Some(i) if i.0.elapsed() < AGENT_INFO_REFRESH => i,
+                            _ => {
+                                let ask = |cmd: &str| api.get(&format!("/nodes/{}/qemu/{}/agent/{}", enc(&node), vmid, cmd)).unwrap_or_default();
+                                let (version, distro) = map::parse_agent_info(&ask("info"), &ask("get-osinfo"));
+                                (Instant::now(), version, distro)
+                            }
+                        };
+                        let version = info.1.clone();
+                        agent_info.insert(vref, info);
+                        GuestAgent::Running(version)
                     } else {
                         GuestAgent::NoAnswer
                     };
@@ -322,6 +339,7 @@ fn refresh(ctx: &Ctx, login_host: &str, slow: &mut Slow) -> Result<(), String> {
         slow.snapshots = snaps;
         slow.guest_net = guest_net;
         slow.agents = agents;
+        slow.agent_info = agent_info;
         slow.extra = fetch_extra(api, &list);
     }
 
@@ -339,6 +357,7 @@ fn refresh(ctx: &Ctx, login_host: &str, slow: &mut Slow) -> Result<(), String> {
     });
     for vm in r.vms.iter_mut().filter(|v| v.power_state == crate::model::VmPowerState::Running) {
         vm.agent = slow.agents.get(&vm.opaque_ref).cloned().unwrap_or_default();
+        vm.agent_distro = slow.agent_info.get(&vm.opaque_ref).map(|i| i.2.clone()).unwrap_or_default();
     }
     let _ = ctx.events.send(XenEvent::RecordsUpdated {
         pool: r.pool,

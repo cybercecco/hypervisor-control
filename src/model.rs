@@ -46,6 +46,12 @@ pub enum GuestAgent {
 pub struct VmRecord {
     #[serde(default)]
     pub agent: GuestAgent,
+    /// Proxmox: distribution seen by the agent ("debian:12"), empty when not known
+    #[serde(default)]
+    pub agent_distro: String,
+    /// XCP-ng: Windows Update provides the Citrix drivers
+    #[serde(default)]
+    pub vendor_device: bool,
     pub opaque_ref: String,
     pub uuid: String,
     pub name_label: String,
@@ -698,6 +704,8 @@ impl ClusterState {
                 is_default_template: false,
                 ip_addresses: Vec::new(),
                 agent: Default::default(),
+                agent_distro: String::new(),
+                vendor_device: false,
                 console_url: "https://192.0.2.101/console?uuid=a001-0001-0001-0001".into(),
                 console_protocol: "rfb".into(),
                 ha_restart_priority: String::new(),
@@ -726,6 +734,8 @@ impl ClusterState {
                 is_default_template: false,
                 ip_addresses: Vec::new(),
                 agent: Default::default(),
+                agent_distro: String::new(),
+                vendor_device: false,
                 console_url: "https://192.0.2.101/console?uuid=a002-0002-0002-0002".into(),
                 console_protocol: "rfb".into(),
                 ha_restart_priority: String::new(),
@@ -754,6 +764,8 @@ impl ClusterState {
                 is_default_template: false,
                 ip_addresses: Vec::new(),
                 agent: Default::default(),
+                agent_distro: String::new(),
+                vendor_device: false,
                 console_url: "https://192.0.2.102/console?uuid=a003-0003-0003-0003".into(),
                 console_protocol: "rfb".into(),
                 ha_restart_priority: String::new(),
@@ -782,6 +794,8 @@ impl ClusterState {
                 is_default_template: false,
                 ip_addresses: Vec::new(),
                 agent: Default::default(),
+                agent_distro: String::new(),
+                vendor_device: false,
                 console_url: "https://192.168.1.102/console?uuid=a004-0004-0004-0004".into(),
                 console_protocol: "rfb".into(),
                 ha_restart_priority: String::new(),
@@ -810,6 +824,8 @@ impl ClusterState {
                 is_default_template: false,
                 ip_addresses: Vec::new(),
                 agent: Default::default(),
+                agent_distro: String::new(),
+                vendor_device: false,
                 console_url: "https://192.168.1.102/console?uuid=a005-0005-0005-0005".into(),
                 console_protocol: "rfb".into(),
                 ha_restart_priority: String::new(),

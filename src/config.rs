@@ -431,8 +431,9 @@ impl AppConfig {
     /// Load the persistent connection configuration from disk.
     pub fn load() -> Self {
         let path = Self::config_file_path();
-        if let Ok(content) = std::fs::read_to_string(&path) {
-            if let Ok(mut config) = serde_json::from_str::<AppConfig>(&content) {
+        let read = read_config(&path);
+        if let Ok(Some(mut config)) = read {
+            {
                 // Tighten permissions on files written by older versions.
                 let _ = restrict_permissions(&path);
 
@@ -516,12 +517,12 @@ impl AppConfig {
         }
 
         // An existing but unreadable file is kept aside, never overwritten.
-        if path.exists() {
+        if let Err(why) = read {
             let backup = path.with_extension(format!(
                 "json.unreadable-{}",
                 std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
             ));
-            eprintln!("WARNING: cannot parse {:?}; moved to {:?}", path, backup);
+            eprintln!("WARNING: cannot read {:?} ({}); moved to {:?}", path, why, backup);
             let _ = std::fs::rename(&path, &backup);
         }
         // New installation: empty configuration (no pools, no demo server).
@@ -659,6 +660,26 @@ impl AppConfig {
     }
 }
 
+/// The saved configuration; `None` when there is none yet. A failure is tried again for a moment:
+/// one failed read must not make the application start empty.
+fn read_config(path: &std::path::Path) -> Result<Option<AppConfig>, String> {
+    let mut why = String::new();
+    for attempt in 0..5 {
+        if attempt > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        match std::fs::read_to_string(path) {
+            Ok(text) => match serde_json::from_str(&text) {
+                Ok(config) => return Ok(Some(config)),
+                Err(e) => why = e.to_string(),
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => why = e.to_string(),
+        }
+    }
+    Err(why)
+}
+
 /// Set by screenshot runs (they show demo data): nothing is written to the configuration.
 pub static READ_ONLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -770,6 +791,24 @@ mod tests {
         std::fs::write(&file, "second").unwrap();
         backup_before_write(&file, b"third");
         assert_eq!(std::fs::read_dir(dir.join("backups")).unwrap().count(), 1, "one copy every 10 minutes");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn one_failed_read_does_not_empty_the_configuration() {
+        let dir = std::env::temp_dir().join(format!("inxpire_read_test_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("connections.json");
+        assert!(matches!(read_config(&file), Ok(None)), "new installation");
+        std::fs::write(&file, "{ broken").unwrap();
+        assert!(read_config(&file).is_err());
+        let (f, good) = (file.clone(), serde_json::to_string(&AppConfig::default()).unwrap());
+        let fixer = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            write_private_file(&f, good.as_bytes()).unwrap();
+        });
+        assert!(matches!(read_config(&file), Ok(Some(_))), "readable a moment later");
+        fixer.join().unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
 

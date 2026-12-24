@@ -401,8 +401,20 @@ pub fn restart() {
 
 // ---------------------------------------------------------------- HTTPS GET
 
+/// Where an HTTPS address redirects to (not followed).
+pub(crate) fn redirect_of(url: &str) -> Result<String, String> {
+    if !url.starts_with("https://") {
+        return Err("refusing a non-HTTPS URL".into());
+    }
+    let (mut s, u) = crate::net::connect_url(url, Duration::from_secs(60))?;
+    let req = format!("GET {} HTTP/1.1\r\nHost: {}\r\nUser-Agent: {}\r\nConnection: close\r\n\r\n", u.path, u.host, USER_AGENT);
+    s.write_all(req.as_bytes()).map_err(|e| e.to_string())?;
+    let head = crate::net::read_http_head(&mut s)?;
+    head.header("location").map(str::to_string).ok_or_else(|| format!("HTTP {} from {}: no redirect", head.status, u.host))
+}
+
 /// GET over HTTPS (system certificate store), following redirects, up to `max` bytes.
-fn http_get(url: &str, max: usize) -> Result<Vec<u8>, String> {
+pub(crate) fn http_get(url: &str, max: usize) -> Result<Vec<u8>, String> {
     let mut url = url.to_string();
     for _ in 0..6 {
         if !url.starts_with("https://") {

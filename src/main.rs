@@ -1,6 +1,8 @@
 // Release builds on Windows: GUI subsystem, no console window behind the app.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod agents;
+mod win_agent;
 mod branding;
 mod config;
 mod net;
@@ -225,12 +227,22 @@ fn main() {
         let win = mode == "windows";
         let i = app.state.vms.iter().position(|v| v.power_state == VmPowerState::Running && ui::dialogs::guest_agent::is_windows(v) == win).unwrap();
         app.state.vms[i].agent = if mode == "old" { model::GuestAgent::Running("7.4.50-1".into()) } else { model::GuestAgent::Missing };
+        // the tree shows both marks
+        if let Some(v) = app.state.vms.iter_mut().filter(|v| v.power_state == VmPowerState::Running).last() {
+            v.agent = model::GuestAgent::Missing;
+            v.uptime_seconds = 9000;
+        }
         if mode == "old" {
             app.state.vms[i].ip_address.clear();
         }
+        if win {
+            app.state.vms[i].agent = model::GuestAgent::Running("9.1.200-0".into());
+        }
+        let release = |v: &str| Some(agents::Release { version: v.into(), files: vec![] });
+        agents::set_demo(agents::Latest { xe_linux: Some(agents::known_xe_linux()), xcp_windows: release("9.2.445"), ..Default::default() });
         app.state.vms[i].uptime_seconds = 9000;
         let vm = app.state.vms[i].clone();
-        app.app_config.remotes = vec![config::RemoteConnection { username: "admin".into(), password: "x".into(), ..app.remote_for_vm(&vm, Some(config::RemoteProtocol::Ssh)) }];
+        app.app_config.remotes = vec![config::RemoteConnection { username: "admin".into(), password: "x".into(), ..app.remote_for_vm(&vm, None) }];
         app.guest_agent.open(app.active_slot_id, &app.state, &vm);
         app.selected = SelectedItem::Vm(vm.opaque_ref);
         app.active_tab = DetailTab::General;
@@ -325,6 +337,7 @@ struct XcpCenterApp {
     pve_create: ui::dialogs::pve_create::PveCreateDialog,
     pve_ha: ui::dialogs::pve_ha::PveHaDialog,
     guest_agent: ui::dialogs::guest_agent::GuestAgentDialog,
+    agents_checked: Option<std::time::Instant>,
     pve_backups: ui::tabs::backups::PveBackupsUi,
     pve_files: ui::dialogs::pve_files::PveFilesDialog,
     pve_admin: ui::dialogs::pve_admin::PveAdminDialog,
@@ -429,6 +442,7 @@ impl XcpCenterApp {
             pve_create: Default::default(),
             pve_ha: Default::default(),
             guest_agent: Default::default(),
+            agents_checked: None,
             pve_backups: Default::default(),
             pve_files: Default::default(),
             pve_admin: Default::default(),
@@ -971,10 +985,10 @@ impl XcpCenterApp {
         };
         match act {
             A::None => {}
-            A::AddSsh(vm) => {
+            A::AddLogin(vm, protocol) => {
                 let active = self.active_slot_id;
                 self.activate_slot(slot);
-                let c = self.remote_for_vm(&vm, Some(config::RemoteProtocol::Ssh));
+                let c = self.remote_for_vm(&vm, Some(protocol));
                 self.activate_slot(active);
                 self.remote.editor = Some(ui::remote::Editor::for_vm(c, false));
             }
@@ -987,6 +1001,7 @@ impl XcpCenterApp {
                     _ => self.state.push_event(&now, "ERROR", "guest.agent", "Cannot turn on the guest agent option: VM not found".into()),
                 }
             }
+            A::Snapshot { slot, vm_ref, name } => send(self, slot, XenCommand::VmSnapshot { vm_ref, name }),
             A::InsertIso { slot, vbd_ref, vdi_ref } => send(self, slot, XenCommand::VbdInsert { vbd_ref, vdi_ref }),
             A::EjectIso { slot, vbd_ref } => send(self, slot, XenCommand::VbdEject { vbd_ref }),
             A::OpenUrl(url) => {
@@ -1452,6 +1467,15 @@ impl eframe::App for XcpCenterApp {
         }
         self.mcp_poll(ctx);
         rdp::poll_clipboard();
+
+        // Current guest agent versions, once there are VMs to compare them with
+        if self.agents_checked.is_none_or(|t| t.elapsed().as_secs() >= 5) && self.screenshot_path.is_none() {
+            self.agents_checked = Some(std::time::Instant::now());
+            let vms = || std::iter::once(&self.state).chain(self.other_slots.iter().map(|s| &s.state)).filter(|s| s.connected).flat_map(|s| s.vms.iter());
+            if vms().next().is_some() {
+                agents::refresh_if_needed(vms().map(|v| v.agent_distro.clone()));
+            }
+        }
 
         // Ctrl+F: search field above the tree (not on the console tab: there the keys go to the guest)
         // nor while a remote session has the keyboard (Ctrl+F is "forward" in a shell)
@@ -4529,6 +4553,8 @@ impl XcpCenterApp {
             is_default_template: false,
             ip_addresses: Vec::new(),
             agent: Default::default(),
+            agent_distro: String::new(),
+            vendor_device: false,
             console_url: String::new(),
             console_protocol: "rfb".into(),
             ha_restart_priority: String::new(),

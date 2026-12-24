@@ -1,6 +1,6 @@
 [package]
 name = "inxpire_xcp_control"
-version = "0.9.49"
+version = "0.9.51"
 edition = "2021"
 license = "BSD-2-Clause"
 description = "inXpire Hypervisor Control - management console for XCP-ng / XenServer pools and Proxmox VE clusters"
@@ -46,6 +46,9 @@ tokio = { version = "1", features = ["rt", "sync", "time", "net", "macros"] }
 # crypto toolchain), vt100 parses the terminal output.
 # hash-sha1 kept on purpose: ssh-rsa / SHA-1 key exchange of older switches, firewalls and
 # NAS the maintainer manages; modern algorithms (Ed25519, rsa-sha2-*) are still preferred.
+# WinRM: guest agent installation on Windows VMs (NTLM, messages always encrypted)
+flate2 = "1"
+winrm-rs = { version = "=3.1.0", features = ["blocking"] }
 russh = { version = "0.66", default-features = false, features = ["ring", "flate2", "cipher-aes-ctr", "cipher-aes-gcm", "kex-dh", "kex-ecdh", "key-ecdsa", "key-rsa", "key-encryption", "hash-sha1"] }
 vt100 = "0.18"
 # Native "open file" dialog (SSH key): xdg portal on Linux, system dialog elsewhere

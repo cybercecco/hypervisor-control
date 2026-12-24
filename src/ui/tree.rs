@@ -987,6 +987,18 @@ fn render_vm_row(
                                             ui.label(RichText::new("🛡").size(11.0).color(col)).on_hover_text(tip);
                                         }
 
+                                        // Guest agent absent or too old
+                                        {
+                                            use crate::ui::dialogs::guest_agent::{problem, Problem as P};
+                                            let mark = problem(vm, state.is_proxmox()).map(|p| match p {
+                                                P::Absent(t) => (crate::ui::theme::rgb(200, 40, 40), format!("{}\nInstall it from the General tab", t)),
+                                                P::Outdated(t) => (crate::ui::theme::rgb(230, 140, 0), format!("{}\nUpdate it from the General tab", t)),
+                                            });
+                                            if let Some((col, tip)) = mark {
+                                                ui.label(RichText::new("🔧").size(11.0).color(col)).on_hover_text(tip);
+                                            }
+                                        }
+
                                         // Found by address: show which one
                                         if let Some(ip) = found_ip {
                                             ui.label(RichText::new(ip).size(11.0).color(crate::ui::theme::rgb(0, 102, 204)));

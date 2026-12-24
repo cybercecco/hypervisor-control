@@ -24,7 +24,7 @@ fn no_address_reason(vm: &crate::model::VmRecord, proxmox: bool) -> Option<&'sta
     if vm.power_state != VmPowerState::Running || !matches!(vm.ip_address.as_str(), "" | "---") {
         return None;
     }
-    Some(if crate::ui::dialogs::guest_agent::outdated(vm, proxmox) {
+    Some(if crate::ui::dialogs::guest_agent::misses_enx(vm, proxmox) {
         "The agent runs but reports no address. This version does not know network cards named enX0, used by recent Linux systems: update it."
     } else {
         "The agent runs but reports no address: check the network inside the VM."
@@ -193,27 +193,26 @@ pub fn render_general_tab(ui: &mut Ui, state: &ClusterState, selected: &Selected
                                 use crate::model::GuestAgent as A;
                                 let name = if state.is_proxmox() { "QEMU guest agent" } else { "Guest tools" };
                                 let (green, amber, gray) = (crate::ui::theme::rgb(20, 140, 60), crate::ui::theme::rgb(190, 110, 0), crate::ui::theme::rgb(110, 120, 135));
-                                let (text, color, install) = match &vm.agent {
-                                    A::Running(v) if v.is_empty() => (format!("{} running", name), green, false),
-                                    A::Running(v) => (format!("{} running (version {})", name, v), green, false),
-                                    // The agent reports a little after the guest has started
-                                    A::Missing if (1..120).contains(&vm.uptime_seconds) => ("VM just started: waiting for the agent".to_string(), gray, false),
-                                    A::Missing => (format!("{} not installed", name), amber, true),
-                                    A::NoAnswer => (format!("{} not answering: not installed or stopped", name), amber, true),
-                                    A::Disabled => (format!("{} turned off in the VM options", name), amber, true),
-                                    A::Unknown if vm.power_state != VmPowerState::Running => ("Known when the VM is running".to_string(), gray, false),
-                                    A::Unknown => ("Not checked yet".to_string(), gray, false),
+                                use crate::ui::dialogs::guest_agent::{just_started, problem, Problem};
+                                let problem = problem(vm, state.is_proxmox());
+                                let (text, color) = match (&problem, &vm.agent) {
+                                    (Some(Problem::Absent(t) | Problem::Outdated(t)), _) => (t.clone(), amber),
+                                    (None, A::Running(v)) if v.is_empty() => (format!("{} running", name), green),
+                                    (None, A::Running(v)) => (format!("{} running (version {})", name, v), green),
+                                    _ if vm.power_state != VmPowerState::Running => ("Known when the VM is running".to_string(), gray),
+                                    (None, A::Missing) if just_started(vm) => ("VM just started: waiting for the agent".to_string(), gray),
+                                    _ => ("Not checked yet".to_string(), gray),
                                 };
                                 ui.label(RichText::new("Guest Agent:").strong().size(12.0).color(crate::ui::theme::rgb(50, 60, 75)));
                                 ui.horizontal(|ui| {
                                     ui.label(RichText::new(text).size(12.0).color(color));
-                                    if crate::ui::dialogs::guest_agent::outdated(vm, state.is_proxmox()) {
+                                    if matches!(problem, Some(Problem::Outdated(_))) {
                                         ui.add_space(8.0);
-                                        if ui.button(RichText::new("Update...").size(11.0)).on_hover_text("Too old to report the address of network cards named enX0. Update it with the login this VM has in the Remote tab").clicked() {
+                                        if ui.button(RichText::new("Update...").size(11.0)).on_hover_text("Update it with the login this VM has in the Remote tab").clicked() {
                                             action = GeneralAction::InstallAgent { vm_ref: vm.opaque_ref.clone() };
                                         }
                                     }
-                                    if install {
+                                    if matches!(problem, Some(Problem::Absent(_))) {
                                         ui.add_space(8.0);
                                         if ui.button(RichText::new("Install...").size(11.0)).on_hover_text("Install it with the login this VM has in the Remote tab").clicked() {
                                             action = GeneralAction::InstallAgent { vm_ref: vm.opaque_ref.clone() };

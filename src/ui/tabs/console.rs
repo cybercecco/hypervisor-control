@@ -1484,6 +1484,8 @@ fn dom0_console_vm(host: &crate::model::HostRecord) -> Option<VmRecord> {
         is_default_template: false,
         ip_addresses: Vec::new(),
         agent: Default::default(),
+        agent_distro: String::new(),
+        vendor_device: false,
         console_url: host.dom0_console_url.clone(),
         console_protocol: if host.dom0_console_url == "pve:shell" { "pve".into() } else { "rfb".into() },
         ha_restart_priority: String::new(),

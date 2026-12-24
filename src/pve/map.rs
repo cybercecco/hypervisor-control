@@ -195,6 +195,12 @@ pub(crate) fn usable_ip(ip: &str) -> bool {
     !(ip.is_empty() || ip.starts_with("127.") || ip == "::1" || ip.starts_with("169.254.") || ip.to_ascii_lowercase().starts_with("fe80:"))
 }
 
+/// Version and distribution from the `agent/info` and `agent/get-osinfo` answers.
+pub fn parse_agent_info(info: &Value, os: &Value) -> (String, String) {
+    let inner = |v: &Value| v.get("result").cloned().unwrap_or_else(|| v.clone());
+    (inner(info)["version"].as_str().unwrap_or("").trim().to_string(), crate::agents::distro_key(&inner(os)))
+}
+
 /// `agent/network-get-interfaces` answer (`{result: [...]}` or the list itself).
 pub fn parse_agent_ifaces(v: &Value) -> Vec<GuestIface> {
     let list = v.get("result").unwrap_or(v);
@@ -370,6 +376,8 @@ pub fn build(inp: &Inputs) -> Records {
             is_default_template: false,
             ip_addresses: Vec::new(),
             agent: Default::default(),
+            agent_distro: String::new(),
+            vendor_device: false,
             console_url: String::new(),
             console_protocol: "pve".into(),
             ha_restart_priority: String::new(),
@@ -705,6 +713,13 @@ fn guest_devices(r: &mut Records, vref: &str, kind: &str, node: &str, cfg: &Valu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn agent_info() {
+        let os = serde_json::json!({"result": {"id": "debian", "version-id": "12", "version": "12 (bookworm)"}});
+        assert_eq!(parse_agent_info(&serde_json::json!({"result": {"version": "7.2.22"}}), &os), ("7.2.22".to_string(), "debian:12".to_string()));
+        assert_eq!(parse_agent_info(&Value::Null, &Value::Null), (String::new(), String::new()));
+    }
 
     #[test]
     fn guest_tags_and_description() {

@@ -2652,6 +2652,8 @@ fn try_fetch_and_dispatch(
                 os_name,
                 ip_address: real_ip,
                 ip_addresses: real_ips,
+                agent_distro: String::new(),
+                vendor_device: v_val.get("has_vendor_device").and_then(|v| v.as_bool()).unwrap_or(false),
                 agent: match (power_state == crate::model::VmPowerState::Running, agent_ver.is_empty()) {
                     (false, _) => crate::model::GuestAgent::Unknown,
                     (true, true) => crate::model::GuestAgent::Missing,
