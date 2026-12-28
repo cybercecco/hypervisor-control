@@ -80,6 +80,12 @@ pub struct AppConfig {
     /// View > Dark theme (this PC only)
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dark_theme: bool,
+    /// Palette of the theme, one of `ui::theme::PALETTES`; empty = the first (this PC only)
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub palette: String,
+    /// Translucent panels over the globe, on unless turned off (this PC only)
+    #[serde(default = "default_true")]
+    pub glass: bool,
     /// MCP server for AI clients (this PC only)
     #[serde(default)]
     pub mcp: McpConfig,
@@ -363,6 +369,8 @@ impl Default for AppConfig {
             remote_folders: Vec::new(),
             remote_creds: Vec::new(),
             dark_theme: false,
+            palette: String::new(),
+            glass: true,
             mcp: McpConfig::default(),
         }
     }
@@ -881,7 +889,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("inxpire_remote_test_{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         *TEST_CONFIG_FILE.lock().unwrap() = Some(dir.join("connections.json"));
-        let mut cfg = AppConfig::default();
+        let mut cfg = AppConfig { palette: "teal".into(), glass: false, dark_theme: true, ..Default::default() };
         cfg.remotes.push(RemoteConnection {
             id: "r1".into(),
             host: "srv01".into(),
@@ -896,6 +904,7 @@ mod tests {
         let on_disk = std::fs::read_to_string(AppConfig::config_file_path()).unwrap();
         assert!(!on_disk.contains("Pw-remote") && !on_disk.contains("KEYDATA"));
         let back = AppConfig::load();
+        assert_eq!((back.palette.as_str(), back.glass, back.dark_theme), ("teal", false, true));
         assert_eq!(back.remotes[0].password, "Pw-remote");
         assert_eq!(back.remotes[0].path(), vec!["ACME", "Site A", "DB"]);
         assert_eq!(back.remotes[0].port(), 22);
@@ -953,6 +962,13 @@ mod tests {
     }
 
     #[test]
+    fn glass_is_on_until_turned_off() {
+        assert!(AppConfig::default().glass);
+        let old = r#"{"servers":[],"active_server_id":null,"auto_connect_on_startup":true}"#;
+        assert!(serde_json::from_str::<AppConfig>(old).unwrap().glass, "configuration of an older version");
+    }
+
+    #[test]
     fn test_server_config_defaults() {
         let srv = ServerConnectionConfig::default();
         assert!(srv.host.is_empty(), "no built-in server address");
@@ -977,6 +993,8 @@ mod tests {
             remote_folders: Vec::new(),
             remote_creds: Vec::new(),
             dark_theme: false,
+            palette: String::new(),
+            glass: false,
             mcp: McpConfig::default(),
         };
 

@@ -1,3 +1,4 @@
+use crate::ui::theme::Bold as _;
 use egui::{RichText, Window};
 use crate::config::{AppConfig, ServerConnectionConfig};
 
@@ -139,7 +140,7 @@ pub fn render_add_server_dialog(
             // Saved Profile Selector Bar
             ui.group(|ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Saved Pools:").strong());
+                    ui.label(RichText::new("Saved Pools:").bold());
                     
                     let current_selected_label = if let Some(pid) = &dialog.profile_id {
                         if let Some(srv) = config.servers.iter().find(|s| &s.id == pid) {
@@ -184,7 +185,7 @@ pub fn render_add_server_dialog(
                 .num_columns(2)
                 .spacing([14.0, 10.0])
                 .show(ui, |ui| {
-                    ui.label(RichText::new("Server type:").strong());
+                    ui.label(RichText::new("Server type:").bold());
                     ui.horizontal(|ui| {
                         let was = dialog.proxmox;
                         ui.radio_value(&mut dialog.proxmox, false, "XCP-ng / XenServer");
@@ -210,15 +211,15 @@ pub fn render_add_server_dialog(
                     });
                     ui.end_row();
 
-                    ui.label(RichText::new("Profile Name:").strong());
+                    ui.label(RichText::new("Profile Name:").bold());
                     ui.add(egui::TextEdit::singleline(&mut dialog.friendly_name).desired_width(280.0));
                     ui.end_row();
 
-                    ui.label(RichText::new("Server / IP:").strong());
+                    ui.label(RichText::new("Server / IP:").bold());
                     ui.add(egui::TextEdit::singleline(&mut dialog.server_host).hint_text("e.g. 192.168.1.10 or xcp-master.example.local").desired_width(280.0));
                     ui.end_row();
 
-                    ui.label(RichText::new("Port:").strong());
+                    ui.label(RichText::new("Port:").bold());
                     let mut port_str = dialog.server_port.to_string();
                     if ui.add(egui::TextEdit::singleline(&mut port_str).desired_width(90.0)).changed() {
                         if let Ok(p) = port_str.parse::<u16>() {
@@ -227,18 +228,18 @@ pub fn render_add_server_dialog(
                     }
                     ui.end_row();
 
-                    ui.label(RichText::new(if dialog.proxmox { "User or token ID:" } else { "Username:" }).strong());
+                    ui.label(RichText::new(if dialog.proxmox { "User or token ID:" } else { "Username:" }).bold());
                     let hint = if dialog.proxmox { "root@pam, or user@pve!tokenid for an API token" } else { "root" };
                     ui.add(egui::TextEdit::singleline(&mut dialog.username).hint_text(hint).desired_width(280.0));
                     ui.end_row();
 
                     let token = dialog.proxmox && dialog.username.contains('!');
-                    ui.label(RichText::new(if token { "Token secret:" } else { "Password:" }).strong());
+                    ui.label(RichText::new(if token { "Token secret:" } else { "Password:" }).bold());
                     ui.add(egui::TextEdit::singleline(&mut dialog.password).password(true).desired_width(280.0));
                     ui.end_row();
 
                     if dialog.proxmox && !token {
-                        ui.label(RichText::new("2FA code:").strong());
+                        ui.label(RichText::new("2FA code:").bold());
                         ui.add(egui::TextEdit::singleline(&mut dialog.otp).hint_text("only if the account has TOTP (not saved)").desired_width(280.0));
                         ui.end_row();
                     }
@@ -249,9 +250,9 @@ pub fn render_add_server_dialog(
             ui.add_space(6.0);
 
             // Persistence & Security Options
-            ui.label(RichText::new("Credentials & Security Configuration:").strong());
+            ui.label(RichText::new("Credentials & Security Configuration:").bold());
             
-            ui.checkbox(
+            crate::ui::theme::checkbox(ui, 
                 &mut dialog.remember_credentials,
                 RichText::new("💾 Save connection permanently (IP, user & encrypted password)").color(crate::ui::theme::rgb(0, 110, 200)),
             ).on_hover_text("Saves IP, username and settings in connections.json. The password is encrypted (AES-256-GCM) with a key kept in the OS keychain.");
@@ -270,13 +271,13 @@ pub fn render_add_server_dialog(
                 );
             }
 
-            ui.checkbox(
+            crate::ui::theme::checkbox(ui, 
                 &mut dialog.auto_connect,
                 "⚡ Connect automatically to this pool on application startup",
             );
 
-            ui.checkbox(&mut dialog.accept_self_signed, "Allow self-signed TLS certificates (standard XenServer/XCP-ng)");
-            ui.checkbox(&mut dialog.verify_tls, "Verify TLS Certificate with System PKI store");
+            crate::ui::theme::checkbox(ui, &mut dialog.accept_self_signed, "Allow self-signed TLS certificates (standard XenServer/XCP-ng)");
+            crate::ui::theme::checkbox(ui, &mut dialog.verify_tls, "Verify TLS Certificate with System PKI store");
 
             if let Some(err) = &dialog.error_message {
                 ui.add_space(6.0);
@@ -292,7 +293,7 @@ pub fn render_add_server_dialog(
             ui.separator();
 
             ui.horizontal(|ui| {
-                if ui.button(RichText::new("🔌 Connect").strong().color(crate::ui::theme::rgb(0, 90, 180))).clicked() {
+                if ui.button(RichText::new("🔌 Connect").bold().color(crate::ui::theme::rgb(0, 90, 180))).clicked() {
                     if dialog.server_host.trim().is_empty() {
                         dialog.error_message = Some("Please specify a valid server IP address or hostname.".into());
                     } else {

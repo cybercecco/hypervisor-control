@@ -2,6 +2,7 @@
 //! XenCenter does. Custom templates are cloned (fast clone) or copied to an
 //! SR; built-in templates get their disks from VM.provision and an empty DVD
 //! drive for the install ISO.
+use crate::ui::theme::Bold as _;
 use egui::{RichText, Window};
 
 use crate::model::{ClusterState, VmRecord};
@@ -107,7 +108,7 @@ pub fn render_new_vm_dialog(ctx: &egui::Context, dialog: &mut NewVmDialog, state
                 ui.label("This pool reports no templates.");
                 return;
             }
-            ui.label(RichText::new("1. Template").strong());
+            ui.label(RichText::new("1. Template").bold());
             ui.add(egui::TextEdit::singleline(&mut dialog.filter).hint_text("Search templates...").desired_width(f32::INFINITY));
             let q = dialog.filter.trim().to_lowercase();
             egui::ScrollArea::vertical().max_height(170.0).id_salt("tpl_list").show(ui, |ui| {
@@ -131,7 +132,7 @@ pub fn render_new_vm_dialog(ctx: &egui::Context, dialog: &mut NewVmDialog, state
             ui.add_space(6.0);
             ui.separator();
 
-            ui.label(RichText::new("2. Settings").strong());
+            ui.label(RichText::new("2. Settings").bold());
             egui::Grid::new("new_vm_grid").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
                 ui.label("Name:");
                 ui.add(egui::TextEdit::singleline(&mut dialog.name).desired_width(320.0));
@@ -190,7 +191,7 @@ pub fn render_new_vm_dialog(ctx: &egui::Context, dialog: &mut NewVmDialog, state
                     ui.end_row();
                 }
                 ui.label("");
-                ui.checkbox(&mut dialog.start, "Start the VM when it is created");
+                crate::ui::theme::checkbox(ui, &mut dialog.start, "Start the VM when it is created");
                 ui.end_row();
             });
             if tpl.is_some_and(|t| t.is_default_template) {
@@ -201,7 +202,7 @@ pub fn render_new_vm_dialog(ctx: &egui::Context, dialog: &mut NewVmDialog, state
             ui.separator();
             ui.horizontal(|ui| {
                 let ok = tpl.is_some() && !dialog.name.trim().is_empty();
-                if ui.add_enabled(ok, egui::Button::new(RichText::new("Create VM").strong())).clicked() {
+                if ui.add_enabled(ok, egui::Button::new(RichText::new("Create VM").bold())).clicked() {
                     let t = tpl.unwrap();
                     let sr_uuid = state.srs.iter().find(|s| s.opaque_ref == dialog.sr_ref).map(|s| s.uuid.clone()).unwrap_or_default();
                     action = NewVmAction::Create(Box::new(NewVmSpec {

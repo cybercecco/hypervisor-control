@@ -1,5 +1,6 @@
 //! Xen Orchestra backup job editor (XCP-ng pools): VMs, remotes, schedules, retention.
 
+use crate::ui::theme::Bold as _;
 use crate::model::ClusterState;
 use crate::xo::{Job, JobSpec, ScheduleSpec, XoState};
 use egui::{Color32, ComboBox, RichText, ScrollArea, Window};
@@ -142,7 +143,7 @@ pub fn render_xo_job(ctx: &egui::Context, d: &mut XoJobDialog, state: &ClusterSt
             });
 
             ui.add_space(6.0);
-            ui.label(RichText::new("VMs").strong());
+            ui.label(RichText::new("VMs").bold());
             if d.spec.keep_vms.is_some() {
                 ui.label(RichText::new("Smart mode: VMs are chosen by pool / tags in Xen Orchestra. The selection is kept unchanged.").color(crate::ui::theme::map(Color32::GRAY)));
             } else {
@@ -151,7 +152,7 @@ pub fn render_xo_job(ctx: &egui::Context, d: &mut XoJobDialog, state: &ClusterSt
                 vms.sort_by_key(|v| v.name_label.to_lowercase());
                 for v in vms {
                     let mut on = d.spec.vms.contains(&v.uuid);
-                    if ui.checkbox(&mut on, &v.name_label).changed() {
+                    if crate::ui::theme::checkbox(ui, &mut on, &v.name_label).changed() {
                         if on {
                             d.spec.vms.push(v.uuid.clone());
                         } else {
@@ -166,11 +167,11 @@ pub fn render_xo_job(ctx: &egui::Context, d: &mut XoJobDialog, state: &ClusterSt
             }
 
             ui.add_space(6.0);
-            ui.label(RichText::new("Remotes (backup repositories)").strong());
+            ui.label(RichText::new("Remotes (backup repositories)").bold());
             for r in &xo.remotes {
                 let mut on = d.spec.remotes.contains(&r.id);
                 let label = if r.enabled { r.name.clone() } else { format!("{} (disabled)", r.name) };
-                if ui.checkbox(&mut on, label).changed() {
+                if crate::ui::theme::checkbox(ui, &mut on, label).changed() {
                     if on {
                         d.spec.remotes.push(r.id.clone());
                     } else {
@@ -181,7 +182,7 @@ pub fn render_xo_job(ctx: &egui::Context, d: &mut XoJobDialog, state: &ClusterSt
 
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Schedules and retention").strong());
+                ui.label(RichText::new("Schedules and retention").bold());
                 if ui.small_button("➕ Add schedule").clicked() {
                     d.spec.schedules.push(new_schedule());
                 }
@@ -194,7 +195,7 @@ pub fn render_xo_job(ctx: &egui::Context, d: &mut XoJobDialog, state: &ClusterSt
                         ui.label("Name:");
                         ui.horizontal(|ui| {
                             ui.add(egui::TextEdit::singleline(&mut s.name).desired_width(160.0));
-                            ui.checkbox(&mut s.enabled, "Enabled");
+                            crate::ui::theme::checkbox(ui, &mut s.enabled, "Enabled");
                             if ui.small_button("🗑").on_hover_text("Remove this schedule").clicked() {
                                 remove = Some(i);
                             }
@@ -242,7 +243,7 @@ pub fn render_xo_job(ctx: &egui::Context, d: &mut XoJobDialog, state: &ClusterSt
             }
             ui.separator();
             ui.horizontal(|ui| {
-                if ui.button(RichText::new("Save").strong()).clicked() {
+                if ui.button(RichText::new("Save").bold()).clicked() {
                     let s = &d.spec;
                     d.error = if s.name.trim().is_empty() {
                         Some("Enter a name.".into())

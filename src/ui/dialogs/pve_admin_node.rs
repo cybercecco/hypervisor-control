@@ -2,6 +2,7 @@
 //! (DNS, time, hosts, subscription), network interfaces, bulk actions,
 //! ACME, task log.
 
+use crate::ui::theme::Bold as _;
 use super::pve_admin::{green, pending, red, PveAdminDialog, PveDataCache};
 use super::pve_create::node_names;
 use crate::model::ClusterState;
@@ -68,7 +69,7 @@ pub fn disks(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &PveDataCache, ou
     ScrollArea::vertical().id_salt("disks").max_height(200.0).show(ui, |ui| {
         egui::Grid::new("pve_disks").num_columns(7).striped(true).spacing([12.0, 4.0]).show(ui, |ui| {
             for h in ["Device", "Type", "Model / serial", "Size", "Health", "Wear left", "Usage"] {
-                ui.label(RichText::new(h).strong());
+                ui.label(RichText::new(h).bold());
             }
             ui.end_row();
             for k in &list {
@@ -93,7 +94,7 @@ pub fn disks(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &PveDataCache, ou
     if let Some(k) = list.iter().find(|k| k.dev == s.smart_dev).cloned() {
         ui.separator();
         ui.horizontal(|ui| {
-            ui.label(RichText::new(format!("SMART of {}", k.dev)).strong());
+            ui.label(RichText::new(format!("SMART of {}", k.dev)).bold());
             if ui.add_enabled(k.used.is_empty() || k.used == "partitions", egui::Button::new(red("Wipe disk..."))).on_hover_text("Erase partitions and signatures (only unused disks)").clicked() {
                 match pn::wipe_disk(&node, &k) {
                     Ok(c) => d.confirm = Some((format!("Wipe {} ({} {})? All its data is lost.", k.dev, k.model, fmt_bytes(k.size)), c)),
@@ -128,7 +129,7 @@ pub fn disks(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &PveDataCache, ou
     }
     egui::Grid::new("pve_pools").num_columns(4).striped(true).spacing([12.0, 3.0]).show(ui, |ui| {
         for h in ["Pool / VG", "Kind", "Used / size", "Health"] {
-            ui.label(RichText::new(h).strong());
+            ui.label(RichText::new(h).bold());
         }
         ui.end_row();
         for p in &pools {
@@ -144,7 +145,7 @@ pub fn disks(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &PveDataCache, ou
         return;
     }
     ui.separator();
-    ui.label(RichText::new("New pool on unused disks").strong());
+    ui.label(RichText::new("New pool on unused disks").bold());
     if s.zfs_raid.is_empty() {
         s.zfs_raid = "mirror".into();
     }
@@ -159,7 +160,7 @@ pub fn disks(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &PveDataCache, ou
         });
         for k in &unused {
             let mut on = s.zfs_devs.contains(&k.dev);
-            if ui.checkbox(&mut on, &k.dev).changed() {
+            if crate::ui::theme::checkbox(ui, &mut on, &k.dev).changed() {
                 if on {
                     s.zfs_devs.push(k.dev.clone());
                 } else {
@@ -195,7 +196,7 @@ pub fn system(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &PveDataCache, o
     let node = d.node.clone();
     let s = &mut d.node_ui;
     let (dk, tk, hk, sk) = (pn::q_dns(&node).key, pn::q_time(&node).key, pn::q_hosts(&node).key, pn::q_subscription(&node).key);
-    ui.label(RichText::new("DNS").strong());
+    ui.label(RichText::new("DNS").bold());
     if !pending(ui, cache, &dk) {
         if s.dns.as_ref().map(|x| x.0 != node).unwrap_or(true) {
             s.dns = Some((node.clone(), pn::parse_dns(cache.ok(&dk).unwrap_or(&Value::Null))));
@@ -218,7 +219,7 @@ pub fn system(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &PveDataCache, o
         }
     }
     ui.separator();
-    ui.label(RichText::new("Time").strong());
+    ui.label(RichText::new("Time").bold());
     if !pending(ui, cache, &tk) {
         let t = cache.ok(&tk).cloned().unwrap_or(Value::Null);
         let tz = crate::pve::admin::st(&t, "timezone");
@@ -238,7 +239,7 @@ pub fn system(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &PveDataCache, o
         });
     }
     ui.separator();
-    ui.label(RichText::new("Subscription").strong());
+    ui.label(RichText::new("Subscription").bold());
     if !pending(ui, cache, &sk) {
         let v = cache.ok(&sk).cloned().unwrap_or(Value::Null);
         let st = |k: &str| crate::pve::admin::st(&v, k);
@@ -246,7 +247,7 @@ pub fn system(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &PveDataCache, o
         ui.label(if status == "active" { green(format!("active — {} {} (due {})", st("productname"), st("level"), st("nextduedate"))) } else { RichText::new(format!("{} {}", if status.is_empty() { "none" } else { &status }, st("message"))).color(crate::ui::theme::map(Color32::GRAY)) });
     }
     ui.separator();
-    ui.label(RichText::new("/etc/hosts").strong());
+    ui.label(RichText::new("/etc/hosts").bold());
     if !pending(ui, cache, &hk) {
         let v = cache.ok(&hk).cloned().unwrap_or(Value::Null);
         let digest = crate::pve::admin::st(&v, "digest");
@@ -276,7 +277,7 @@ pub fn network(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &PveDataCache, 
     ScrollArea::vertical().id_salt("ifaces").max_height(220.0).show(ui, |ui| {
         egui::Grid::new("pve_ifaces").num_columns(7).striped(true).spacing([12.0, 4.0]).show(ui, |ui| {
             for h in ["Name", "Type", "Active", "Address", "Gateway", "Ports / slaves", ""] {
-                ui.label(RichText::new(h).strong());
+                ui.label(RichText::new(h).bold());
             }
             ui.end_row();
             for i in &list {
@@ -311,7 +312,7 @@ pub fn network(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &PveDataCache, 
     if n.kind.is_empty() {
         n.kind = "bridge".into();
     }
-    ui.label(RichText::new("New interface").strong());
+    ui.label(RichText::new("New interface").bold());
     ui.horizontal_wrapped(|ui| {
         for k in ["bridge", "vlan", "bond"] {
             ui.radio_value(&mut n.kind, k.to_string(), k);
@@ -326,7 +327,7 @@ pub fn network(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &PveDataCache, 
             ui.add(egui::TextEdit::singleline(&mut n.ports).desired_width(120.0).hint_text(if n.kind == "bond" { "slaves: eno3 eno4" } else { "ports: eno3" }));
         }
         if n.kind == "bridge" {
-            ui.checkbox(&mut n.vlan_aware, "VLAN aware");
+            crate::ui::theme::checkbox(ui, &mut n.vlan_aware, "VLAN aware");
         }
         if n.kind == "bond" {
             ComboBox::from_id_salt("bond_mode").selected_text(if n.bond_mode.is_empty() { "active-backup".to_string() } else { n.bond_mode.clone() }).show_ui(ui, |ui| {
@@ -387,7 +388,7 @@ pub fn bulk(ui: &mut egui::Ui, d: &mut PveAdminDialog, state: &ClusterState) {
 
 pub fn acme(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &PveDataCache, out: &mut Vec<XenCommand>) {
     let node = d.node.clone();
-    ui.label(RichText::new("ACME (Let's Encrypt)").strong());
+    ui.label(RichText::new("ACME (Let's Encrypt)").bold());
     let ck = pn::q_node_config(&node).key;
     if pending(ui, cache, &ck) {
         return;

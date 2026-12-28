@@ -1,6 +1,7 @@
 //! "Shared Configuration" window: link this PC to a master-password protected file in a
 //! shared folder (see `sync.rs`), unlock it, sync now, change the master password.
 
+use crate::ui::theme::Bold as _;
 use crate::{cloud, sync};
 use crate::{chrono_now_string, XcpCenterApp};
 use egui::{Color32, RichText};
@@ -71,9 +72,15 @@ fn resolve_path(typed: &str) -> String {
     }
 }
 
-const GREY: Color32 = Color32::from_rgb(80, 90, 100);
-const RED: Color32 = Color32::from_rgb(190, 40, 40);
-const GREEN: Color32 = Color32::from_rgb(30, 130, 60);
+fn grey() -> Color32 {
+    crate::ui::theme::rgb(80, 90, 100)
+}
+fn red() -> Color32 {
+    crate::ui::theme::rgb(190, 40, 40)
+}
+fn green() -> Color32 {
+    crate::ui::theme::rgb(30, 130, 60)
+}
 
 impl XcpCenterApp {
     /// Save the configuration and, when the shared file is unlocked, sync it.
@@ -168,11 +175,11 @@ impl XcpCenterApp {
                 }
                 if let Some(e) = &self.sync_dialog.error {
                     ui.add_space(6.0);
-                    ui.label(RichText::new(format!("⚠ {}", e)).color(RED));
+                    ui.label(RichText::new(format!("⚠ {}", e)).color(red()));
                 }
                 if let Some(i) = &self.sync_dialog.info {
                     ui.add_space(6.0);
-                    ui.label(RichText::new(format!("✔ {}", i)).color(GREEN));
+                    ui.label(RichText::new(format!("✔ {}", i)).color(green()));
                 }
             });
         if !open || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -199,13 +206,13 @@ impl XcpCenterApp {
                  The password is never written in the file and cannot be recovered: keep it safe.",
             )
             .size(11.5)
-            .color(GREY),
+            .color(grey()),
         );
         ui.add_space(8.0);
 
         // Where: shared folder, or a provider reached directly
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Store it in:").strong());
+            ui.label(RichText::new("Store it in:").bold());
             let d = &mut self.sync_dialog;
             let before = d.mode;
             ui.selectable_value(&mut d.mode, 0, "📁 Folder / share");
@@ -230,12 +237,12 @@ impl XcpCenterApp {
         // Resolve the target and whether its file exists
         let target: Option<(crate::config::SyncConfig, bool)> = if self.sync_dialog.mode == 0 {
             let d = &mut self.sync_dialog;
-            ui.label(RichText::new("Shared folder or file").strong());
+            ui.label(RichText::new("Shared folder or file").bold());
             ui.add(egui::TextEdit::singleline(&mut d.path).desired_width(f32::INFINITY).hint_text("e.g. ~/Dropbox or \\\\server\\share\\it"));
             let folders = sync::cloud_folders();
             if !folders.is_empty() {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new("Found:").size(11.5).color(GREY));
+                    ui.label(RichText::new("Found:").size(11.5).color(grey()));
                     for (label, p) in folders {
                         if ui.small_button(format!("📁 {}", label)).on_hover_text(p.to_string_lossy()).clicked() {
                             d.path = p.join(sync::FILE_NAME).to_string_lossy().to_string();
@@ -256,7 +263,7 @@ impl XcpCenterApp {
                         format!("A new shared file will be created: {}", path)
                     })
                     .size(11.5)
-                    .color(GREY),
+                    .color(grey()),
                 );
                 Some((sync::folder_target(&path), exists))
             }
@@ -282,12 +289,12 @@ impl XcpCenterApp {
                 ui.end_row();
             }
         });
-        ui.checkbox(&mut d.remember, "Remember the master password on this PC")
+        crate::ui::theme::checkbox(ui, &mut d.remember, "Remember the master password on this PC")
             .on_hover_text("Kept encrypted with this PC's key (OS keychain). Otherwise it is asked at every start.");
         ui.add_space(8.0);
 
         let label = if exists { "🔓 Join shared file" } else { "💾 Create shared file" };
-        if ui.add_enabled(!d.password.is_empty(), egui::Button::new(RichText::new(label).strong())).clicked() {
+        if ui.add_enabled(!d.password.is_empty(), egui::Button::new(RichText::new(label).bold())).clicked() {
             d.error = None;
             d.info = None;
             let (pw, confirm, remember) = (d.password.clone(), d.confirm.clone(), d.remember);
@@ -310,7 +317,7 @@ impl XcpCenterApp {
     fn webdav_setup_ui(&mut self, ui: &mut egui::Ui) {
         let d = &mut self.sync_dialog;
         if let Some((t, exists)) = &d.signed {
-            ui.label(RichText::new(format!("✔ Connected as {} — {}", t.cloud_account, t.path)).color(GREEN));
+            ui.label(RichText::new(format!("✔ Connected as {} — {}", t.cloud_account, t.path)).color(green()));
             ui.label(
                 RichText::new(if *exists {
                     "A shared file exists there: enter its master password to join it."
@@ -318,7 +325,7 @@ impl XcpCenterApp {
                     "No shared file there yet: a new one will be created."
                 })
                 .size(11.5)
-                .color(GREY),
+                .color(grey()),
             );
             if ui.small_button("Change server").clicked() {
                 d.signed = None;
@@ -331,7 +338,7 @@ impl XcpCenterApp {
                  https://server/remote.php/dav/files/USER/folder/ — use an app password.",
             )
             .size(11.5)
-            .color(GREY),
+            .color(grey()),
         );
         egui::Grid::new("sync_dav_grid").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
             ui.label("Address:");
@@ -367,7 +374,7 @@ impl XcpCenterApp {
                 provider.location()
             ))
             .size(11.5)
-            .color(GREY),
+            .color(grey()),
         );
         if let Some(signed) = self.poll_signin() {
             match signed.and_then(|s| {
@@ -382,7 +389,7 @@ impl XcpCenterApp {
         let d = &mut self.sync_dialog;
         match &d.signed {
             Some((t, exists)) => {
-                ui.label(RichText::new(format!("✔ Signed in as {}", if t.cloud_account.is_empty() { "(account)" } else { &t.cloud_account })).color(GREEN));
+                ui.label(RichText::new(format!("✔ Signed in as {}", if t.cloud_account.is_empty() { "(account)" } else { &t.cloud_account })).color(green()));
                 ui.label(
                     RichText::new(if *exists {
                         "A shared file exists there: enter its master password to join it."
@@ -390,7 +397,7 @@ impl XcpCenterApp {
                         "No shared file there yet: a new one will be created."
                     })
                     .size(11.5)
-                    .color(GREY),
+                    .color(grey()),
                 );
             }
             None if d.signin.is_some() => {
@@ -403,7 +410,7 @@ impl XcpCenterApp {
                 });
             }
             None => {
-                if ui.button(RichText::new(format!("🔑 Sign in to {}...", provider.name())).strong()).clicked() {
+                if ui.button(RichText::new(format!("🔑 Sign in to {}...", provider.name())).bold()).clicked() {
                     d.error = None;
                     d.signin = Some(spawn_signin(provider));
                 }
@@ -438,9 +445,9 @@ impl XcpCenterApp {
             ui.end_row();
             ui.label("State:");
             if unlocked {
-                ui.label(RichText::new("🔓 Unlocked — changes are shared automatically").color(GREEN));
+                ui.label(RichText::new("🔓 Unlocked — changes are shared automatically").color(green()));
             } else {
-                ui.label(RichText::new("🔒 Locked").color(RED));
+                ui.label(RichText::new("🔒 Locked").color(red()));
             }
             ui.end_row();
             ui.label("Last sync:");
@@ -464,10 +471,10 @@ impl XcpCenterApp {
                     r.request_focus();
                 }
             });
-            ui.checkbox(&mut d.remember, "Remember the master password on this PC");
+            crate::ui::theme::checkbox(ui, &mut d.remember, "Remember the master password on this PC");
             let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
             ui.horizontal(|ui| {
-                if ui.add_enabled(!self.sync_dialog.password.is_empty(), egui::Button::new(RichText::new("🔓 Unlock").strong())).clicked()
+                if ui.add_enabled(!self.sync_dialog.password.is_empty(), egui::Button::new(RichText::new("🔓 Unlock").bold())).clicked()
                     || (enter && !self.sync_dialog.password.is_empty())
                 {
                     let (pw, remember) = (self.sync_dialog.password.clone(), self.sync_dialog.remember);
@@ -512,8 +519,8 @@ impl XcpCenterApp {
                     ui.add(egui::TextEdit::singleline(&mut d.new_confirm).password(true).desired_width(220.0));
                     ui.end_row();
                 });
-                ui.label(RichText::new("The other PCs will ask for the new password at their next sync.").size(11.5).color(GREY));
-                if ui.button(RichText::new("Change password").strong()).clicked() {
+                ui.label(RichText::new("The other PCs will ask for the new password at their next sync.").size(11.5).color(grey()));
+                if ui.button(RichText::new("Change password").bold()).clicked() {
                     let (a, b) = (self.sync_dialog.new_password.clone(), self.sync_dialog.new_confirm.clone());
                     let r = if a != b {
                         Err("The two passwords do not match.".to_string())

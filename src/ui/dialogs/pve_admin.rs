@@ -4,6 +4,7 @@
 //! Node, storage and cluster sections live in `pve_admin_node`,
 //! `pve_admin_storage` and `pve_admin_cluster`.
 
+use crate::ui::theme::Bold as _;
 use super::pve_admin_cluster::{self as cl, ClusterUi};
 use super::pve_admin_node::{self as nd, NodeUi};
 use super::pve_admin_storage::{self as sto, StorageUi};
@@ -220,7 +221,7 @@ pub fn render_pve_admin(ctx: &egui::Context, d: &mut PveAdminDialog, state: &Clu
         .show(ctx, |ui| {
             for (group, list) in [("Node", &NODE_SECTIONS[..]), ("Storage", &STORAGE_SECTIONS[..]), ("Cluster", &CLUSTER_SECTIONS[..])] {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new(format!("{}:", group)).strong().color(crate::ui::theme::map(Color32::GRAY)));
+                    ui.label(RichText::new(format!("{}:", group)).bold().color(crate::ui::theme::map(Color32::GRAY)));
                     for (s, label) in list {
                         if ui.selectable_label(d.section == *s, *label).clicked() {
                             d.section = *s;
@@ -255,7 +256,7 @@ pub fn render_pve_admin(ctx: &egui::Context, d: &mut PveAdminDialog, state: &Clu
             }
 
             if let Some((question, call)) = d.confirm.clone() {
-                ui.label(RichText::new(question).color(crate::ui::theme::rgb(190, 90, 0)).strong());
+                ui.label(RichText::new(question).color(crate::ui::theme::rgb(190, 90, 0)).bold());
                 ui.horizontal(|ui| {
                     if ui.button("Yes, continue").clicked() {
                         out.push(XenCommand::PveCall(call));
@@ -371,11 +372,11 @@ fn updates(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &PveDataCache, out:
         return;
     }
     let pve = list.iter().filter(|u| u.origin == "Proxmox").count();
-    ui.label(RichText::new(format!("{} updates available ({} from Proxmox)", list.len(), pve)).strong());
+    ui.label(RichText::new(format!("{} updates available ({} from Proxmox)", list.len(), pve)).bold());
     ScrollArea::vertical().max_height(380.0).show(ui, |ui| {
         egui::Grid::new("pve_apt").num_columns(4).striped(true).spacing([14.0, 3.0]).show(ui, |ui| {
             for h in ["Package", "Installed", "New", "Origin"] {
-                ui.label(RichText::new(h).strong());
+                ui.label(RichText::new(h).bold());
             }
             ui.end_row();
             for u in &list {
@@ -398,7 +399,7 @@ fn services(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &PveDataCache, out
     ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
         egui::Grid::new("pve_svc").num_columns(5).striped(true).spacing([14.0, 4.0]).show(ui, |ui| {
             for h in ["Service", "State", "Unit", "Description", ""] {
-                ui.label(RichText::new(h).strong());
+                ui.label(RichText::new(h).bold());
             }
             ui.end_row();
             for s in &list {
@@ -457,7 +458,7 @@ fn certificates(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &PveDataCache)
     for c in admin::parse_certs(cache.ok(&key).unwrap_or(&Value::Null)) {
         let days = admin::days_left(c.notafter, now);
         ui.group(|ui| {
-            ui.label(RichText::new(&c.filename).strong());
+            ui.label(RichText::new(&c.filename).bold());
             ui.label(format!("Subject: {}", c.subject));
             ui.label(format!("Issuer: {}", c.issuer));
             if !c.san.is_empty() {
@@ -489,7 +490,7 @@ fn replication(ui: &mut egui::Ui, d: &mut PveAdminDialog, state: &ClusterState, 
     ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
         egui::Grid::new("pve_repl").num_columns(7).striped(true).spacing([12.0, 4.0]).show(ui, |ui| {
             for h in ["Job", "Guest", "Target", "Schedule", "Last sync", "State", ""] {
-                ui.label(RichText::new(h).strong());
+                ui.label(RichText::new(h).bold());
             }
             ui.end_row();
             for j in &jobs {
@@ -533,7 +534,7 @@ fn replication(ui: &mut egui::Ui, d: &mut PveAdminDialog, state: &ClusterState, 
         }
     });
     ui.separator();
-    ui.label(RichText::new("New replication job").strong());
+    ui.label(RichText::new("New replication job").bold());
     ui.horizontal_wrapped(|ui| {
         let shown = d.repl_vm.parse::<u64>().ok().map(|id| format!("{} {}", id, guest_name(id))).unwrap_or_else(|| "guest...".into());
         ComboBox::from_id_salt("repl_vm").selected_text(shown).width(180.0).show_ui(ui, |ui| {
@@ -621,7 +622,7 @@ fn pools(ui: &mut egui::Ui, d: &mut PveAdminDialog, state: &ClusterState, cache:
             return;
         }
         let (vms, sts) = admin::parse_pool_members(cache.ok(&pkey).unwrap_or(&Value::Null));
-        ui.label(RichText::new(format!("Pool {}", d.pool_sel)).strong());
+        ui.label(RichText::new(format!("Pool {}", d.pool_sel)).bold());
         for id in &vms {
             ui.horizontal(|ui| {
                 let name = state.vms.iter().find(|v| parse_vm_ref(&v.opaque_ref).map(|x| x.1) == Some(*id)).map(|v| v.name_label.clone()).unwrap_or_default();
@@ -676,7 +677,7 @@ fn ceph(ui: &mut egui::Ui, cache: &PveDataCache) {
         "" => RichText::new("unknown"),
         other => red(format!("✖ {}", other)),
     };
-    ui.label(h.size(18.0).strong());
+    ui.label(h.size(18.0).bold());
     egui::Grid::new("ceph").num_columns(2).spacing([14.0, 4.0]).show(ui, |ui| {
         ui.label("Monitors");
         ui.label(c.monitors.to_string());
@@ -718,7 +719,7 @@ fn cluster_firewall(ui: &mut egui::Ui, cache: &PveDataCache) {
     ScrollArea::vertical().max_height(340.0).show(ui, |ui| {
         egui::Grid::new("pve_cfw").num_columns(7).striped(true).spacing([10.0, 4.0]).show(ui, |ui| {
             for h in ["#", "On", "Dir", "Action", "Proto / macro", "Source ➡ Dest : port", "Comment"] {
-                ui.label(RichText::new(h).strong());
+                ui.label(RichText::new(h).bold());
             }
             ui.end_row();
             for r in &list {

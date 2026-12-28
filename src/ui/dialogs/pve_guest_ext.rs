@@ -2,6 +2,7 @@
 //! display, PCI / USB passthrough), cloud-init, QEMU guest agent, unused
 //! disks and disk reassignment, remote migration to another cluster.
 
+use crate::ui::theme::Bold as _;
 use super::pve_admin::{green, pending, red, PveDataCache};
 use super::pve_create::storages;
 use super::pve_guest::PveGuestDialog;
@@ -80,7 +81,7 @@ pub fn hardware(ui: &mut egui::Ui, d: &mut PveGuestDialog, state: &ClusterState,
         ui.label("Sockets");
         ui.horizontal(|ui| {
             ui.add(egui::DragValue::new(&mut hw.sockets).range(1..=8));
-            ui.checkbox(&mut hw.numa, "NUMA");
+            crate::ui::theme::checkbox(ui, &mut hw.numa, "NUMA");
         });
         ui.end_row();
         ui.label("Firmware");
@@ -123,7 +124,7 @@ pub fn hardware(ui: &mut egui::Ui, d: &mut PveGuestDialog, state: &ClusterState,
         });
         ui.end_row();
         ui.label("Guest agent");
-        ui.checkbox(&mut hw.agent, "QEMU guest agent installed in the VM");
+        crate::ui::theme::checkbox(ui, &mut hw.agent, "QEMU guest agent installed in the VM");
         ui.end_row();
     });
     if hw.bios != orig.bios && orig.bios == "seabios" {
@@ -147,7 +148,7 @@ pub fn hardware(ui: &mut egui::Ui, d: &mut PveGuestDialog, state: &ClusterState,
         }
     });
     ui.separator();
-    ui.label(RichText::new("Passthrough devices").strong());
+    ui.label(RichText::new("Passthrough devices").bold());
     for (k, v) in &orig.devices {
         ui.horizontal(|ui| {
             ui.label(format!("{}: {}", k, v));
@@ -364,7 +365,7 @@ pub fn agent(ui: &mut egui::Ui, d: &mut PveGuestDialog, running: bool, cache: &m
         }
     }
     ui.separator();
-    ui.label(RichText::new("Run a command in the guest").strong());
+    ui.label(RichText::new("Run a command in the guest").bold());
     let x = &mut d.ext;
     ui.horizontal(|ui| {
         ui.add(egui::TextEdit::singleline(&mut x.exec_line).desired_width(380.0).hint_text("e.g. systemctl status nginx   or   ipconfig /all"));
@@ -427,7 +428,7 @@ pub fn disks(ui: &mut egui::Ui, d: &mut PveGuestDialog, state: &ClusterState, ca
         return;
     }
     let cfg = cache.ok(&key).cloned().unwrap_or(Value::Null);
-    ui.label(RichText::new("Unused disks").strong());
+    ui.label(RichText::new("Unused disks").bold());
     let unused = pg::unused_disks(&cfg);
     for (k, vol) in &unused {
         ui.horizontal(|ui| {
@@ -441,7 +442,7 @@ pub fn disks(ui: &mut egui::Ui, d: &mut PveGuestDialog, state: &ClusterState, ca
         hint(ui, "None (a disk detached or left behind by a move shows up here).");
     }
     ui.separator();
-    ui.label(RichText::new("Reassign a disk to another guest").strong());
+    ui.label(RichText::new("Reassign a disk to another guest").bold());
     hint(ui, "Moves the disk (no copy) to another guest of the same node and type. Both should be stopped, or the disk detached.");
     let x = &mut d.ext;
     let mut list = admin::movable_disks(&d.kind, &cfg);
@@ -504,10 +505,10 @@ pub fn remote(ui: &mut egui::Ui, d: &mut PveGuestDialog, running: bool) {
         ui.add(egui::TextEdit::singleline(&mut r.bridge).desired_width(140.0).hint_text("vmbr0"));
         ui.end_row();
         ui.label("");
-        ui.checkbox(&mut r.online, if d.kind == "lxc" { "restart mode (container stopped and restarted on the target)" } else { "online (live) migration" });
+        crate::ui::theme::checkbox(ui, &mut r.online, if d.kind == "lxc" { "restart mode (container stopped and restarted on the target)" } else { "online (live) migration" });
         ui.end_row();
         ui.label("");
-        ui.checkbox(&mut r.delete_source, "delete the guest here once migrated");
+        crate::ui::theme::checkbox(ui, &mut r.delete_source, "delete the guest here once migrated");
         ui.end_row();
     });
     if running && !r.online {

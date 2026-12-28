@@ -1,6 +1,7 @@
 //! Confirmation dialog for copying a VM into another connected pool,
 //! plus the progress window of running transfers.
 
+use crate::ui::theme::Bold as _;
 use crate::model::{ClusterState, VmPowerState};
 use crate::xenapi::transfer::{Phase, SharedTransfer};
 use egui::{Color32, ComboBox, ProgressBar, RichText, Window};
@@ -113,7 +114,7 @@ pub fn render_cross_copy_dialog(
         .resizable(false)
         .default_width(520.0)
         .show(ctx, |ui| {
-            ui.label(RichText::new(&dialog.vm_name).strong().size(15.0));
+            ui.label(RichText::new(&dialog.vm_name).bold().size(15.0));
             ui.label(format!("From pool:  {}", src.pool.name_label));
             ui.label(format!("To pool:      {}", dst.pool.name_label));
             ui.add_space(6.0);
@@ -212,7 +213,7 @@ pub fn render_cross_copy_dialog(
             }
             ui.horizontal(|ui| {
                 let label = if dialog.live_move { "Move VM" } else { "Copy VM" };
-                if ui.add_enabled(ready, egui::Button::new(RichText::new(label).strong())).clicked() {
+                if ui.add_enabled(ready, egui::Button::new(RichText::new(label).bold())).clicked() {
                     result = Some(CrossCopyConfirm {
                         src_slot: dialog.src_slot,
                         dst_slot: dialog.dst_slot,
@@ -257,7 +258,7 @@ pub fn render_transfers_window(ctx: &egui::Context, transfers: &[SharedTransfer]
         .show(ctx, |ui| {
             for (i, t) in transfers.iter().enumerate() {
                 let Ok(mut s) = t.lock() else { continue };
-                ui.label(RichText::new(format!("{}  ({} -> {})", s.vm_name, s.src_pool, s.dst_pool)).strong());
+                ui.label(RichText::new(format!("{}  ({} -> {})", s.vm_name, s.src_pool, s.dst_pool)).bold());
                 let elapsed = s.started.elapsed().as_secs();
                 let col = match s.phase {
                     Phase::Done => crate::ui::theme::rgb(30, 150, 60),
@@ -267,15 +268,16 @@ pub fn render_transfers_window(ctx: &egui::Context, transfers: &[SharedTransfer]
                 };
                 ui.label(RichText::new(format!("{}  ·  {}m{:02}s", s.phase.label(), elapsed / 60, elapsed % 60)).color(col));
                 if s.phase == Phase::Migrating {
-                    ui.add(ProgressBar::new(s.fraction()).show_percentage().desired_width(420.0));
+                    crate::ui::theme::progress(ui, ProgressBar::new(s.fraction()).show_percentage().desired_width(420.0));
                 } else if matches!(s.phase, Phase::Export | Phase::Import) {
-                    ui.add(
+                    crate::ui::theme::progress(
+                        ui,
                         ProgressBar::new(s.fraction())
                             .text(format!("{} / {}", format_bytes(s.bytes_done), format_bytes(s.bytes_total)))
                             .desired_width(420.0),
                     );
                 } else if !s.phase.is_finished() {
-                    ui.add(ProgressBar::new(0.0).animate(true).desired_width(420.0));
+                    crate::ui::theme::progress(ui, ProgressBar::new(0.0).animate(true).desired_width(420.0));
                 }
                 if !s.message.is_empty() {
                     ui.label(RichText::new(&s.message).small());

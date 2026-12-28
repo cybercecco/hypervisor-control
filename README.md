@@ -142,6 +142,12 @@ Drag a VM from the tree and drop it:
   - Every destructive action asks for confirmation; the interfaces carrying the node's management address cannot be deleted.
 - Coverage of the Proxmox VE API and what is still missing: [docs/PROXMOX_FEATURE_MAP.md](docs/PROXMOX_FEATURE_MAP.md) (Italian).
 
+#### Appearance
+
+- **Theme menu** (top right, or *View > Theme*): seven colour palettes and the previous look (*Legacy*), each light or dark.
+- **Glass:** translucent panels over the inXpire globe, on by default; turn it off in the same menu. Not available in Legacy.
+- The choice is kept on this PC only: it is not part of the shared configuration.
+
 ### Guidelines for safe use
 
 - Try every write operation on non-critical machines first: restores, migrations, HA changes, job changes and mass power actions.
@@ -340,6 +346,12 @@ Trascinare una VM dall'albero e rilasciarla:
   - Ogni azione distruttiva chiede conferma; le interfacce che portano l'indirizzo di gestione del nodo non si possono eliminare.
 - Copertura dell'API di Proxmox VE e cosa manca ancora: [docs/PROXMOX_FEATURE_MAP.md](docs/PROXMOX_FEATURE_MAP.md).
 
+#### Aspetto
+
+- **Menu Theme** (in alto a destra, o *View > Theme*): sette palette di colori e l'aspetto precedente (*Legacy*), ognuno chiaro o scuro.
+- **Glass:** pannelli traslucidi sul globo inXpire, attivo per default; si spegne nello stesso menu. Non disponibile in Legacy.
+- La scelta vale solo per questo PC: non fa parte della configurazione condivisa.
+
 ### Linee guida per un uso sicuro
 
 - Provare ogni operazione di scrittura prima su macchine non critiche: ripristini, migrazioni, modifiche HA e ai job, azioni massive di accensione.
@@ -406,13 +418,13 @@ BSD-2-Clause — vedi [LICENSE](LICENSE). © 2026 inXpire S.r.l.
 
 ---
 
-### ⬇ Download — version 0.9.52
+### ⬇ Download — version 0.9.54
 
 | Platform / Piattaforma | Direct link / Link diretto |
 |---|---|
-| Debian / Ubuntu (amd64) | [inxpire-xcp-control_0.9.52_amd64.deb](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.52/inxpire-xcp-control_0.9.52_amd64.deb) |
-| macOS (Apple Silicon + Intel) | [inXpire-Hypervisor-Control-0.9.52.dmg](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.52/inXpire-Hypervisor-Control-0.9.52.dmg) |
-| Windows (x64) | [inxpire-xcp-control.exe](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.52/inxpire-xcp-control.exe) |
-| Checksums | [SHA256SUMS.txt](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.52/SHA256SUMS.txt) |
+| Debian / Ubuntu (amd64) | [inxpire-xcp-control_0.9.54_amd64.deb](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.54/inxpire-xcp-control_0.9.54_amd64.deb) |
+| macOS (Apple Silicon + Intel) | [inXpire-Hypervisor-Control-0.9.54.dmg](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.54/inXpire-Hypervisor-Control-0.9.54.dmg) |
+| Windows (x64) | [inxpire-xcp-control.exe](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.54/inxpire-xcp-control.exe) |
+| Checksums | [SHA256SUMS.txt](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.54/SHA256SUMS.txt) |
 
 All versions / Tutte le versioni: [Releases](https://github.com/cybercecco/hypervisor-control/releases)

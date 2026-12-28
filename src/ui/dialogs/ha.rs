@@ -1,6 +1,7 @@
 //! Pool High Availability dialog: enable / disable HA, heartbeat SR,
 //! host failures to tolerate and per-VM restart priority, order and start delay.
 
+use crate::ui::theme::Bold as _;
 use crate::model::{ClusterState, VmPowerState};
 use crate::xenapi::ha::HaVmSetting;
 use egui::{Color32, ComboBox, DragValue, Grid, RichText, ScrollArea, Window};
@@ -183,7 +184,7 @@ pub fn render_ha_dialog(ctx: &egui::Context, dialog: &mut HaDialog, state: &Clus
                 } else {
                     ("○ HA DISABLED", crate::ui::theme::rgb(120, 120, 130))
                 };
-                ui.label(RichText::new(txt).strong().size(14.0).color(col));
+                ui.label(RichText::new(txt).bold().size(14.0).color(col));
                 if enabled {
                     let srs = statefile_srs(state);
                     ui.label(format!(
@@ -198,7 +199,7 @@ pub fn render_ha_dialog(ctx: &egui::Context, dialog: &mut HaDialog, state: &Clus
                 ui.label(
                     RichText::new("⚠ The pool is OVERCOMMITTED: protected VMs cannot all be restarted if hosts fail.")
                         .color(crate::ui::theme::rgb(200, 60, 30))
-                        .strong(),
+                        .bold(),
                 );
             }
             if state.is_demo {
@@ -265,15 +266,15 @@ pub fn render_ha_dialog(ctx: &egui::Context, dialog: &mut HaDialog, state: &Clus
             ui.separator();
 
             // --- VM protection table
-            ui.label(RichText::new("VM protection").strong());
+            ui.label(RichText::new("VM protection").bold());
             let mut priorities_changed = false;
             ScrollArea::vertical().max_height(300.0).auto_shrink([false, true]).show(ui, |ui| {
                 Grid::new("ha_vm_grid").striped(true).num_columns(5).spacing([14.0, 4.0]).show(ui, |ui| {
-                    ui.label(RichText::new("VM").strong());
-                    ui.label(RichText::new("State").strong());
-                    ui.label(RichText::new("Restart priority").strong());
-                    ui.label(RichText::new("Start order").strong());
-                    ui.label(RichText::new("Delay (s)").strong());
+                    ui.label(RichText::new("VM").bold());
+                    ui.label(RichText::new("State").bold());
+                    ui.label(RichText::new("Restart priority").bold());
+                    ui.label(RichText::new("Start order").bold());
+                    ui.label(RichText::new("Delay (s)").bold());
                     ui.end_row();
                     for row in dialog.rows.iter_mut() {
                         ui.label(&row.name);
@@ -306,7 +307,7 @@ pub fn render_ha_dialog(ctx: &egui::Context, dialog: &mut HaDialog, state: &Clus
                 if !enabled {
                     let ok = can_act && !dialog.heartbeat_sr.is_empty();
                     if ui
-                        .add_enabled(ok, egui::Button::new(RichText::new("🛡 Enable HA").strong()))
+                        .add_enabled(ok, egui::Button::new(RichText::new("🛡 Enable HA").bold()))
                         .on_hover_text("Applies the VM priorities, arms the heartbeat on every host (can take a few minutes).")
                         .clicked()
                     {
@@ -352,7 +353,7 @@ pub fn render_ha_dialog(ctx: &egui::Context, dialog: &mut HaDialog, state: &Clus
                         }
                     } else {
                         ui.label(RichText::new("VMs will no longer restart automatically if a host fails.").color(crate::ui::theme::rgb(200, 30, 30)));
-                        if ui.button(RichText::new("Confirm disable").strong().color(crate::ui::theme::rgb(200, 30, 30))).clicked() {
+                        if ui.button(RichText::new("Confirm disable").bold().color(crate::ui::theme::rgb(200, 30, 30))).clicked() {
                             action = HaAction::Disable;
                             dialog.is_open = false;
                         }

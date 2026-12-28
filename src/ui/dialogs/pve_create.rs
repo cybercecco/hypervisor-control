@@ -1,5 +1,6 @@
 //! New VM / container on a Proxmox VE cluster.
 
+use crate::ui::theme::Bold as _;
 use crate::model::ClusterState;
 use crate::pve::map::{parse_host_ref, parse_sr_ref};
 use crate::pve::CreateSpec;
@@ -175,7 +176,7 @@ pub fn render_pve_create(ctx: &egui::Context, d: &mut PveCreateDialog, state: &C
                 ui.end_row();
             }
         });
-        ui.checkbox(&mut d.spec.start, "Start after creation");
+        crate::ui::theme::checkbox(ui, &mut d.spec.start, "Start after creation");
         if d.spec.container {
             ui.label(RichText::new("Unprivileged container, IPv4 by DHCP.").small().color(crate::ui::theme::map(Color32::GRAY)));
         }
@@ -184,7 +185,7 @@ pub fn render_pve_create(ctx: &egui::Context, d: &mut PveCreateDialog, state: &C
         }
         ui.separator();
         ui.horizontal(|ui| {
-            if ui.button(RichText::new("Create").strong()).clicked() {
+            if ui.button(RichText::new("Create").bold()).clicked() {
                 let s = &d.spec;
                 d.error = if !valid_name(&s.name) {
                     Some("Enter a valid name (letters, digits, '-' and '.').".into())

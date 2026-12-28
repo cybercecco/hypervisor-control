@@ -23,6 +23,7 @@ mod remote_io;
 mod mcp;
 mod mcp_app;
 
+use crate::ui::theme::Bold as _;
 use std::path::PathBuf;
 use config::{AppConfig, ServerConnectionConfig};
 use egui::{Color32, Margin, RichText, Rounding, Stroke, Vec2, ViewportCommand};
@@ -150,6 +151,11 @@ fn main() {
         .with_min_inner_size([960.0, 600.0])
         .with_title(branding::PRODUCT_NAME)
         .with_app_id("inxpire-xcp-control");
+    #[cfg(debug_assertions)]
+    let viewport = match std::env::var("IHC_SIZE").ok().and_then(|s| s.split_once('x').map(|(w, h)| (w.parse::<f32>(), h.parse::<f32>()))) {
+        Some((Ok(w), Ok(h))) if screenshot_path.is_some() => viewport.with_inner_size([w, h]),
+        _ => viewport,
+    };
     let viewport = match branding::window_icon() {
         Some(icon) => viewport.with_icon(std::sync::Arc::new(icon)),
         None => viewport,
@@ -166,6 +172,27 @@ fn main() {
     }
     if app.screenshot_path.is_some() && std::env::var("IHC_THEME").as_deref() == Ok("light") {
         app.app_config.dark_theme = false;
+    }
+    if app.screenshot_path.is_some() {
+        if let Ok(p) = std::env::var("IHC_PALETTE") {
+            app.app_config.palette = p;
+        }
+        if let Ok(g) = std::env::var("IHC_GLASS") {
+            app.app_config.glass = g == "1";
+        }
+    }
+    // Debug screenshot runs: any tab of the demo pool (IHC_TAB_DEMO=vm|host|pool|sr)
+    #[cfg(debug_assertions)]
+    if let (true, Ok(what)) = (app.screenshot_path.is_some(), std::env::var("IHC_TAB_DEMO")) {
+        app.state = ClusterState::mock_cluster();
+        app.add_server_dialog.is_open = false;
+        app.active_tab = initial_tab;
+        app.selected = match what.as_str() {
+            "host" => SelectedItem::Host(app.state.hosts[0].opaque_ref.clone()),
+            "pool" => SelectedItem::Pool(app.state.pool.opaque_ref.clone()),
+            "sr" => SelectedItem::Sr(app.state.srs[0].opaque_ref.clone()),
+            _ => SelectedItem::Vm(app.state.vms[0].opaque_ref.clone()),
+        };
     }
     // Debug screenshot runs: a pool just disconnected (IHC_OFFLINE_DEMO=1)
     #[cfg(debug_assertions)]
@@ -311,16 +338,12 @@ fn main() {
         "inXpire Hypervisor Control",
         native_options,
         Box::new(|cc| {
-            setup_xcp_theme(&cc.egui_ctx, app.app_config.dark_theme);
+            ui::theme::apply(&cc.egui_ctx, app.theme_choice());
             Ok(Box::new(app))
         }),
     );
 }
 
-fn setup_xcp_theme(ctx: &egui::Context, dark: bool) {
-    ui::theme::set_dark(dark);
-    ctx.set_visuals(ui::theme::visuals(dark));
-}
 
 struct XcpCenterApp {
     state: ClusterState,
@@ -1177,13 +1200,13 @@ impl XcpCenterApp {
                             ui.label(format!("Downloading and installing version {}...", v));
                         }
                         U::Installed(v) => {
-                            ui.label(RichText::new(format!("⬆ Version {} is installed. Restart to use it.", v)).strong().color(crate::ui::theme::rgb(20, 120, 50)));
+                            ui.label(RichText::new(format!("⬆ Version {} is installed. Restart to use it.", v)).bold().color(crate::ui::theme::rgb(20, 120, 50)));
                             if ui.button("🔄 Restart now").clicked() {
                                 updater::restart();
                             }
                         }
                         U::Manual(rel, why) => {
-                            ui.label(RichText::new(format!("⬆ Version {} is available", rel.version)).strong().color(branding::BLUE));
+                            ui.label(RichText::new(format!("⬆ Version {} is available", rel.version)).bold().color(crate::ui::theme::rgb(0x1E, 0x5A, 0x9C)));
                             ui.label(RichText::new(format!("({})", why)).size(11.0).color(crate::ui::theme::map(Color32::GRAY)));
                             if !rel.page.is_empty() && ui.button("Download page").clicked() {
                                 open_url(&rel.page);
@@ -1455,6 +1478,47 @@ impl XcpCenterApp {
         }
         self.add_server_dialog.is_open = true;
     }
+
+    fn theme_choice(&self) -> ui::theme::Choice {
+        ui::theme::Choice::new(&self.app_config.palette, self.app_config.dark_theme, self.app_config.glass)
+    }
+
+    /// Switch to a theme and remember it. Legacy has no Glass, but keeps the choice for the others.
+    fn set_theme(&mut self, ctx: &egui::Context, c: ui::theme::Choice) {
+        self.app_config.palette = ui::theme::PALETTES[c.palette].0.to_string();
+        self.app_config.dark_theme = c.dark;
+        if self.app_config.palette != ui::theme::LEGACY {
+            self.app_config.glass = c.glass;
+        }
+        ui::theme::apply(ctx, self.theme_choice());
+        if let Err(e) = self.app_config.save() {
+            self.state.push_event(&chrono_now_string(), "ERROR", "config", format!("Theme not saved: {}", e));
+        }
+    }
+
+    fn theme_menu(&mut self, ui: &mut egui::Ui) {
+        let now = self.theme_choice();
+        let mut glass = self.app_config.glass;
+        ui.add_enabled_ui(!ui::theme::is_legacy(), |ui| {
+            if ui::theme::checkbox(ui, &mut glass, "Glass").on_hover_text("Translucent panels over the inXpire globe").on_disabled_hover_text("Not in the Legacy theme").clicked() {
+                self.set_theme(ui.ctx(), ui::theme::Choice { glass, ..now });
+            }
+        });
+        ui.separator();
+        ui.horizontal_top(|ui| {
+            for (title, dark) in [("Light", false), ("Dark", true)] {
+                ui.vertical(|ui| {
+                    ui.set_width(130.0);
+                    ui.label(RichText::new(title).bold());
+                    for (palette, (_, name)) in ui::theme::PALETTES.iter().enumerate() {
+                        if ui.radio(now.palette == palette && now.dark == dark, *name).clicked() {
+                            self.set_theme(ui.ctx(), ui::theme::Choice { palette, dark, glass: self.app_config.glass });
+                        }
+                    }
+                });
+            }
+        });
+    }
 }
 
 impl eframe::App for XcpCenterApp {
@@ -1463,7 +1527,7 @@ impl eframe::App for XcpCenterApp {
         ui::tabs::console::begin_frame();
 
         if self.frame_count == 1 {
-            setup_xcp_theme(ctx, self.app_config.dark_theme);
+            ui::theme::apply(ctx, self.theme_choice());
         }
         self.mcp_poll(ctx);
         rdp::poll_clipboard();
@@ -1536,9 +1600,13 @@ impl eframe::App for XcpCenterApp {
             return;
         }
 
+        // Glass: gradient and globe behind the panels
+        let tree_width = egui::containers::panel::PanelState::load(ctx, egui::Id::new("tree_panel")).map_or(300.0, |p| p.rect.width());
+        ui::theme::paint_backdrop(ctx, tree_width);
+
         // 1. TOP MENU BAR
         egui::TopBottomPanel::top("menu_bar")
-            .frame(egui::Frame::default().fill(crate::ui::theme::rgb(245, 246, 248)).inner_margin(Margin::symmetric(6.0, 3.0)))
+            .frame(egui::Frame::default().fill(crate::ui::theme::bar(245, 246, 248)).inner_margin(if ui::theme::is_legacy() { Margin::symmetric(6.0, 3.0) } else { Margin::symmetric(10.0, 6.0) }))
             .show(ctx, |ui| {
                 egui::menu::bar(ui, |ui| {
                     // --- FILE MENU ---
@@ -1626,18 +1694,10 @@ impl eframe::App for XcpCenterApp {
 
                     // --- VIEW MENU ---
                     ui.menu_button("View", |ui| {
-                        if ui.checkbox(&mut self.show_toolbar, "Show Toolbar").clicked() {
+                        if crate::ui::theme::checkbox(ui, &mut self.show_toolbar, "Show Toolbar").clicked() {
                             ui.close_menu();
                         }
-                        let mut dark = self.app_config.dark_theme;
-                        if ui.checkbox(&mut dark, "🌙 Dark theme").clicked() {
-                            self.app_config.dark_theme = dark;
-                            setup_xcp_theme(ui.ctx(), dark);
-                            if let Err(e) = self.app_config.save() {
-                                self.state.push_event(&chrono_now_string(), "ERROR", "config", format!("Theme not saved: {}", e));
-                            }
-                            ui.close_menu();
-                        }
+                        ui.menu_button("🎨 Theme", |ui| self.theme_menu(ui));
                         ui.separator();
                         if ui.button("📊 General Tab           Ctrl+1").clicked() {
                             self.active_tab = DetailTab::General;
@@ -2257,7 +2317,7 @@ impl eframe::App for XcpCenterApp {
                             updater::spawn_check(self.update.clone(), true);
                             ui.close_menu();
                         }
-                        if ui.checkbox(&mut self.app_config.check_updates, "Update automatically at startup").changed() {
+                        if crate::ui::theme::checkbox(ui, &mut self.app_config.check_updates, "Update automatically at startup").changed() {
                             let _ = self.app_config.save();
                         }
                         if ui.button(format!("ℹ About {}", branding::PRODUCT_NAME)).clicked() {
@@ -2267,18 +2327,17 @@ impl eframe::App for XcpCenterApp {
                     });
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        branding::logo(ui, 18.0)
-                            .on_hover_text(format!("{} — {}", branding::PRODUCT_NAME, branding::COMPANY));
-                        ui.add_space(6.0);
-                        // Theme switch: shows the theme a click goes to
+                        if ui::theme::is_legacy() {
+                            branding::logo(ui, 18.0)
+                                .on_hover_text(format!("{} — {}", branding::PRODUCT_NAME, branding::COMPANY));
+                            ui.add_space(6.0);
+                        }
+                        ui.menu_button(format!("Theme: {}", self.theme_choice().title()), |ui| self.theme_menu(ui)).response.on_hover_text("Theme");
+                        // Light / dark switch: shows the theme a click goes to
                         let dark = self.app_config.dark_theme;
                         let (icon, tip) = if dark { ("☀", "Light theme") } else { ("🌙", "Dark theme") };
                         if ui.add(egui::Button::new(RichText::new(icon).size(15.0)).frame(false)).on_hover_text(tip).clicked() {
-                            self.app_config.dark_theme = !dark;
-                            setup_xcp_theme(ui.ctx(), !dark);
-                            if let Err(e) = self.app_config.save() {
-                                self.state.push_event(&chrono_now_string(), "ERROR", "config", format!("Theme not saved: {}", e));
-                            }
+                            self.set_theme(ui.ctx(), ui::theme::Choice { dark: !dark, ..self.theme_choice() });
                         }
                     });
                 });
@@ -2287,7 +2346,7 @@ impl eframe::App for XcpCenterApp {
         // 2. TOP TOOLBAR
         if self.show_toolbar {
             egui::TopBottomPanel::top("toolbar_panel")
-                .frame(egui::Frame::default().fill(crate::ui::theme::rgb(240, 243, 246)).inner_margin(Margin::symmetric(8.0, 5.0)))
+                .frame(egui::Frame::default().fill(crate::ui::theme::bar(240, 243, 246)).inner_margin(if ui::theme::is_legacy() { Margin::symmetric(8.0, 5.0) } else { Margin::symmetric(10.0, 7.0) }))
                 .show(ctx, |ui| {
                     let action = ui::toolbar::render_toolbar(ui, &self.state, &self.selected, self.multi_vms.many(self.active_slot_id));
 
@@ -2343,7 +2402,7 @@ impl eframe::App for XcpCenterApp {
 
         // 3. BOTTOM STATUS BAR
         egui::TopBottomPanel::bottom("status_bar_panel")
-            .frame(egui::Frame::default().fill(crate::ui::theme::rgb(235, 238, 242)).inner_margin(Margin::symmetric(10.0, 4.0)))
+            .frame(egui::Frame::default().fill(crate::ui::theme::bar(235, 238, 242)).inner_margin(Margin::symmetric(10.0, 4.0)))
             .show(ctx, |ui| {
                 ui::status_bar::render_status_bar(ui, &self.state);
             });
@@ -2365,16 +2424,52 @@ impl eframe::App for XcpCenterApp {
             .default_width(300.0)
             .min_width(tabs_min)
             .max_width(600.0)
-            .frame(egui::Frame::default().fill(crate::ui::theme::map(Color32::WHITE)).inner_margin(Margin::same(6.0)))
+            .frame(egui::Frame::default().fill(crate::ui::theme::bar(255, 255, 255)).inner_margin(Margin::same(6.0)))
             .show(ctx, |outer| {
                 // The tree is clipped to the panel instead of widening it: the
                 // separator can be dragged narrower than the longest name.
-                let rect = outer.available_rect_before_wrap();
+                let mut rect = outer.available_rect_before_wrap();
+                if !ui::theme::is_legacy() {
+                    // Company logo at the foot of the panel
+                    let foot = egui::Rect::from_min_max(egui::pos2(rect.min.x, rect.max.y - 34.0), rect.max);
+                    rect.max.y = foot.min.y - 2.0;
+                    outer.painter().hline(outer.max_rect().x_range().expand(6.0), foot.min.y, Stroke::new(1.0_f32, ui::theme::tokens().border));
+                    let mut ui = outer.new_child(egui::UiBuilder::new().max_rect(foot.shrink2(Vec2::new(4.0, 4.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
+                    branding::company_logo(&mut ui, 24.0);
+                }
                 let mut child = outer.new_child(egui::UiBuilder::new().max_rect(rect));
                 child.set_clip_rect(rect.intersect(outer.clip_rect()));
                 let mut body = |ui: &mut egui::Ui| {
-                // Folder-style tab strip: grey band, the active tab joins the white panel
-                {
+                if !ui::theme::is_legacy() {
+                    ui.horizontal(|ui| {
+                        if let Some(tex) = branding::mark_small_texture(ui.ctx()) {
+                            ui.add(egui::Image::new(&tex).fit_to_exact_size(Vec2::splat(32.0)));
+                        }
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 0.0;
+                            ui.label(RichText::new("Hypervisor Control").bold().size(14.0));
+                            ui.label(RichText::new("inXpire").size(11.0).color(ui::theme::tokens().muted));
+                        });
+                    });
+                    ui.add_space(4.0);
+                    // Two halves of one segmented control
+                    let t = ui::theme::tokens();
+                    egui::Frame::none().stroke(Stroke::new(1.0_f32, t.border)).rounding(Rounding::same(17.0)).inner_margin(Margin::same(3.0)).show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 3.0;
+                            let half = (ui.available_width() - 3.0) / 2.0;
+                            for (mode, text, tip) in [
+                                (LeftMode::Hypervisor, "🗄 Hypervisor", "Pools, hosts and VMs of XCP-ng / Proxmox"),
+                                (LeftMode::Remote, "🖧 Remote", "Machines reached directly by RDP, VNC or SSH"),
+                            ] {
+                                if ui::theme::pill(ui, text, self.left_mode == mode, half).on_hover_text(tip).clicked() {
+                                    self.left_mode = mode;
+                                }
+                            }
+                        });
+                    });
+                } else {
+                    // Folder-style tab strip: grey band, the active tab joins the white panel
                     let (strip, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 24.0), egui::Sense::hover());
                     let band = egui::Rect::from_min_max(strip.min - egui::vec2(6.0, 6.0), egui::pos2(strip.max.x + 6.0, strip.max.y));
                     let border = crate::ui::theme::rgb(190, 198, 210);
@@ -2434,7 +2529,7 @@ impl eframe::App for XcpCenterApp {
                 tree_action = act;
                             };
                 body(&mut child);
-                outer.allocate_rect(rect, egui::Sense::hover());
+                outer.allocate_rect(outer.available_rect_before_wrap(), egui::Sense::hover());
             });
 
         self.handle_remote_action(remote_tree_action);
@@ -2639,7 +2734,7 @@ impl eframe::App for XcpCenterApp {
 
         // 5. CENTRAL DETAIL TABS
         egui::CentralPanel::default()
-            .frame(egui::Frame::default().fill(crate::ui::theme::rgb(250, 251, 253)).inner_margin(Margin::same(10.0)))
+            .frame(egui::Frame::default().fill(crate::ui::theme::page()).inner_margin(if ui::theme::is_legacy() { Margin::same(10.0) } else { Margin::symmetric(14.0, 10.0) }))
             .show(ctx, |ui| {
                 if self.left_mode == LeftMode::Remote {
                     let act = ui::remote::render_view(ui, &self.app_config.remotes, &self.app_config.remote_folders, &mut self.remote);
@@ -2660,19 +2755,19 @@ impl eframe::App for XcpCenterApp {
                     branding::mark_with_halo(ui, egui::pos2(area.center().x, area.top() + top + logo / 2.0), logo);
                     ui.add_space(top + logo + 26.0);
                     ui.vertical_centered(|ui| {
-                        ui.label(RichText::new("inXpire Hypervisor Control").strong().size(22.0).color(crate::ui::theme::rgb(28, 38, 52)));
+                        ui.label(RichText::new("inXpire Hypervisor Control").bold().size(22.0).color(crate::ui::theme::rgb(28, 38, 52)));
                         ui.add_space(4.0);
                         ui.label(RichText::new("No pool connected").size(14.0).color(crate::ui::theme::rgb(96, 108, 124)));
                         ui.add_space(18.0);
-                        if ui.button(RichText::new("🔌 Connect...").strong().size(15.0)).clicked() {
+                        if ui.button(RichText::new("🔌 Connect...").bold().size(15.0)).clicked() {
                             self.add_server_dialog.reset_new();
                             self.add_server_dialog.is_open = true;
                         }
                     });
                     return;
                 }
-                // Tab Selection Header Strip (Classic XenCenter styling)
-                ui.horizontal(|ui| {
+                // Tab Selection Header Strip (Classic XenCenter styling in Legacy)
+                ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing.x = 3.0;
                     let tabs = [
                         DetailTab::General,
@@ -2689,6 +2784,12 @@ impl eframe::App for XcpCenterApp {
 
                     for tab in tabs {
                         let is_active = self.active_tab == tab;
+                        if !ui::theme::is_legacy() {
+                            if ui::theme::pill(ui, tab.title(), is_active, 0.0).clicked() {
+                                self.active_tab = tab;
+                            }
+                            continue;
+                        }
                         let (bg_color, text_color, border_stroke) = if is_active {
                             (
                                 crate::ui::theme::map(Color32::WHITE),
@@ -2703,7 +2804,7 @@ impl eframe::App for XcpCenterApp {
                             )
                         };
 
-                        let label = RichText::new(tab.title()).strong().size(12.0).color(text_color);
+                        let label = RichText::new(tab.title()).bold().size(12.0).color(text_color);
                         let btn = egui::Button::new(label)
                             .fill(bg_color)
                             .stroke(border_stroke)
@@ -2722,9 +2823,11 @@ impl eframe::App for XcpCenterApp {
                 });
 
                 // Blue active tab indicator strip
-                ui.add_space(-1.0);
-                let (rect, _response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 2.0), egui::Sense::hover());
-                ui.painter().rect_filled(rect, 0.0, crate::ui::theme::rgb(0, 120, 215));
+                if ui::theme::is_legacy() {
+                    ui.add_space(-1.0);
+                    let (rect, _response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 2.0), egui::Sense::hover());
+                    ui.painter().rect_filled(rect, 0.0, crate::ui::theme::rgb(0, 120, 215));
+                }
                 ui.add_space(8.0);
 
                 // Render selected tab content
@@ -4016,7 +4119,7 @@ impl eframe::App for XcpCenterApp {
                     if bp.vm_refs.is_empty() {
                         ui.label(format!("None of the {} selected VMs is in a state where '{}' applies.", bp.selected, bp.title()));
                     } else {
-                        ui.label(RichText::new(format!("{} these {} VMs?", bp.title(), bp.vm_refs.len())).strong());
+                        ui.label(RichText::new(format!("{} these {} VMs?", bp.title(), bp.vm_refs.len())).bold());
                         if bp.op.starts_with("force_") {
                             ui.label(RichText::new("Forced: like pulling the power cord, unsaved data in the guests is lost.").color(crate::ui::theme::rgb(190, 40, 40)));
                         }
@@ -4031,7 +4134,7 @@ impl eframe::App for XcpCenterApp {
                     }
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
-                        if !bp.vm_refs.is_empty() && ui.button(RichText::new(format!("{} {} VMs", bp.title(), bp.vm_refs.len())).strong()).clicked() {
+                        if !bp.vm_refs.is_empty() && ui.button(RichText::new(format!("{} {} VMs", bp.title(), bp.vm_refs.len())).bold()).clicked() {
                             decision = Some(true);
                         }
                         if ui.button(if bp.vm_refs.is_empty() { "Close" } else { "Cancel" }).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -4058,12 +4161,12 @@ impl eframe::App for XcpCenterApp {
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                 .show(ctx, |ui| {
-                    ui.label(RichText::new(format!("Move '{}' from {} to {}?", mv.vm_name, mv.from_name, mv.to_name)).strong());
+                    ui.label(RichText::new(format!("Move '{}' from {} to {}?", mv.vm_name, mv.from_name, mv.to_name)).bold());
                     ui.add_space(4.0);
                     ui.label(RichText::new(mv.explanation()).size(11.5).color(crate::ui::theme::rgb(80, 90, 100)));
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
-                        if ui.button(RichText::new("🚚 Move").strong()).clicked() {
+                        if ui.button(RichText::new("🚚 Move").bold()).clicked() {
                             decision = Some(true);
                         }
                         if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -4245,7 +4348,7 @@ impl eframe::App for XcpCenterApp {
                         branding::logo(ui, 56.0);
                         ui.add_space(6.0);
                         ui.heading(branding::PRODUCT_NAME);
-                        ui.label(RichText::new("XCP-ng / XenServer and Proxmox VE management console — Windows, Linux, macOS").strong().color(branding::BLUE));
+                        ui.label(RichText::new("XCP-ng / XenServer and Proxmox VE management console — Windows, Linux, macOS").bold().color(crate::ui::theme::rgb(0x1E, 0x5A, 0x9C)));
                         ui.label(format!("Version {} (Rust / egui)", branding::VERSION));
                         ui.label(RichText::new(format!("© {} — inspired by XCP-ng Center (BSD-2-Clause)", branding::COMPANY)).size(11.0).color(crate::ui::theme::map(Color32::GRAY)));
                         ui.hyperlink_to("www.inxpire.it", branding::WEBSITE);
@@ -4265,27 +4368,27 @@ impl eframe::App for XcpCenterApp {
                         ui.add_space(8.0);
                     });
                     egui::Grid::new("about_info_grid").num_columns(2).spacing([16.0, 6.0]).show(ui, |ui| {
-                        ui.label(RichText::new("Connected Pool:").strong());
+                        ui.label(RichText::new("Connected Pool:").bold());
                         ui.label(&self.state.pool.name_label);
                         ui.end_row();
 
-                        ui.label(RichText::new("Master Server:").strong());
+                        ui.label(RichText::new("Master Server:").bold());
                         ui.label(&self.state.connection_address);
                         ui.end_row();
 
-                        ui.label(RichText::new("Physical Hosts:").strong());
+                        ui.label(RichText::new("Physical Hosts:").bold());
                         ui.label(format!("{} host node(s)", self.state.hosts.len()));
                         ui.end_row();
 
-                        ui.label(RichText::new("Virtual Machines:").strong());
+                        ui.label(RichText::new("Virtual Machines:").bold());
                         ui.label(format!("{} VM(s) ({} running)", self.state.vms.len(), self.state.vms.iter().filter(|v| v.power_state == VmPowerState::Running).count()));
                         ui.end_row();
 
-                        ui.label(RichText::new("Storage Repositories:").strong());
+                        ui.label(RichText::new("Storage Repositories:").bold());
                         ui.label(format!("{} storage repository(ies)", self.state.srs.len()));
                         ui.end_row();
 
-                        ui.label(RichText::new("Connection Status:").strong());
+                        ui.label(RichText::new("Connection Status:").bold());
                         if self.state.connected {
                             ui.colored_label(crate::ui::theme::rgb(0, 150, 0), "Connected (Live XenAPI)");
                         } else {
@@ -4293,7 +4396,7 @@ impl eframe::App for XcpCenterApp {
                         }
                         ui.end_row();
 
-                        ui.label(RichText::new("Platform Engine:").strong());
+                        ui.label(RichText::new("Platform Engine:").bold());
                         ui.label(format!("Rust / eframe / XenAPI JSON-RPC 2.0 (OS: {})", std::env::consts::OS));
                         ui.end_row();
                     });
@@ -4321,6 +4424,14 @@ impl eframe::App for XcpCenterApp {
                     ui::remote::disconnected(ui, screen, "VET-VMDC01", Some(&err), &mut again, &mut act);
                 });
             }
+        }
+
+        // Debug screenshot runs: the theme menu, open (IHC_MENU_DEMO=1)
+        #[cfg(debug_assertions)]
+        if self.screenshot_path.is_some() && std::env::var("IHC_MENU_DEMO").is_ok() {
+            egui::Area::new(egui::Id::new("menu_demo")).order(egui::Order::Foreground).fixed_pos([900.0, 34.0]).show(ctx, |ui| {
+                egui::Frame::menu(ui.style()).show(ui, |ui| self.theme_menu(ui));
+            });
         }
 
         // 9. SCREENSHOT CAPTURE (executed after all panels, dialogs and widgets have drawn)

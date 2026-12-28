@@ -1,3 +1,4 @@
+use crate::ui::theme::Bold as _;
 use egui::{RichText, ScrollArea, Ui};
 use crate::model::ClusterState;
 
@@ -13,10 +14,10 @@ pub fn render_history_tab(ui: &mut Ui, state: &ClusterState) {
             .spacing([20.0, 8.0])
             .striped(true)
             .show(ui, |ui| {
-                ui.label(RichText::new("Timestamp").strong().color(crate::ui::theme::rgb(40, 50, 65)));
-                ui.label(RichText::new("Level").strong().color(crate::ui::theme::rgb(40, 50, 65)));
-                ui.label(RichText::new("Source").strong().color(crate::ui::theme::rgb(40, 50, 65)));
-                ui.label(RichText::new("Description").strong().color(crate::ui::theme::rgb(40, 50, 65)));
+                ui.label(RichText::new("Timestamp").bold().color(crate::ui::theme::rgb(40, 50, 65)));
+                ui.label(RichText::new("Level").bold().color(crate::ui::theme::rgb(40, 50, 65)));
+                ui.label(RichText::new("Source").bold().color(crate::ui::theme::rgb(40, 50, 65)));
+                ui.label(RichText::new("Description").bold().color(crate::ui::theme::rgb(40, 50, 65)));
                 ui.end_row();
 
                 for event in &state.events {

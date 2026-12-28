@@ -1,4 +1,5 @@
-use egui::{Color32, RichText, Rounding, ScrollArea, Stroke, Ui};
+use crate::ui::theme::Bold as _;
+use egui::{Color32, RichText, ScrollArea, Stroke, Ui};
 use crate::model::{ClusterState, SelectedItem, VifRecord, PifRecord};
 
 #[derive(Debug, Clone)]
@@ -185,7 +186,7 @@ pub fn render_networking_tab(
         }
     }
 
-    ScrollArea::vertical().show(ui, |ui| {
+    ScrollArea::both().show(ui, |ui| {
         // Render optional status notification banner
         if let Some((msg, is_error)) = &tab_state.status_message {
             let bg_color = if *is_error {
@@ -202,12 +203,12 @@ pub fn render_networking_tab(
             egui::Frame::none()
                 .fill(bg_color)
                 .stroke(Stroke::new(1.0_f32, border_color))
-                .rounding(Rounding::same(4.0))
+                .rounding(crate::ui::theme::radius(4.0))
                 .inner_margin(egui::Margin::symmetric(12.0, 6.0))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         let icon = if *is_error { "⚠" } else { "✔" };
-                        ui.label(RichText::new(icon).strong());
+                        ui.label(RichText::new(icon).bold());
                         ui.label(RichText::new(msg).size(12.0).color(crate::ui::theme::rgb(30, 40, 50)));
                     });
                 });
@@ -275,7 +276,7 @@ fn render_vm_networking(
             )
             .fill(crate::ui::theme::rgb(238, 241, 246))
             .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(205, 212, 222)))
-            .rounding(Rounding::same(3.0));
+            .rounding(crate::ui::theme::radius(3.0));
 
             if ui.add(btn_add).clicked() {
                 tab_state.show_add_vif_dialog = true;
@@ -294,7 +295,7 @@ fn render_vm_networking(
             )
             .fill(crate::ui::theme::rgb(238, 241, 246))
             .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(205, 212, 222)))
-            .rounding(Rounding::same(3.0));
+            .rounding(crate::ui::theme::radius(3.0));
 
             if ui.add_enabled(can_edit, btn_edit).clicked() {
                 if let Some(v) = selected_vif {
@@ -355,7 +356,7 @@ fn render_vm_networking(
         egui::Frame::none()
             .fill(crate::ui::theme::rgb(245, 248, 252))
             .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(180, 205, 235)))
-            .rounding(Rounding::same(5.0))
+            .rounding(crate::ui::theme::radius(5.0))
             .inner_margin(egui::Margin::same(14.0))
             .show(ui, |ui| {
                 ui.heading(RichText::new("Add Virtual Network Interface (VIF)").size(14.0).color(crate::ui::theme::rgb(20, 35, 60)));
@@ -366,7 +367,7 @@ fn render_vm_networking(
                     .num_columns(2)
                     .spacing([20.0, 10.0])
                     .show(ui, |ui| {
-                        ui.label(RichText::new("Target Network:").strong());
+                        ui.label(RichText::new("Target Network:").bold());
                         egui::ComboBox::from_id_salt("vif_network_select")
                             .selected_text(
                                 state.networks.iter()
@@ -382,7 +383,7 @@ fn render_vm_networking(
                             });
                         ui.end_row();
 
-                        ui.label(RichText::new("MAC Address:").strong());
+                        ui.label(RichText::new("MAC Address:").bold());
                         ui.horizontal(|ui| {
                             ui.radio_value(&mut tab_state.new_vif_mac_auto, true, "Automatic (Dynamic)");
                             ui.radio_value(&mut tab_state.new_vif_mac_auto, false, "Manual Custom");
@@ -390,12 +391,12 @@ fn render_vm_networking(
                         ui.end_row();
 
                         if !tab_state.new_vif_mac_auto {
-                            ui.label(RichText::new("Custom MAC:").strong());
+                            ui.label(RichText::new("Custom MAC:").bold());
                             ui.add(egui::TextEdit::singleline(&mut tab_state.new_vif_mac).hint_text("7a:xx:xx:xx:xx:xx"));
                             ui.end_row();
                         }
 
-                        ui.label(RichText::new("MTU:").strong());
+                        ui.label(RichText::new("MTU:").bold());
                         ui.horizontal(|ui| {
                             ui.radio_value(&mut tab_state.new_vif_mtu, 1500, "1500 (Standard Ethernet)");
                             ui.radio_value(&mut tab_state.new_vif_mtu, 9000, "9000 (Jumbo Frames)");
@@ -407,9 +408,9 @@ fn render_vm_networking(
 
                 ui.add_space(12.0);
                 ui.horizontal(|ui| {
-                    let btn_submit = egui::Button::new(RichText::new("Create & Attach Interface").strong().color(crate::ui::theme::map(Color32::WHITE)))
-                        .fill(crate::ui::theme::rgb(0, 110, 210))
-                        .rounding(Rounding::same(3.0));
+                    let btn_submit = egui::Button::new(RichText::new("Create & Attach Interface").bold().color(crate::ui::theme::on_primary()))
+                        .fill(crate::ui::theme::primary(0, 110, 210))
+                        .rounding(crate::ui::theme::radius(3.0));
 
                     let vlan = parse_vlan(&tab_state.new_vif_vlan);
                     if ui.add_enabled(vlan.is_ok(), btn_submit).clicked() {
@@ -443,7 +444,7 @@ fn render_vm_networking(
         egui::Frame::none()
             .fill(crate::ui::theme::rgb(245, 248, 252))
             .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(180, 205, 235)))
-            .rounding(Rounding::same(5.0))
+            .rounding(crate::ui::theme::radius(5.0))
             .inner_margin(egui::Margin::same(14.0))
             .show(ui, |ui| {
                 ui.heading(RichText::new(format!("Edit Virtual Network Interface (VIF) - Interface {}", tab_state.edit_vif_device)).size(14.0).color(crate::ui::theme::rgb(20, 35, 60)));
@@ -454,7 +455,7 @@ fn render_vm_networking(
                     .num_columns(2)
                     .spacing([20.0, 10.0])
                     .show(ui, |ui| {
-                        ui.label(RichText::new("Target Network:").strong());
+                        ui.label(RichText::new("Target Network:").bold());
                         egui::ComboBox::from_id_salt("edit_vif_network_select")
                             .selected_text(
                                 state.networks.iter()
@@ -470,7 +471,7 @@ fn render_vm_networking(
                             });
                         ui.end_row();
 
-                        ui.label(RichText::new("MAC Address:").strong());
+                        ui.label(RichText::new("MAC Address:").bold());
                         ui.horizontal(|ui| {
                             ui.add(egui::TextEdit::singleline(&mut tab_state.edit_vif_mac).desired_width(180.0));
                             if ui.small_button("🎲 Regenerate MAC").clicked() {
@@ -479,14 +480,14 @@ fn render_vm_networking(
                         });
                         ui.end_row();
 
-                        ui.label(RichText::new("MTU:").strong());
+                        ui.label(RichText::new("MTU:").bold());
                         ui.horizontal(|ui| {
                             ui.radio_value(&mut tab_state.edit_vif_mtu, 1500, "1500 (Standard Ethernet)");
                             ui.radio_value(&mut tab_state.edit_vif_mtu, 9000, "9000 (Jumbo Frames)");
                         });
                         ui.end_row();
 
-                        ui.label(RichText::new("QoS Bandwidth Limit:").strong());
+                        ui.label(RichText::new("QoS Bandwidth Limit:").bold());
                         egui::ComboBox::from_id_salt("edit_vif_qos_select")
                             .selected_text(&tab_state.edit_vif_qos_rate)
                             .show_ui(ui, |ui| {
@@ -503,9 +504,9 @@ fn render_vm_networking(
 
                 ui.add_space(12.0);
                 ui.horizontal(|ui| {
-                    let btn_save = egui::Button::new(RichText::new("Save Changes").strong().color(crate::ui::theme::map(Color32::WHITE)))
-                        .fill(crate::ui::theme::rgb(0, 110, 210))
-                        .rounding(Rounding::same(3.0));
+                    let btn_save = egui::Button::new(RichText::new("Save Changes").bold().color(crate::ui::theme::on_primary()))
+                        .fill(crate::ui::theme::primary(0, 110, 210))
+                        .rounding(crate::ui::theme::radius(3.0));
 
                     let vlan = parse_vlan(&tab_state.edit_vif_vlan);
                     if ui.add_enabled(vlan.is_ok(), btn_save).clicked() {
@@ -532,7 +533,7 @@ fn render_vm_networking(
     egui::Frame::none()
         .fill(crate::ui::theme::map(Color32::WHITE))
         .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(215, 222, 230)))
-        .rounding(Rounding::same(4.0))
+        .rounding(crate::ui::theme::radius(4.0))
         .inner_margin(egui::Margin::same(8.0))
         .show(ui, |ui| {
             egui::Grid::new("vm_vifs_table")
@@ -540,13 +541,13 @@ fn render_vm_networking(
                 .spacing([18.0, 10.0])
                 .striped(true)
                 .show(ui, |ui| {
-                    ui.label(RichText::new("Device").strong().color(crate::ui::theme::rgb(40, 50, 65)));
-                    ui.label(RichText::new("MAC Address").strong().color(crate::ui::theme::rgb(40, 50, 65)));
-                    ui.label(RichText::new("Attached Network").strong().color(crate::ui::theme::rgb(40, 50, 65)));
-                    ui.label(RichText::new("IP Address").strong().color(crate::ui::theme::rgb(40, 50, 65)));
-                    ui.label(RichText::new("MTU").strong().color(crate::ui::theme::rgb(40, 50, 65)));
-                    ui.label(RichText::new("Status").strong().color(crate::ui::theme::rgb(40, 50, 65)));
-                    ui.label(RichText::new("Actions").strong().color(crate::ui::theme::rgb(40, 50, 65)));
+                    ui.label(RichText::new("Device").bold().color(crate::ui::theme::rgb(40, 50, 65)));
+                    ui.label(RichText::new("MAC Address").bold().color(crate::ui::theme::rgb(40, 50, 65)));
+                    ui.label(RichText::new("Attached Network").bold().color(crate::ui::theme::rgb(40, 50, 65)));
+                    ui.label(RichText::new("IP Address").bold().color(crate::ui::theme::rgb(40, 50, 65)));
+                    ui.label(RichText::new("MTU").bold().color(crate::ui::theme::rgb(40, 50, 65)));
+                    ui.label(RichText::new("Status").bold().color(crate::ui::theme::rgb(40, 50, 65)));
+                    ui.label(RichText::new("Actions").bold().color(crate::ui::theme::rgb(40, 50, 65)));
                     ui.end_row();
 
                     if vm_vifs.is_empty() {
@@ -564,7 +565,7 @@ fn render_vm_networking(
 
                         // Device name
                         let dev_text = format!("Interface {}", vif.device);
-                        if ui.selectable_label(is_selected, RichText::new(dev_text).strong()).clicked() {
+                        if ui.selectable_label(is_selected, RichText::new(dev_text).bold()).clicked() {
                             tab_state.selected_vif_ref = Some(vif.opaque_ref.clone());
                         }
 
@@ -593,7 +594,7 @@ fn render_vm_networking(
 
                         // Active State
                         if vif.currently_attached {
-                            ui.label(RichText::new("⏺ Connected").color(crate::ui::theme::rgb(20, 160, 60)).strong());
+                            ui.label(RichText::new("⏺ Connected").color(crate::ui::theme::rgb(20, 160, 60)).bold());
                         } else {
                             ui.label(RichText::new("○ Unplugged").color(crate::ui::theme::rgb(140, 145, 155)));
                         }
@@ -651,7 +652,7 @@ pub fn parse_vlan(s: &str) -> Result<u16, String> {
 
 /// "VLAN Tag" form row: editable on Proxmox; on XCP-ng a VLAN is a network.
 fn vlan_row(ui: &mut Ui, state: &ClusterState, text: &mut String) {
-    ui.label(RichText::new("VLAN Tag:").strong());
+    ui.label(RichText::new("VLAN Tag:").bold());
     if state.is_proxmox() {
         ui.horizontal(|ui| {
             ui.add(egui::TextEdit::singleline(text).hint_text("none").desired_width(70.0));
@@ -703,7 +704,7 @@ fn render_host_networking(
             )
             .fill(crate::ui::theme::rgb(238, 241, 246))
             .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(205, 212, 222)))
-            .rounding(Rounding::same(3.0));
+            .rounding(crate::ui::theme::radius(3.0));
 
             if ui.add(btn_rescan).clicked() {
                 action = NetworkingAction::RescanPifs { host_ref: host_ref.to_string() };
@@ -715,7 +716,7 @@ fn render_host_networking(
             )
             .fill(crate::ui::theme::rgb(238, 241, 246))
             .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(205, 212, 222)))
-            .rounding(Rounding::same(3.0));
+            .rounding(crate::ui::theme::radius(3.0));
 
             if ui.add(btn_vlan).clicked() {
                 tab_state.show_add_vlan_dialog = true;
@@ -749,7 +750,7 @@ fn render_host_networking(
             )
             .fill(crate::ui::theme::rgb(238, 241, 246))
             .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(205, 212, 222)))
-            .rounding(Rounding::same(3.0));
+            .rounding(crate::ui::theme::radius(3.0));
 
             if ui.add_enabled(can_edit_pif, btn_edit_pif).clicked() {
                 if let Some(pif) = selected_pif {
@@ -779,7 +780,7 @@ fn render_host_networking(
             egui::Frame::none()
                 .fill(crate::ui::theme::rgb(245, 248, 252))
                 .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(180, 205, 235)))
-                .rounding(Rounding::same(5.0))
+                .rounding(crate::ui::theme::radius(5.0))
                 .inner_margin(egui::Margin::same(14.0))
                 .show(ui, |ui| {
                     ui.heading(RichText::new(format!("Configure IP Address: {} ({})", pif.device, pif.mac)).size(14.0).color(crate::ui::theme::rgb(20, 35, 60)));
@@ -790,7 +791,7 @@ fn render_host_networking(
                         .num_columns(2)
                         .spacing([20.0, 10.0])
                         .show(ui, |ui| {
-                            ui.label(RichText::new("Configuration Mode:").strong());
+                            ui.label(RichText::new("Configuration Mode:").bold());
                             ui.horizontal(|ui| {
                                 ui.radio_value(&mut tab_state.config_pif_mode, "DHCP".into(), "DHCP (Automatic)");
                                 ui.radio_value(&mut tab_state.config_pif_mode, "Static".into(), "Static IP (Manual)");
@@ -798,19 +799,19 @@ fn render_host_networking(
                             ui.end_row();
 
                             if tab_state.config_pif_mode == "Static" {
-                                ui.label(RichText::new("IP Address:").strong());
+                                ui.label(RichText::new("IP Address:").bold());
                                 ui.add(egui::TextEdit::singleline(&mut tab_state.config_pif_ip).hint_text("192.0.2.x"));
                                 ui.end_row();
 
-                                ui.label(RichText::new("Subnet Netmask:").strong());
+                                ui.label(RichText::new("Subnet Netmask:").bold());
                                 ui.add(egui::TextEdit::singleline(&mut tab_state.config_pif_netmask).hint_text("255.255.255.0"));
                                 ui.end_row();
 
-                                ui.label(RichText::new("Default Gateway:").strong());
+                                ui.label(RichText::new("Default Gateway:").bold());
                                 ui.add(egui::TextEdit::singleline(&mut tab_state.config_pif_gateway).hint_text("192.0.2.1"));
                                 ui.end_row();
 
-                                ui.label(RichText::new("DNS Server:").strong());
+                                ui.label(RichText::new("DNS Server:").bold());
                                 ui.add(egui::TextEdit::singleline(&mut tab_state.config_pif_dns).hint_text("192.0.2.1"));
                                 ui.end_row();
                             }
@@ -818,9 +819,9 @@ fn render_host_networking(
 
                     ui.add_space(12.0);
                     ui.horizontal(|ui| {
-                        let btn_save = egui::Button::new(RichText::new("Apply IP Settings").strong().color(crate::ui::theme::map(Color32::WHITE)))
-                            .fill(crate::ui::theme::rgb(0, 110, 210))
-                            .rounding(Rounding::same(3.0));
+                        let btn_save = egui::Button::new(RichText::new("Apply IP Settings").bold().color(crate::ui::theme::on_primary()))
+                            .fill(crate::ui::theme::primary(0, 110, 210))
+                            .rounding(crate::ui::theme::radius(3.0));
 
                         if ui.add(btn_save).clicked() {
                             action = NetworkingAction::ConfigurePifIp {
@@ -848,7 +849,7 @@ fn render_host_networking(
         egui::Frame::none()
             .fill(crate::ui::theme::rgb(245, 248, 252))
             .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(180, 205, 235)))
-            .rounding(Rounding::same(5.0))
+            .rounding(crate::ui::theme::radius(5.0))
             .inner_margin(egui::Margin::same(14.0))
             .show(ui, |ui| {
                 ui.heading(RichText::new("Add Tagged VLAN Network").size(14.0).color(crate::ui::theme::rgb(20, 35, 60)));
@@ -859,7 +860,7 @@ fn render_host_networking(
                     .num_columns(2)
                     .spacing([20.0, 10.0])
                     .show(ui, |ui| {
-                        ui.label(RichText::new("Parent Physical NIC:").strong());
+                        ui.label(RichText::new("Parent Physical NIC:").bold());
                         egui::ComboBox::from_id_salt("vlan_parent_pif")
                             .selected_text(
                                 host_pifs.iter()
@@ -875,20 +876,20 @@ fn render_host_networking(
                             });
                         ui.end_row();
 
-                        ui.label(RichText::new("VLAN Tag (1 - 4094):").strong());
+                        ui.label(RichText::new("VLAN Tag (1 - 4094):").bold());
                         ui.add(egui::DragValue::new(&mut tab_state.new_vlan_tag).range(1..=4094));
                         ui.end_row();
 
-                        ui.label(RichText::new("Network Name:").strong());
+                        ui.label(RichText::new("Network Name:").bold());
                         ui.add(egui::TextEdit::singleline(&mut tab_state.new_vlan_name).hint_text("e.g. Production VLAN 100"));
                         ui.end_row();
                     });
 
                 ui.add_space(12.0);
                 ui.horizontal(|ui| {
-                    let btn_create = egui::Button::new(RichText::new("Create VLAN").strong().color(crate::ui::theme::map(Color32::WHITE)))
-                        .fill(crate::ui::theme::rgb(0, 110, 210))
-                        .rounding(Rounding::same(3.0));
+                    let btn_create = egui::Button::new(RichText::new("Create VLAN").bold().color(crate::ui::theme::on_primary()))
+                        .fill(crate::ui::theme::primary(0, 110, 210))
+                        .rounding(crate::ui::theme::radius(3.0));
 
                     if ui.add(btn_create).clicked() {
                         action = NetworkingAction::AddVlan {
@@ -914,7 +915,7 @@ fn render_host_networking(
             egui::Frame::none()
                 .fill(crate::ui::theme::rgb(245, 248, 252))
                 .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(180, 205, 235)))
-                .rounding(Rounding::same(5.0))
+                .rounding(crate::ui::theme::radius(5.0))
                 .inner_margin(egui::Margin::same(14.0))
                 .show(ui, |ui| {
                     ui.heading(RichText::new(format!("Edit Physical Network Adapter: {} ({})", pif.device, pif.mac)).size(14.0).color(crate::ui::theme::rgb(20, 35, 60)));
@@ -925,7 +926,7 @@ fn render_host_networking(
                         .num_columns(2)
                         .spacing([20.0, 10.0])
                         .show(ui, |ui| {
-                            ui.label(RichText::new("Attached Network:").strong());
+                            ui.label(RichText::new("Attached Network:").bold());
                             egui::ComboBox::from_id_salt("edit_pif_network_select")
                                 .selected_text(
                                     state.networks.iter()
@@ -941,14 +942,14 @@ fn render_host_networking(
                                 });
                             ui.end_row();
 
-                            ui.label(RichText::new("MTU Frame Size:").strong());
+                            ui.label(RichText::new("MTU Frame Size:").bold());
                             ui.horizontal(|ui| {
                                 ui.radio_value(&mut tab_state.edit_pif_mtu, 1500, "1500 (Standard Ethernet)");
                                 ui.radio_value(&mut tab_state.edit_pif_mtu, 9000, "9000 (Jumbo Frames)");
                             });
                             ui.end_row();
 
-                            ui.label(RichText::new("IP Addressing:").strong());
+                            ui.label(RichText::new("IP Addressing:").bold());
                             ui.horizontal(|ui| {
                                 ui.radio_value(&mut tab_state.edit_pif_mode, "DHCP".into(), "DHCP (Automatic)");
                                 ui.radio_value(&mut tab_state.edit_pif_mode, "Static".into(), "Static IP (Manual)");
@@ -956,19 +957,19 @@ fn render_host_networking(
                             ui.end_row();
 
                             if tab_state.edit_pif_mode == "Static" {
-                                ui.label(RichText::new("IPv4 Address:").strong());
+                                ui.label(RichText::new("IPv4 Address:").bold());
                                 ui.add(egui::TextEdit::singleline(&mut tab_state.edit_pif_ip));
                                 ui.end_row();
 
-                                ui.label(RichText::new("Subnet Netmask:").strong());
+                                ui.label(RichText::new("Subnet Netmask:").bold());
                                 ui.add(egui::TextEdit::singleline(&mut tab_state.edit_pif_netmask));
                                 ui.end_row();
 
-                                ui.label(RichText::new("Default Gateway:").strong());
+                                ui.label(RichText::new("Default Gateway:").bold());
                                 ui.add(egui::TextEdit::singleline(&mut tab_state.edit_pif_gateway));
                                 ui.end_row();
 
-                                ui.label(RichText::new("Primary DNS:").strong());
+                                ui.label(RichText::new("Primary DNS:").bold());
                                 ui.add(egui::TextEdit::singleline(&mut tab_state.edit_pif_dns));
                                 ui.end_row();
                             }
@@ -976,9 +977,9 @@ fn render_host_networking(
 
                     ui.add_space(12.0);
                     ui.horizontal(|ui| {
-                        let btn_save = egui::Button::new(RichText::new("Save NIC Settings").strong().color(crate::ui::theme::map(Color32::WHITE)))
-                            .fill(crate::ui::theme::rgb(0, 110, 210))
-                            .rounding(Rounding::same(3.0));
+                        let btn_save = egui::Button::new(RichText::new("Save NIC Settings").bold().color(crate::ui::theme::on_primary()))
+                            .fill(crate::ui::theme::primary(0, 110, 210))
+                            .rounding(crate::ui::theme::radius(3.0));
 
                         if ui.add(btn_save).clicked() {
                             action = NetworkingAction::EditPif {
@@ -1004,13 +1005,13 @@ fn render_host_networking(
     }
 
     // Interactive Table of Physical Network Interfaces (PIFs)
-    ui.label(RichText::new("Physical Network Adapters (PIFs):").strong().color(crate::ui::theme::rgb(30, 40, 55)));
+    ui.label(RichText::new("Physical Network Adapters (PIFs):").bold().color(crate::ui::theme::rgb(30, 40, 55)));
     ui.add_space(4.0);
 
     egui::Frame::none()
         .fill(crate::ui::theme::map(Color32::WHITE))
         .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(215, 222, 230)))
-        .rounding(Rounding::same(4.0))
+        .rounding(crate::ui::theme::radius(4.0))
         .inner_margin(egui::Margin::same(8.0))
         .show(ui, |ui| {
             // Columns the server does not report (e.g. Proxmox: speed and MAC) are hidden
@@ -1021,18 +1022,18 @@ fn render_host_networking(
                 .spacing([16.0, 10.0])
                 .striped(true)
                 .show(ui, |ui| {
-                    ui.label(RichText::new("NIC / Device").strong().color(crate::ui::theme::rgb(40, 50, 65)));
+                    ui.label(RichText::new("NIC / Device").bold().color(crate::ui::theme::rgb(40, 50, 65)));
                     if show_mac {
-                        ui.label(RichText::new("MAC Address").strong().color(crate::ui::theme::rgb(40, 50, 65)));
+                        ui.label(RichText::new("MAC Address").bold().color(crate::ui::theme::rgb(40, 50, 65)));
                     }
-                    ui.label(RichText::new("Link State").strong().color(crate::ui::theme::rgb(40, 50, 65)));
+                    ui.label(RichText::new("Link State").bold().color(crate::ui::theme::rgb(40, 50, 65)));
                     if show_speed {
-                        ui.label(RichText::new("Speed & Duplex").strong().color(crate::ui::theme::rgb(40, 50, 65)));
+                        ui.label(RichText::new("Speed & Duplex").bold().color(crate::ui::theme::rgb(40, 50, 65)));
                     }
-                    ui.label(RichText::new("IP / Netmask").strong().color(crate::ui::theme::rgb(40, 50, 65)));
-                    ui.label(RichText::new("Attached Network").strong().color(crate::ui::theme::rgb(40, 50, 65)));
-                    ui.label(RichText::new("Role").strong().color(crate::ui::theme::rgb(40, 50, 65)));
-                    ui.label(RichText::new("Actions").strong().color(crate::ui::theme::rgb(40, 50, 65)));
+                    ui.label(RichText::new("IP / Netmask").bold().color(crate::ui::theme::rgb(40, 50, 65)));
+                    ui.label(RichText::new("Attached Network").bold().color(crate::ui::theme::rgb(40, 50, 65)));
+                    ui.label(RichText::new("Role").bold().color(crate::ui::theme::rgb(40, 50, 65)));
+                    ui.label(RichText::new("Actions").bold().color(crate::ui::theme::rgb(40, 50, 65)));
                     ui.end_row();
 
                     if host_pifs.is_empty() {
@@ -1052,7 +1053,7 @@ fn render_host_networking(
 
                         // NIC Name
                         let dev_text = format!("NIC ({})", pif.device);
-                        if ui.selectable_label(is_selected, RichText::new(dev_text).strong()).clicked() {
+                        if ui.selectable_label(is_selected, RichText::new(dev_text).bold()).clicked() {
                             tab_state.selected_pif_ref = Some(pif.opaque_ref.clone());
                         }
 
@@ -1063,7 +1064,7 @@ fn render_host_networking(
 
                         // Link State
                         if pif.carrier {
-                            ui.label(RichText::new("⏺ Connected").color(crate::ui::theme::rgb(20, 160, 60)).strong());
+                            ui.label(RichText::new("⏺ Connected").color(crate::ui::theme::rgb(20, 160, 60)).bold());
                         } else {
                             ui.label(RichText::new("○ Disconnected").color(crate::ui::theme::rgb(140, 145, 155)));
                         }
@@ -1089,7 +1090,7 @@ fn render_host_networking(
 
                         // Management Flag
                         if pif.management {
-                            ui.label(RichText::new("⭐ Management").color(crate::ui::theme::rgb(210, 130, 0)).strong());
+                            ui.label(RichText::new("⭐ Management").color(crate::ui::theme::rgb(210, 130, 0)).bold());
                         } else {
                             ui.label("Data / Trunk");
                         }
@@ -1131,13 +1132,13 @@ fn render_host_networking(
     ui.add_space(16.0);
 
     // Section: Host Virtual Switches & Bridges
-    ui.label(RichText::new("Virtual Switches & Bridges (Open vSwitch / Linux Bridge):").strong().color(crate::ui::theme::rgb(30, 40, 55)));
+    ui.label(RichText::new("Virtual Switches & Bridges (Open vSwitch / Linux Bridge):").bold().color(crate::ui::theme::rgb(30, 40, 55)));
     ui.add_space(4.0);
 
     egui::Frame::none()
         .fill(crate::ui::theme::map(Color32::WHITE))
         .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(215, 222, 230)))
-        .rounding(Rounding::same(4.0))
+        .rounding(crate::ui::theme::radius(4.0))
         .inner_margin(egui::Margin::same(8.0))
         .show(ui, |ui| {
             egui::Grid::new("host_bridges_table")
@@ -1145,14 +1146,14 @@ fn render_host_networking(
                 .spacing([24.0, 8.0])
                 .striped(true)
                 .show(ui, |ui| {
-                    ui.label(RichText::new("Bridge Device").strong().color(crate::ui::theme::rgb(40, 50, 65)));
-                    ui.label(RichText::new("Associated Network").strong().color(crate::ui::theme::rgb(40, 50, 65)));
-                    ui.label(RichText::new("MTU").strong().color(crate::ui::theme::rgb(40, 50, 65)));
-                    ui.label(RichText::new("VLAN Tag").strong().color(crate::ui::theme::rgb(40, 50, 65)));
+                    ui.label(RichText::new("Bridge Device").bold().color(crate::ui::theme::rgb(40, 50, 65)));
+                    ui.label(RichText::new("Associated Network").bold().color(crate::ui::theme::rgb(40, 50, 65)));
+                    ui.label(RichText::new("MTU").bold().color(crate::ui::theme::rgb(40, 50, 65)));
+                    ui.label(RichText::new("VLAN Tag").bold().color(crate::ui::theme::rgb(40, 50, 65)));
                     ui.end_row();
 
                     for net in &state.networks {
-                        ui.label(RichText::new(&net.bridge).monospace().strong());
+                        ui.label(RichText::new(&net.bridge).monospace().bold());
                         ui.label(&net.name_label);
                         ui.label(format!("{} bytes", net.mtu));
                         // VLAN tag of the network's PIFs (XAPI: PIF.VLAN, -1 = untagged)
@@ -1197,25 +1198,25 @@ fn render_network_view(
         .spacing([24.0, 8.0])
         .striped(true)
         .show(ui, |ui| {
-            ui.label(RichText::new("Bridge Interface:").strong());
+            ui.label(RichText::new("Bridge Interface:").bold());
             ui.label(&net.bridge);
             ui.end_row();
 
-            ui.label(RichText::new("Network MTU:").strong());
+            ui.label(RichText::new("Network MTU:").bold());
             ui.label(format!("{} bytes", net.mtu));
             ui.end_row();
 
-            ui.label(RichText::new("Network Description:").strong());
+            ui.label(RichText::new("Network Description:").bold());
             ui.label(&net.name_description);
             ui.end_row();
 
-            ui.label(RichText::new("VLAN Tag:").strong());
+            ui.label(RichText::new("VLAN Tag:").bold());
             ui.label(if net.bridge.starts_with("xapi") { "Tagged (IEEE 802.1Q)" } else { "Untagged (Trunk / Native)" });
             ui.end_row();
         });
 
     ui.add_space(16.0);
-    ui.label(RichText::new("Connected Virtual Machines:").strong().color(crate::ui::theme::rgb(30, 40, 55)));
+    ui.label(RichText::new("Connected Virtual Machines:").bold().color(crate::ui::theme::rgb(30, 40, 55)));
     ui.add_space(6.0);
 
     // List VMs connected to this network
@@ -1224,7 +1225,7 @@ fn render_network_view(
     egui::Frame::none()
         .fill(crate::ui::theme::map(Color32::WHITE))
         .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(215, 222, 230)))
-        .rounding(Rounding::same(4.0))
+        .rounding(crate::ui::theme::radius(4.0))
         .inner_margin(egui::Margin::same(8.0))
         .show(ui, |ui| {
             egui::Grid::new("net_vms_grid")
@@ -1232,11 +1233,11 @@ fn render_network_view(
                 .spacing([20.0, 8.0])
                 .striped(true)
                 .show(ui, |ui| {
-                    ui.label(RichText::new("Virtual Machine").strong().color(crate::ui::theme::rgb(40, 50, 65)));
-                    ui.label(RichText::new("Device").strong().color(crate::ui::theme::rgb(40, 50, 65)));
-                    ui.label(RichText::new("MAC Address").strong().color(crate::ui::theme::rgb(40, 50, 65)));
-                    ui.label(RichText::new("IP Address").strong().color(crate::ui::theme::rgb(40, 50, 65)));
-                    ui.label(RichText::new("State").strong().color(crate::ui::theme::rgb(40, 50, 65)));
+                    ui.label(RichText::new("Virtual Machine").bold().color(crate::ui::theme::rgb(40, 50, 65)));
+                    ui.label(RichText::new("Device").bold().color(crate::ui::theme::rgb(40, 50, 65)));
+                    ui.label(RichText::new("MAC Address").bold().color(crate::ui::theme::rgb(40, 50, 65)));
+                    ui.label(RichText::new("IP Address").bold().color(crate::ui::theme::rgb(40, 50, 65)));
+                    ui.label(RichText::new("State").bold().color(crate::ui::theme::rgb(40, 50, 65)));
                     ui.end_row();
 
                     if connected_vifs.is_empty() {
@@ -1251,7 +1252,7 @@ fn render_network_view(
                             .map(|vm| vm.name_label.as_str())
                             .unwrap_or("Unknown VM");
 
-                        ui.label(RichText::new(vm_name).strong());
+                        ui.label(RichText::new(vm_name).bold());
                         ui.label(format!("Interface {}", vif.device));
                         ui.label(RichText::new(&vif.mac).monospace());
                         ui.label(&vif.ip_address);
@@ -1279,9 +1280,9 @@ fn render_pool_networking(
     let mut action = NetworkingAction::None;
 
     if !state.is_proxmox() {
-        let btn = egui::Button::new(RichText::new("🔌 Manage networks, VLANs, bonds...").strong().color(crate::ui::theme::map(Color32::WHITE)))
-            .fill(crate::ui::theme::rgb(0, 110, 210))
-            .rounding(Rounding::same(3.0));
+        let btn = egui::Button::new(RichText::new("🔌 Manage networks, VLANs, bonds...").bold().color(crate::ui::theme::on_primary()))
+            .fill(crate::ui::theme::primary(0, 110, 210))
+            .rounding(crate::ui::theme::radius(3.0));
         if ui.add(btn).on_hover_text("Create or delete pool networks, VLANs and bonds").clicked() {
             action = NetworkingAction::OpenNetworkAdmin;
         }
@@ -1294,13 +1295,13 @@ fn render_pool_networking(
     ui.separator();
     ui.add_space(8.0);
 
-    ui.label(RichText::new("Cluster Networks:").strong().color(crate::ui::theme::rgb(30, 40, 55)));
+    ui.label(RichText::new("Cluster Networks:").bold().color(crate::ui::theme::rgb(30, 40, 55)));
     ui.add_space(4.0);
 
     egui::Frame::none()
         .fill(crate::ui::theme::map(Color32::WHITE))
         .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(215, 222, 230)))
-        .rounding(Rounding::same(4.0))
+        .rounding(crate::ui::theme::radius(4.0))
         .inner_margin(egui::Margin::same(8.0))
         .show(ui, |ui| {
             egui::Grid::new("pool_nets_grid")
@@ -1308,16 +1309,16 @@ fn render_pool_networking(
                 .spacing([24.0, 8.0])
                 .striped(true)
                 .show(ui, |ui| {
-                    ui.label(RichText::new("Network Name").strong().color(crate::ui::theme::rgb(40, 50, 65)));
-                    ui.label(RichText::new("Bridge").strong().color(crate::ui::theme::rgb(40, 50, 65)));
-                    ui.label(RichText::new("MTU").strong().color(crate::ui::theme::rgb(40, 50, 65)));
-                    ui.label(RichText::new("Description").strong().color(crate::ui::theme::rgb(40, 50, 65)));
-                    ui.label(RichText::new("Attached VMs").strong().color(crate::ui::theme::rgb(40, 50, 65)));
+                    ui.label(RichText::new("Network Name").bold().color(crate::ui::theme::rgb(40, 50, 65)));
+                    ui.label(RichText::new("Bridge").bold().color(crate::ui::theme::rgb(40, 50, 65)));
+                    ui.label(RichText::new("MTU").bold().color(crate::ui::theme::rgb(40, 50, 65)));
+                    ui.label(RichText::new("Description").bold().color(crate::ui::theme::rgb(40, 50, 65)));
+                    ui.label(RichText::new("Attached VMs").bold().color(crate::ui::theme::rgb(40, 50, 65)));
                     ui.end_row();
 
                     for net in &state.networks {
                         let vm_count = state.vifs.iter().filter(|v| v.network_ref == net.opaque_ref).count();
-                        ui.label(RichText::new(&net.name_label).strong());
+                        ui.label(RichText::new(&net.name_label).bold());
                         ui.label(RichText::new(&net.bridge).monospace());
                         ui.label(format!("{} bytes", net.mtu));
                         ui.label(&net.name_description);
@@ -1328,13 +1329,13 @@ fn render_pool_networking(
         });
 
     ui.add_space(16.0);
-    ui.label(RichText::new("Physical Interfaces across Cluster Hosts:").strong().color(crate::ui::theme::rgb(30, 40, 55)));
+    ui.label(RichText::new("Physical Interfaces across Cluster Hosts:").bold().color(crate::ui::theme::rgb(30, 40, 55)));
     ui.add_space(4.0);
 
     egui::Frame::none()
         .fill(crate::ui::theme::map(Color32::WHITE))
         .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(215, 222, 230)))
-        .rounding(Rounding::same(4.0))
+        .rounding(crate::ui::theme::radius(4.0))
         .inner_margin(egui::Margin::same(8.0))
         .show(ui, |ui| {
             let show_speed = state.pifs.iter().any(|p| p.speed_mbps > 0);
@@ -1344,17 +1345,17 @@ fn render_pool_networking(
                 .spacing([18.0, 8.0])
                 .striped(true)
                 .show(ui, |ui| {
-                    ui.label(RichText::new("Host Node").strong().color(crate::ui::theme::rgb(40, 50, 65)));
-                    ui.label(RichText::new("Device").strong().color(crate::ui::theme::rgb(40, 50, 65)));
+                    ui.label(RichText::new("Host Node").bold().color(crate::ui::theme::rgb(40, 50, 65)));
+                    ui.label(RichText::new("Device").bold().color(crate::ui::theme::rgb(40, 50, 65)));
                     if show_mac {
-                        ui.label(RichText::new("MAC Address").strong().color(crate::ui::theme::rgb(40, 50, 65)));
+                        ui.label(RichText::new("MAC Address").bold().color(crate::ui::theme::rgb(40, 50, 65)));
                     }
-                    ui.label(RichText::new("Link").strong().color(crate::ui::theme::rgb(40, 50, 65)));
+                    ui.label(RichText::new("Link").bold().color(crate::ui::theme::rgb(40, 50, 65)));
                     if show_speed {
-                        ui.label(RichText::new("Speed").strong().color(crate::ui::theme::rgb(40, 50, 65)));
+                        ui.label(RichText::new("Speed").bold().color(crate::ui::theme::rgb(40, 50, 65)));
                     }
-                    ui.label(RichText::new("IP Address").strong().color(crate::ui::theme::rgb(40, 50, 65)));
-                    ui.label(RichText::new("Role").strong().color(crate::ui::theme::rgb(40, 50, 65)));
+                    ui.label(RichText::new("IP Address").bold().color(crate::ui::theme::rgb(40, 50, 65)));
+                    ui.label(RichText::new("Role").bold().color(crate::ui::theme::rgb(40, 50, 65)));
                     ui.end_row();
 
                     for pif in &state.pifs {
@@ -1363,7 +1364,7 @@ fn render_pool_networking(
                             .map(|h| h.name_label.as_str())
                             .unwrap_or("Unknown Host");
 
-                        ui.label(RichText::new(host_name).strong());
+                        ui.label(RichText::new(host_name).bold());
                         ui.label(&pif.device);
                         if show_mac {
                             ui.label(RichText::new(&pif.mac).monospace());

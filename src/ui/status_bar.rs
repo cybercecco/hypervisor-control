@@ -1,3 +1,4 @@
+use crate::ui::theme::Bold as _;
 use egui::{RichText, Ui};
 use crate::model::{ClusterState, TaskStatus, VmPowerState};
 
@@ -7,7 +8,7 @@ pub fn render_status_bar(ui: &mut Ui, state: &ClusterState) {
 
         // Nothing connected: only that
         if state.is_placeholder() {
-            ui.label(RichText::new("🔴 Disconnected").strong().size(12.0).color(crate::ui::theme::rgb(210, 40, 40)));
+            ui.label(RichText::new("🔴 Disconnected").bold().size(12.0).color(crate::ui::theme::rgb(210, 40, 40)));
             return;
         }
 
@@ -26,7 +27,7 @@ pub fn render_status_bar(ui: &mut Ui, state: &ClusterState) {
             ("🔴 Disconnected", crate::ui::theme::rgb(210, 40, 40))
         };
 
-        ui.label(RichText::new(conn_text).strong().size(12.0).color(conn_color));
+        ui.label(RichText::new(conn_text).bold().size(12.0).color(conn_color));
         ui.label(RichText::new(&state.connection_address).size(12.0).color(crate::ui::theme::rgb(80, 90, 105)));
 
         ui.separator();
@@ -51,12 +52,12 @@ pub fn render_status_bar(ui: &mut Ui, state: &ClusterState) {
                 [(r, op)] => format!("{} — {}", name(r), op.describe()),
                 many => format!("{} VM power commands in progress", many.len()),
             };
-            ui.label(RichText::new(text).strong().size(12.0).color(crate::ui::theme::rgb(150, 100, 0)));
+            ui.label(RichText::new(text).bold().size(12.0).color(crate::ui::theme::rgb(150, 100, 0)));
             ui.separator();
         } else if let Some((r, op)) = failed {
             let full = format!("{} — {}", name(r), op.describe());
             let short: String = if full.chars().count() > 90 { full.chars().take(89).chain(['…']).collect() } else { full.clone() };
-            ui.label(RichText::new(short).strong().size(12.0).color(crate::ui::theme::rgb(200, 40, 40))).on_hover_text(full);
+            ui.label(RichText::new(short).bold().size(12.0).color(crate::ui::theme::rgb(200, 40, 40))).on_hover_text(full);
             ui.separator();
         }
 
@@ -65,11 +66,11 @@ pub fn render_status_bar(ui: &mut Ui, state: &ClusterState) {
         if !state.power_ops.is_empty() {
             // the line above takes the room
         } else if let Some(task) = active_task {
-            ui.label(RichText::new(format!("Task: {}", task.name_label)).strong().size(12.0).color(crate::ui::theme::rgb(30, 40, 55)));
+            ui.label(RichText::new(format!("Task: {}", task.name_label)).bold().size(12.0).color(crate::ui::theme::rgb(30, 40, 55)));
             let progress_bar = egui::ProgressBar::new(task.progress)
                 .show_percentage()
                 .desired_width(120.0);
-            ui.add(progress_bar);
+            crate::ui::theme::progress(ui, progress_bar);
             if let Some(s) = task.eta_from(crate::model::now_unix()) {
                 ui.label(RichText::new(format!("(ends in {})", crate::model::human_duration(s))).size(11.5).color(crate::ui::theme::rgb(80, 90, 105)));
             }

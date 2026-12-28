@@ -1,4 +1,5 @@
-use egui::{Color32, Margin, RichText, Rounding, ScrollArea, Stroke, Ui};
+use crate::ui::theme::Bold as _;
+use egui::{Color32, Margin, RichText, ScrollArea, Stroke, Ui};
 use crate::model::{ClusterState, SelectedItem, SnapshotRecord, SnapshotType, VmRecord};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,11 +118,11 @@ pub fn render_snapshots_tab(
             egui::Frame::none()
                 .fill(bg)
                 .stroke(Stroke::new(1.0_f32, stroke))
-                .rounding(Rounding::same(4.0))
+                .rounding(crate::ui::theme::radius(4.0))
                 .inner_margin(Margin::symmetric(10.0, 6.0))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(icon).strong().color(text_color));
+                        ui.label(RichText::new(icon).bold().color(text_color));
                         ui.label(RichText::new(msg).color(text_color));
                     });
                 });
@@ -147,7 +148,7 @@ pub fn render_snapshots_tab(
             _ => {
                 ui.vertical_centered(|ui| {
                     ui.add_space(30.0);
-                    ui.label(RichText::new("📷 Snapshot Management").size(16.0).strong().color(crate::ui::theme::rgb(70, 80, 95)));
+                    ui.label(RichText::new("📷 Snapshot Management").size(16.0).bold().color(crate::ui::theme::rgb(70, 80, 95)));
                     ui.add_space(6.0);
                     ui.label("Select a Virtual Machine from the left navigation tree to view, take, revert, or manage its snapshots.");
                 });
@@ -216,7 +217,7 @@ fn render_vm_snapshots(
     egui::Frame::default()
         .fill(crate::ui::theme::rgb(245, 248, 252))
         .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(215, 225, 238)))
-        .rounding(Rounding::same(6.0))
+        .rounding(crate::ui::theme::radius(6.0))
         .inner_margin(Margin::same(12.0))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -230,7 +231,7 @@ fn render_vm_snapshots(
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.vertical(|ui| {
-                        ui.label(RichText::new(format!("Total Snapshots: {}", vm_snapshots.len())).strong().size(12.0));
+                        ui.label(RichText::new(format!("Total Snapshots: {}", vm_snapshots.len())).bold().size(12.0));
                         ui.label(RichText::new(format!("Snapshot Disk Usage: {}", format_bytes(total_snap_bytes))).size(11.0).color(crate::ui::theme::rgb(90, 100, 110)));
                         if let Some(curr) = active_snap {
                             ui.label(RichText::new(format!("Branch point: '{}'", curr.name_label)).size(11.0).color(crate::ui::theme::rgb(0, 102, 204)));
@@ -249,9 +250,9 @@ fn render_vm_snapshots(
 
     ui.horizontal(|ui| {
         // Take Snapshot Button
-        let take_btn = egui::Button::new(RichText::new("📸 Take Snapshot...").strong().color(crate::ui::theme::map(Color32::WHITE)))
-            .fill(crate::ui::theme::rgb(0, 102, 204))
-            .rounding(Rounding::same(4.0));
+        let take_btn = egui::Button::new(RichText::new("📸 Take Snapshot...").bold().color(crate::ui::theme::on_primary()))
+            .fill(crate::ui::theme::primary(0, 102, 204))
+            .rounding(crate::ui::theme::radius(4.0));
         if ui.add(take_btn).clicked() {
             tab_state.show_take_dialog = true;
             let now = chrono_like_now();
@@ -319,19 +320,14 @@ fn render_vm_snapshots(
             }
         });
 
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            // View Mode Selector (Tree vs Table)
-            let is_table = tab_state.view_mode == SnapshotViewMode::Table;
-            let is_tree = tab_state.view_mode == SnapshotViewMode::TreeTimeline;
-
-            if ui.selectable_label(is_table, "📋 Table View").clicked() {
-                tab_state.view_mode = SnapshotViewMode::Table;
-            }
-            if ui.selectable_label(is_tree, "🌲 Tree & Timeline").clicked() {
-                tab_state.view_mode = SnapshotViewMode::TreeTimeline;
-            }
-        });
+        if crate::ui::theme::is_legacy() {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| view_mode_selector(ui, tab_state));
+        }
     });
+    if !crate::ui::theme::is_legacy() {
+        // on a row of its own: next to the buttons it covers them in a normal window
+        ui.horizontal(|ui| view_mode_selector(ui, tab_state));
+    }
 
     ui.add_space(8.0);
     ui.separator();
@@ -342,7 +338,7 @@ fn render_vm_snapshots(
         egui::Frame::default()
             .fill(crate::ui::theme::rgb(250, 251, 254))
             .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(220, 225, 235)))
-            .rounding(Rounding::same(6.0))
+            .rounding(crate::ui::theme::radius(6.0))
             .inner_margin(Margin::same(24.0))
             .show(ui, |ui| {
                 ui.vertical_centered(|ui| {
@@ -350,8 +346,8 @@ fn render_vm_snapshots(
                     ui.add_space(8.0);
                     ui.label("Taking snapshots allows you to capture the state and disk data of a VM at a specific point in time, enabling rollbacks, testing, and template creation.");
                     ui.add_space(14.0);
-                    if ui.add(egui::Button::new(RichText::new("📸 Take First Snapshot Now").strong().color(crate::ui::theme::map(Color32::WHITE)))
-                        .fill(crate::ui::theme::rgb(0, 102, 204)))
+                    if ui.add(egui::Button::new(RichText::new("📸 Take First Snapshot Now").bold().color(crate::ui::theme::on_primary()))
+                        .fill(crate::ui::theme::primary(0, 102, 204)))
                         .clicked()
                     {
                         tab_state.show_take_dialog = true;
@@ -387,6 +383,19 @@ fn render_vm_snapshots(
     action
 }
 
+/// Tree or table.
+fn view_mode_selector(ui: &mut Ui, tab_state: &mut SnapshotsTabState) {
+    let is_table = tab_state.view_mode == SnapshotViewMode::Table;
+    let is_tree = tab_state.view_mode == SnapshotViewMode::TreeTimeline;
+
+    if ui.selectable_label(is_table, "📋 Table View").clicked() {
+        tab_state.view_mode = SnapshotViewMode::Table;
+    }
+    if ui.selectable_label(is_tree, "🌲 Tree & Timeline").clicked() {
+        tab_state.view_mode = SnapshotViewMode::TreeTimeline;
+    }
+}
+
 // -----------------------------------------------------------------------------
 // Interactive Tree & Timeline View
 // -----------------------------------------------------------------------------
@@ -400,15 +409,15 @@ fn render_tree_timeline_view(
     egui::Frame::default()
         .fill(crate::ui::theme::rgb(252, 253, 255))
         .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(220, 228, 238)))
-        .rounding(Rounding::same(6.0))
+        .rounding(crate::ui::theme::radius(6.0))
         .inner_margin(Margin::same(14.0))
         .show(ui, |ui| {
-            ui.label(RichText::new("Timeline Hierarchy").strong().size(13.0).color(crate::ui::theme::rgb(40, 50, 65)));
+            ui.label(RichText::new("Timeline Hierarchy").bold().size(13.0).color(crate::ui::theme::rgb(40, 50, 65)));
             ui.add_space(8.0);
 
             // Root Node: VM Creation / Base
             ui.horizontal(|ui| {
-                ui.label(RichText::new("  💻 Base VM Creation").strong().color(crate::ui::theme::rgb(80, 90, 105)));
+                ui.label(RichText::new("  💻 Base VM Creation").bold().color(crate::ui::theme::rgb(80, 90, 105)));
                 ui.label(RichText::new(format!("({})", vm.name_label)).color(crate::ui::theme::rgb(120, 130, 140)).size(11.0));
             });
 
@@ -444,7 +453,7 @@ fn render_tree_timeline_view(
                     let node_res = egui::Frame::none()
                         .fill(node_bg)
                         .stroke(node_stroke)
-                        .rounding(Rounding::same(5.0))
+                        .rounding(crate::ui::theme::radius(5.0))
                         .inner_margin(Margin::symmetric(10.0, 6.0))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
@@ -453,17 +462,17 @@ fn render_tree_timeline_view(
                                     SnapshotType::DiskAndMemory => "💾⚡",
                                 };
                                 ui.label(RichText::new(type_icon).size(14.0));
-                                ui.label(RichText::new(&snap.name_label).strong().size(12.0).color(if is_selected { crate::ui::theme::rgb(0, 80, 170) } else { crate::ui::theme::rgb(25, 35, 45) }));
+                                ui.label(RichText::new(&snap.name_label).bold().size(12.0).color(if is_selected { crate::ui::theme::rgb(0, 80, 170) } else { crate::ui::theme::rgb(25, 35, 45) }));
 
                                 if snap.snapshot_type == SnapshotType::DiskAndMemory {
-                                    ui.label(RichText::new("[Checkpoint with RAM]").size(10.0).color(crate::ui::theme::rgb(120, 50, 180)).strong());
+                                    ui.label(RichText::new("[Checkpoint with RAM]").size(10.0).color(crate::ui::theme::rgb(120, 50, 180)).bold());
                                 }
 
                                 ui.label(RichText::new(format!("• {}", snap.snapshot_time)).size(11.0).color(crate::ui::theme::rgb(100, 110, 120)));
                                 ui.label(RichText::new(format!("• {}", format_bytes(snap.size_bytes))).size(11.0).color(crate::ui::theme::rgb(60, 130, 80)));
 
                                 if snap.is_current {
-                                    ui.label(RichText::new("★ Active Branch").size(10.0).strong().color(crate::ui::theme::rgb(46, 125, 50)));
+                                    ui.label(RichText::new("★ Active Branch").size(10.0).bold().color(crate::ui::theme::rgb(46, 125, 50)));
                                 }
                             });
                         });
@@ -485,12 +494,12 @@ fn render_tree_timeline_view(
                 egui::Frame::none()
                     .fill(crate::ui::theme::rgb(240, 249, 244))
                     .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(140, 210, 160)))
-                    .rounding(Rounding::same(5.0))
+                    .rounding(crate::ui::theme::radius(5.0))
                     .inner_margin(Margin::symmetric(10.0, 5.0))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.label(RichText::new("▶").color(crate::ui::theme::rgb(40, 160, 60)).size(13.0));
-                            ui.label(RichText::new("Current State (Now)").strong().size(12.0).color(crate::ui::theme::rgb(25, 120, 50)));
+                            ui.label(RichText::new("Current State (Now)").bold().size(12.0).color(crate::ui::theme::rgb(25, 120, 50)));
                             ui.label(RichText::new("• Working copy running with current changes").size(11.0).color(crate::ui::theme::rgb(80, 120, 90)));
                         });
                     });
@@ -510,20 +519,20 @@ fn render_table_view(
     egui::Frame::default()
         .fill(crate::ui::theme::map(Color32::WHITE))
         .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(215, 225, 235)))
-        .rounding(Rounding::same(6.0))
+        .rounding(crate::ui::theme::radius(6.0))
         .inner_margin(Margin::same(8.0))
         .show(ui, |ui| {
             // Table Header
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Snapshot Name").strong().size(12.0));
+                ui.label(RichText::new("Snapshot Name").bold().size(12.0));
                 ui.separator();
-                ui.label(RichText::new("Type").strong().size(12.0));
+                ui.label(RichText::new("Type").bold().size(12.0));
                 ui.separator();
-                ui.label(RichText::new("Timestamp").strong().size(12.0));
+                ui.label(RichText::new("Timestamp").bold().size(12.0));
                 ui.separator();
-                ui.label(RichText::new("Size").strong().size(12.0));
+                ui.label(RichText::new("Size").bold().size(12.0));
                 ui.separator();
-                ui.label(RichText::new("Description").strong().size(12.0));
+                ui.label(RichText::new("Description").bold().size(12.0));
             });
 
             ui.separator();
@@ -541,7 +550,7 @@ fn render_table_view(
 
                 let row_frame = egui::Frame::none()
                     .fill(bg_color)
-                    .rounding(Rounding::same(4.0))
+                    .rounding(crate::ui::theme::radius(4.0))
                     .inner_margin(Margin::symmetric(6.0, 4.0));
 
                 let resp = row_frame.show(ui, |ui| {
@@ -580,7 +589,7 @@ fn render_snapshot_inspector(
     egui::Frame::default()
         .fill(crate::ui::theme::rgb(250, 251, 254))
         .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(205, 218, 232)))
-        .rounding(Rounding::same(6.0))
+        .rounding(crate::ui::theme::radius(6.0))
         .inner_margin(Margin::same(12.0))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -597,8 +606,8 @@ fn render_snapshot_inspector(
                         tab_state.clone_new_name = format!("{} (from {})", vm.name_label, snap.name_label);
                         tab_state.show_clone_dialog = true;
                     }
-                    if ui.add(egui::Button::new(RichText::new("🔄 Revert to this Snapshot").strong().color(crate::ui::theme::map(Color32::WHITE)))
-                        .fill(crate::ui::theme::rgb(0, 102, 204)))
+                    if ui.add(egui::Button::new(RichText::new("🔄 Revert to this Snapshot").bold().color(crate::ui::theme::on_primary()))
+                        .fill(crate::ui::theme::primary(0, 102, 204)))
                         .clicked()
                     {
                         tab_state.show_revert_dialog = true;
@@ -615,7 +624,7 @@ fn render_snapshot_inspector(
                 .num_columns(2)
                 .spacing([24.0, 6.0])
                 .show(ui, |ui| {
-                    ui.label(RichText::new("Snapshot Name:").strong());
+                    ui.label(RichText::new("Snapshot Name:").bold());
                     ui.horizontal(|ui| {
                         ui.label(&snap.name_label);
                         if ui.button("✏ Edit").clicked() {
@@ -626,11 +635,11 @@ fn render_snapshot_inspector(
                     });
                     ui.end_row();
 
-                    ui.label(RichText::new("Description:").strong());
+                    ui.label(RichText::new("Description:").bold());
                     ui.label(if snap.name_description.is_empty() { "No description entered." } else { &snap.name_description });
                     ui.end_row();
 
-                    ui.label(RichText::new("Snapshot Type:").strong());
+                    ui.label(RichText::new("Snapshot Type:").bold());
                     ui.horizontal(|ui| {
                         ui.label(snap.snapshot_type.as_str());
                         if snap.snapshot_type == SnapshotType::DiskAndMemory {
@@ -639,19 +648,19 @@ fn render_snapshot_inspector(
                     });
                     ui.end_row();
 
-                    ui.label(RichText::new("Created On:").strong());
+                    ui.label(RichText::new("Created On:").bold());
                     ui.label(&snap.snapshot_time);
                     ui.end_row();
 
-                    ui.label(RichText::new("Disk Virtual Size:").strong());
+                    ui.label(RichText::new("Disk Virtual Size:").bold());
                     ui.label(format_bytes(snap.size_bytes));
                     ui.end_row();
 
-                    ui.label(RichText::new("UUID:").strong());
+                    ui.label(RichText::new("UUID:").bold());
                     ui.label(RichText::new(&snap.uuid).monospace().size(11.0).color(crate::ui::theme::rgb(100, 110, 120)));
                     ui.end_row();
 
-                    ui.label(RichText::new("Reference:").strong());
+                    ui.label(RichText::new("Reference:").bold());
                     ui.label(RichText::new(&snap.opaque_ref).monospace().size(11.0).color(crate::ui::theme::rgb(100, 110, 120)));
                     ui.end_row();
                 });
@@ -700,7 +709,7 @@ fn render_aggregate_snapshots_view(
     egui::Frame::default()
         .fill(crate::ui::theme::rgb(245, 248, 252))
         .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(215, 225, 238)))
-        .rounding(Rounding::same(6.0))
+        .rounding(crate::ui::theme::radius(6.0))
         .inner_margin(Margin::same(12.0))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -711,7 +720,7 @@ fn render_aggregate_snapshots_view(
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.vertical(|ui| {
-                        ui.label(RichText::new(format!("Total Snapshots: {}", snapshots.len())).strong().size(12.0));
+                        ui.label(RichText::new(format!("Total Snapshots: {}", snapshots.len())).bold().size(12.0));
                         ui.label(RichText::new(format!("Total Disk Space: {}", format_bytes(total_bytes))).size(11.0).color(crate::ui::theme::rgb(90, 100, 110)));
                     });
                 });
@@ -722,7 +731,7 @@ fn render_aggregate_snapshots_view(
 
     // VM Filter Bar
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Filter by Virtual Machine:").strong());
+        ui.label(RichText::new("Filter by Virtual Machine:").bold());
         let current_filter = tab_state.filter_vm_ref.clone();
         let all_selected = current_filter.is_none();
 
@@ -787,20 +796,20 @@ fn render_take_snapshot_dialog(
             ui.label(RichText::new("Specify a name and description for the new snapshot:").color(crate::ui::theme::rgb(60, 70, 80)));
             ui.add_space(8.0);
 
-            ui.label(RichText::new("Snapshot Name:").strong());
+            ui.label(RichText::new("Snapshot Name:").bold());
             ui.text_edit_singleline(&mut tab_state.new_snap_name);
             ui.add_space(6.0);
 
-            ui.label(RichText::new("Description:").strong());
+            ui.label(RichText::new("Description:").bold());
             ui.add(egui::TextEdit::multiline(&mut tab_state.new_snap_desc).desired_rows(3).desired_width(f32::INFINITY));
             ui.add_space(8.0);
 
             ui.group(|ui| {
-                ui.checkbox(&mut tab_state.new_snap_with_memory, "Save memory state (Checkpoint)");
+                crate::ui::theme::checkbox(ui, &mut tab_state.new_snap_with_memory, "Save memory state (Checkpoint)");
                 ui.label(RichText::new("Includes active RAM state so the VM can be resumed exactly as running.").size(10.0).color(crate::ui::theme::rgb(110, 120, 130)));
 
                 ui.add_space(4.0);
-                ui.checkbox(&mut tab_state.new_snap_quiesce, "Quiesce filesystem with XenServer VM Tools");
+                crate::ui::theme::checkbox(ui, &mut tab_state.new_snap_quiesce, "Quiesce filesystem with XenServer VM Tools");
                 ui.label(RichText::new("Ensures disk caches are flushed to prevent filesystem inconsistency.").size(10.0).color(crate::ui::theme::rgb(110, 120, 130)));
             });
 
@@ -816,8 +825,8 @@ fn render_take_snapshot_dialog(
 
                     let can_take = !tab_state.new_snap_name.trim().is_empty();
                     ui.add_enabled_ui(can_take, |ui| {
-                        if ui.add(egui::Button::new(RichText::new("📸 Take Snapshot").strong().color(crate::ui::theme::map(Color32::WHITE)))
-                            .fill(crate::ui::theme::rgb(0, 102, 204)))
+                        if ui.add(egui::Button::new(RichText::new("📸 Take Snapshot").bold().color(crate::ui::theme::on_primary()))
+                            .fill(crate::ui::theme::primary(0, 102, 204)))
                             .clicked()
                         {
                             action = Some(SnapshotsAction::TakeSnapshot {
@@ -862,12 +871,12 @@ fn render_revert_dialog(
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .default_width(420.0)
         .show(ctx, |ui| {
-            ui.label(RichText::new(format!("Are you sure you want to revert to '{}'?", snap_name)).strong().size(13.0));
+            ui.label(RichText::new(format!("Are you sure you want to revert to '{}'?", snap_name)).bold().size(13.0));
             ui.add_space(6.0);
             ui.label(RichText::new("Reverting will discard all disk changes and modifications made since this snapshot was taken.").color(crate::ui::theme::rgb(180, 40, 40)));
             ui.add_space(10.0);
 
-            ui.checkbox(&mut tab_state.revert_backup_first, "Take a snapshot of current state before reverting");
+            crate::ui::theme::checkbox(ui, &mut tab_state.revert_backup_first, "Take a snapshot of current state before reverting");
             ui.label(RichText::new("Recommended: preserves any recent data so you can undo the revert if needed.").size(10.0).color(crate::ui::theme::rgb(90, 100, 110)));
 
             ui.add_space(14.0);
@@ -880,8 +889,8 @@ fn render_revert_dialog(
                         tab_state.show_revert_dialog = false;
                     }
 
-                    if ui.add(egui::Button::new(RichText::new("🔄 Revert VM").strong().color(crate::ui::theme::map(Color32::WHITE)))
-                        .fill(crate::ui::theme::rgb(200, 50, 50)))
+                    if ui.add(egui::Button::new(RichText::new("🔄 Revert VM").bold().color(crate::ui::theme::on_danger()))
+                        .fill(crate::ui::theme::danger(200, 50, 50)))
                         .clicked()
                     {
                         action = Some(SnapshotsAction::RevertSnapshot {
@@ -917,7 +926,7 @@ fn render_delete_dialog(
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .default_width(400.0)
         .show(ctx, |ui| {
-            ui.label(RichText::new(format!("Are you sure you want to delete snapshot '{}'?", snap_name)).strong().size(13.0));
+            ui.label(RichText::new(format!("Are you sure you want to delete snapshot '{}'?", snap_name)).bold().size(13.0));
             ui.add_space(6.0);
             ui.label("The snapshot disk data will be merged into base storage and deleted permanently. This operation cannot be undone.");
 
@@ -931,8 +940,8 @@ fn render_delete_dialog(
                         tab_state.show_delete_dialog = false;
                     }
 
-                    if ui.add(egui::Button::new(RichText::new("🗑 Delete").strong().color(crate::ui::theme::map(Color32::WHITE)))
-                        .fill(crate::ui::theme::rgb(180, 40, 40)))
+                    if ui.add(egui::Button::new(RichText::new("🗑 Delete").bold().color(crate::ui::theme::on_danger()))
+                        .fill(crate::ui::theme::danger(180, 40, 40)))
                         .clicked()
                     {
                         action = Some(SnapshotsAction::DeleteSnapshot {
@@ -968,7 +977,7 @@ fn render_clone_dialog(
             ui.label("Create a new independent Virtual Machine cloned from this snapshot:");
             ui.add_space(8.0);
 
-            ui.label(RichText::new("New VM Name:").strong());
+            ui.label(RichText::new("New VM Name:").bold());
             ui.text_edit_singleline(&mut tab_state.clone_new_name);
 
             ui.add_space(14.0);
@@ -983,8 +992,8 @@ fn render_clone_dialog(
 
                     let can_create = !tab_state.clone_new_name.trim().is_empty();
                     ui.add_enabled_ui(can_create, |ui| {
-                        if ui.add(egui::Button::new(RichText::new("Create VM").strong().color(crate::ui::theme::map(Color32::WHITE)))
-                            .fill(crate::ui::theme::rgb(0, 102, 204)))
+                        if ui.add(egui::Button::new(RichText::new("Create VM").bold().color(crate::ui::theme::on_primary()))
+                            .fill(crate::ui::theme::primary(0, 102, 204)))
                             .clicked()
                         {
                             action = Some(SnapshotsAction::NewVmFromSnapshot {
@@ -1021,7 +1030,7 @@ fn render_template_dialog(
             ui.label("Convert this snapshot into a reusable VM template for new deployments:");
             ui.add_space(8.0);
 
-            ui.label(RichText::new("Template Name:").strong());
+            ui.label(RichText::new("Template Name:").bold());
             ui.text_edit_singleline(&mut tab_state.template_name);
 
             ui.add_space(14.0);
@@ -1036,8 +1045,8 @@ fn render_template_dialog(
 
                     let can_save = !tab_state.template_name.trim().is_empty();
                     ui.add_enabled_ui(can_save, |ui| {
-                        if ui.add(egui::Button::new(RichText::new("Save Template").strong().color(crate::ui::theme::map(Color32::WHITE)))
-                            .fill(crate::ui::theme::rgb(0, 102, 204)))
+                        if ui.add(egui::Button::new(RichText::new("Save Template").bold().color(crate::ui::theme::on_primary()))
+                            .fill(crate::ui::theme::primary(0, 102, 204)))
                             .clicked()
                         {
                             action = Some(SnapshotsAction::SaveAsTemplate {
@@ -1071,11 +1080,11 @@ fn render_edit_dialog(
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .default_width(420.0)
         .show(ctx, |ui| {
-            ui.label(RichText::new("Snapshot Name:").strong());
+            ui.label(RichText::new("Snapshot Name:").bold());
             ui.text_edit_singleline(&mut tab_state.edit_name);
             ui.add_space(6.0);
 
-            ui.label(RichText::new("Description:").strong());
+            ui.label(RichText::new("Description:").bold());
             ui.add(egui::TextEdit::multiline(&mut tab_state.edit_desc).desired_rows(3).desired_width(f32::INFINITY));
 
             ui.add_space(14.0);
@@ -1090,8 +1099,8 @@ fn render_edit_dialog(
 
                     let can_save = !tab_state.edit_name.trim().is_empty();
                     ui.add_enabled_ui(can_save, |ui| {
-                        if ui.add(egui::Button::new(RichText::new("Save").strong().color(crate::ui::theme::map(Color32::WHITE)))
-                            .fill(crate::ui::theme::rgb(0, 102, 204)))
+                        if ui.add(egui::Button::new(RichText::new("Save").bold().color(crate::ui::theme::on_primary()))
+                            .fill(crate::ui::theme::primary(0, 102, 204)))
                             .clicked()
                         {
                             action = Some(SnapshotsAction::EditSnapshot {

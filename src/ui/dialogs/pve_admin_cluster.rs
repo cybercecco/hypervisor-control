@@ -2,6 +2,7 @@
 //! users / groups / roles / ACL / API tokens, SDN, metric servers,
 //! notifications, resource mappings, cluster log, datacenter options.
 
+use crate::ui::theme::Bold as _;
 use super::pve_admin::{green, pending, red, PveAdminDialog, PveDataCache};
 use super::pve_create::node_names;
 use crate::model::ClusterState;
@@ -109,10 +110,10 @@ pub fn ha(ui: &mut egui::Ui, d: &mut PveAdminDialog, state: &ClusterState, cache
     }
     let c = &mut d.cluster_ui;
     if let Some(groups) = &groups {
-        ui.label(RichText::new("HA groups").strong());
+        ui.label(RichText::new("HA groups").bold());
         egui::Grid::new("pve_hag").num_columns(5).striped(true).spacing([12.0, 3.0]).show(ui, |ui| {
             for h in ["Group", "Nodes (priority)", "Restricted", "No failback", ""] {
-                ui.label(RichText::new(h).strong());
+                ui.label(RichText::new(h).bold());
             }
             ui.end_row();
             for g in groups {
@@ -149,8 +150,8 @@ pub fn ha(ui: &mut egui::Ui, d: &mut PveAdminDialog, state: &ClusterState, cache
                 ui.add(egui::TextEdit::singleline(&mut g.comment).desired_width(260.0));
                 ui.end_row();
             });
-            ui.checkbox(&mut g.restricted, "Restricted (run only on these nodes)");
-            ui.checkbox(&mut g.nofailback, "No failback (stay after the preferred node returns)");
+            crate::ui::theme::checkbox(ui, &mut g.restricted, "Restricted (run only on these nodes)");
+            crate::ui::theme::checkbox(ui, &mut g.nofailback, "No failback (stay after the preferred node returns)");
             ui.horizontal(|ui| {
                 if ui.button("Save").clicked() {
                     if let Some(call) = take(pc::ha_group_save(g, *new), &mut d.error) {
@@ -168,7 +169,7 @@ pub fn ha(ui: &mut egui::Ui, d: &mut PveAdminDialog, state: &ClusterState, cache
     }
     if !rules.is_empty() {
         ui.separator();
-        ui.label(RichText::new("HA rules (PVE 9)").strong());
+        ui.label(RichText::new("HA rules (PVE 9)").bold());
         egui::Grid::new("pve_har").num_columns(5).striped(true).spacing([12.0, 3.0]).show(ui, |ui| {
             for r in &rules {
                 let id = &r.id;
@@ -200,7 +201,7 @@ pub fn access(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &PveDataCache, o
     ui.separator();
     if let Some((id, secret)) = cache.ok("token-secret").and_then(pc::token_secret) {
         ui.group(|ui| {
-            ui.label(green(format!("Token {} created. Copy the secret now: Proxmox shows it only once.", id)).strong());
+            ui.label(green(format!("Token {} created. Copy the secret now: Proxmox shows it only once.", id)).bold());
             ui.horizontal(|ui| {
                 ui.label(RichText::new(&secret).monospace());
                 if ui.button("📋 Copy").clicked() {
@@ -221,7 +222,7 @@ pub fn access(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &PveDataCache, o
             ScrollArea::vertical().id_salt("users").max_height(230.0).show(ui, |ui| {
                 egui::Grid::new("pve_users").num_columns(6).striped(true).spacing([12.0, 3.0]).show(ui, |ui| {
                     for h in ["User", "Name / e-mail", "Groups", "Expires", "Tokens", ""] {
-                        ui.label(RichText::new(h).strong());
+                        ui.label(RichText::new(h).bold());
                     }
                     ui.end_row();
                     for u in &users {
@@ -255,7 +256,7 @@ pub fn access(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &PveDataCache, o
             });
             ui.separator();
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("New user").strong());
+                ui.label(RichText::new("New user").bold());
                 ui.add(egui::TextEdit::singleline(&mut c.nu_id).desired_width(130.0).hint_text("name@pve"));
                 ui.add_enabled(c.nu_id.ends_with("@pve"), egui::TextEdit::singleline(&mut c.nu_pass).password(true).desired_width(110.0).hint_text("password"));
                 ui.add(egui::TextEdit::singleline(&mut c.nu_email).desired_width(140.0).hint_text("e-mail"));
@@ -276,14 +277,14 @@ pub fn access(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &PveDataCache, o
             });
             hint(ui, "@pam users must also exist as Linux users on every node; @pve users have a password kept by Proxmox.");
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("New API token").strong());
+                ui.label(RichText::new("New API token").bold());
                 ComboBox::from_id_salt("tok_user").selected_text(if c.tok_user.is_empty() { "user...".to_string() } else { c.tok_user.clone() }).show_ui(ui, |ui| {
                     for u in &users {
                         ui.selectable_value(&mut c.tok_user, u.id.clone(), &u.id);
                     }
                 });
                 ui.add(egui::TextEdit::singleline(&mut c.tok_id).desired_width(100.0).hint_text("token id"));
-                ui.checkbox(&mut c.tok_privsep, "Separate rights").on_hover_text("On: the token has only the permissions given to it. Off: all the rights of the user.");
+                crate::ui::theme::checkbox(ui, &mut c.tok_privsep, "Separate rights").on_hover_text("On: the token has only the permissions given to it. Off: all the rights of the user.");
                 ui.add(egui::TextEdit::singleline(&mut c.tok_comment).desired_width(110.0).hint_text("comment"));
                 if ui.button("➕").clicked() {
                     if let Some(call) = take(pc::token_create(&c.tok_user, c.tok_id.trim(), c.tok_privsep, &c.tok_comment), &mut d.error) {
@@ -299,7 +300,7 @@ pub fn access(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &PveDataCache, o
             }
             egui::Grid::new("pve_groups").num_columns(4).striped(true).spacing([12.0, 3.0]).show(ui, |ui| {
                 for (g, users, comment) in &groups {
-                    ui.label(RichText::new(g).strong());
+                    ui.label(RichText::new(g).bold());
                     ui.label(users);
                     ui.label(comment);
                     if ui.small_button("🗑").clicked() {
@@ -329,7 +330,7 @@ pub fn access(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &PveDataCache, o
             ScrollArea::vertical().id_salt("acl").max_height(260.0).show(ui, |ui| {
                 egui::Grid::new("pve_acl").num_columns(5).striped(true).spacing([12.0, 3.0]).show(ui, |ui| {
                     for h in ["Path", "Who", "Role", "Propagate", ""] {
-                        ui.label(RichText::new(h).strong());
+                        ui.label(RichText::new(h).bold());
                     }
                     ui.end_row();
                     for a in &list {
@@ -354,7 +355,7 @@ pub fn access(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &PveDataCache, o
                 a.propagate = true;
             }
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("Grant").strong());
+                ui.label(RichText::new("Grant").bold());
                 ui.add(egui::TextEdit::singleline(&mut a.path).desired_width(120.0)).on_hover_text("/, /vms/100, /storage/<id>, /pool/<id>, /nodes/<node>");
                 for k in ["user", "group", "token"] {
                     ui.radio_value(&mut a.kind, k.to_string(), k);
@@ -365,7 +366,7 @@ pub fn access(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &PveDataCache, o
                         ui.selectable_value(&mut a.role, r.clone(), r);
                     }
                 });
-                ui.checkbox(&mut a.propagate, "Propagate");
+                crate::ui::theme::checkbox(ui, &mut a.propagate, "Propagate");
                 if ui.button("➕ Grant").clicked() {
                     if let Some(call) = take(pc::acl_set(a, false), &mut d.error) {
                         out.push(XenCommand::PveCall(call));
@@ -379,7 +380,7 @@ pub fn access(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &PveDataCache, o
             }
             ScrollArea::vertical().id_salt("roles").max_height(380.0).show(ui, |ui| {
                 for (r, builtin, privs) in &roles {
-                    ui.label(RichText::new(format!("{}{}", r, if *builtin { " (built-in)" } else { "" })).strong());
+                    ui.label(RichText::new(format!("{}{}", r, if *builtin { " (built-in)" } else { "" })).bold());
                     ui.label(RichText::new(privs).small());
                 }
             });
@@ -416,7 +417,7 @@ pub fn sdn(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &PveDataCache, out:
     });
     ui.columns(2, |cols| {
         let ui = &mut cols[0];
-        ui.label(RichText::new("Zones").strong());
+        ui.label(RichText::new("Zones").bold());
         for (id, kind, det, st) in &zones {
             ui.horizontal(|ui| {
                 ui.label(format!("{} — {} {} {}", id, kind, det, if st.is_empty() { String::new() } else { format!("[{}]", st) }));
@@ -445,7 +446,7 @@ pub fn sdn(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &PveDataCache, out:
             }
         });
         ui.separator();
-        ui.label(RichText::new("VNets").strong());
+        ui.label(RichText::new("VNets").bold());
         for (id, zone, det, st) in &vnets {
             ui.horizontal(|ui| {
                 if ui.selectable_label(c.vnet_sel == *id, format!("{} — {} {} {}", id, zone, det, if st.is_empty() { String::new() } else { format!("[{}]", st) })).clicked() {
@@ -481,7 +482,7 @@ pub fn sdn(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &PveDataCache, out:
             ui.label("Select a VNet to see its subnets.");
             return;
         }
-        ui.label(RichText::new(format!("Subnets of {}", c.vnet_sel)).strong());
+        ui.label(RichText::new(format!("Subnets of {}", c.vnet_sel)).bold());
         let sk = pc::q_subnets(&c.vnet_sel).key;
         if !pending(ui, cache, &sk) {
             for (id, cidr, gw, st) in pc::parse_sdn(cache.ok(&sk).unwrap_or(&Value::Null), "subnet", "cidr", &["gateway"]) {
@@ -498,7 +499,7 @@ pub fn sdn(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &PveDataCache, out:
         ui.horizontal_wrapped(|ui| {
             ui.add(egui::TextEdit::singleline(&mut c.sub_cidr).desired_width(110.0).hint_text("10.10.0.0/24"));
             ui.add(egui::TextEdit::singleline(&mut c.sub_gw).desired_width(90.0).hint_text("gateway"));
-            ui.checkbox(&mut c.sub_snat, "SNAT");
+            crate::ui::theme::checkbox(ui, &mut c.sub_snat, "SNAT");
             if ui.button("➕").clicked() {
                 if let Some(call) = take(pc::subnet_create(&c.vnet_sel, &c.sub_cidr, &c.sub_gw, c.sub_snat), &mut d.error) {
                     out.push(XenCommand::PveCall(call));
@@ -514,7 +515,7 @@ pub fn sdn(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &PveDataCache, out:
 
 pub fn notify(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &PveDataCache, out: &mut Vec<XenCommand>) {
     let c = &mut d.cluster_ui;
-    ui.label(RichText::new("Notification targets").strong());
+    ui.label(RichText::new("Notification targets").bold());
     let tk = pc::q_targets().key;
     if !pending(ui, cache, &tk) {
         egui::Grid::new("pve_targets").num_columns(4).striped(true).spacing([12.0, 3.0]).show(ui, |ui| {
@@ -569,14 +570,14 @@ pub fn notify(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &PveDataCache, o
     });
     let mk = pc::q_matchers().key;
     if let Some(v) = cache.ok(&mk) {
-        ui.label(RichText::new("Matchers (which events go where)").strong());
+        ui.label(RichText::new("Matchers (which events go where)").bold());
         for (name, targets, sev, comment, off) in pc::parse_matchers(v) {
             ui.label(format!("{}{}: {} ➡ {} {}", name, if off { " (off)" } else { "" }, if sev.is_empty() { "all".into() } else { sev }, targets, comment));
         }
         hint(ui, "Matchers are edited in the Proxmox web UI (Datacenter > Notifications).");
     }
     ui.separator();
-    ui.label(RichText::new("Metric servers").strong());
+    ui.label(RichText::new("Metric servers").bold());
     let mk = pc::q_metrics().key;
     if !pending(ui, cache, &mk) {
         for (id, kind, target, off) in pc::parse_metrics(cache.ok(&mk).unwrap_or(&Value::Null)) {
@@ -634,14 +635,14 @@ pub fn mappings(ui: &mut egui::Ui, d: &mut PveAdminDialog, state: &ClusterState,
     hint(ui, "A mapping gives a host device a cluster-wide name, so a guest using it can be migrated to a node with the same device.");
     let c = &mut d.cluster_ui;
     for kind in ["pci", "usb"] {
-        ui.label(RichText::new(format!("{} mappings", kind.to_uppercase())).strong());
+        ui.label(RichText::new(format!("{} mappings", kind.to_uppercase())).bold());
         let k = pc::q_mappings(kind).key;
         if pending(ui, cache, &k) {
             continue;
         }
         for (id, desc, map) in pc::parse_mappings(cache.ok(&k).unwrap_or(&Value::Null)) {
             ui.horizontal(|ui| {
-                ui.label(RichText::new(&id).strong()).on_hover_text(&desc);
+                ui.label(RichText::new(&id).bold()).on_hover_text(&desc);
                 ui.label(RichText::new(map.join("  |  ")).small());
                 if ui.small_button("🗑").clicked() {
                     d.confirm = Some((format!("Delete mapping {}? Guests using it no longer start.", id), pc::mapping_delete(kind, &id)));
@@ -653,7 +654,7 @@ pub fn mappings(ui: &mut egui::Ui, d: &mut PveAdminDialog, state: &ClusterState,
     if c.map_kind.is_empty() {
         c.map_kind = "pci".into();
     }
-    ui.label(RichText::new("New mapping").strong());
+    ui.label(RichText::new("New mapping").bold());
     ui.horizontal_wrapped(|ui| {
         let mut changed = ui.radio_value(&mut c.map_kind, "pci".to_string(), "PCI").changed();
         changed |= ui.radio_value(&mut c.map_kind, "usb".to_string(), "USB").changed();

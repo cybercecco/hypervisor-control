@@ -1,3 +1,4 @@
+use crate::ui::theme::Bold as _;
 use egui::{RichText, Window};
 use crate::model::SrRecord;
 
@@ -55,7 +56,7 @@ pub fn render_new_sr_dialog(
                 .num_columns(2)
                 .spacing([16.0, 10.0])
                 .show(ui, |ui| {
-                    ui.label(RichText::new("Type:").strong());
+                    ui.label(RichText::new("Type:").bold());
                     egui::ComboBox::from_id_salt("sr_type_combo")
                         .selected_text(&dialog.sr_type)
                         .show_ui(ui, |ui| {
@@ -67,24 +68,24 @@ pub fn render_new_sr_dialog(
                         });
                     ui.end_row();
 
-                    ui.label(RichText::new("Name:").strong());
+                    ui.label(RichText::new("Name:").bold());
                     ui.add(egui::TextEdit::singleline(&mut dialog.name).desired_width(260.0));
                     ui.end_row();
 
-                    ui.label(RichText::new("Description:").strong());
+                    ui.label(RichText::new("Description:").bold());
                     ui.add(egui::TextEdit::singleline(&mut dialog.description).desired_width(260.0));
                     ui.end_row();
 
-                    ui.label(RichText::new("Share / Target:").strong());
+                    ui.label(RichText::new("Share / Target:").bold());
                     ui.add(egui::TextEdit::singleline(&mut dialog.server_path).desired_width(260.0));
                     ui.end_row();
 
-                    ui.label(RichText::new("Capacity:").strong());
+                    ui.label(RichText::new("Capacity:").bold());
                     ui.add(egui::Slider::new(&mut dialog.size_gb, 50..=10000).text("GB"));
                     ui.end_row();
 
-                    ui.label(RichText::new("Pool Shared:").strong());
-                    ui.checkbox(&mut dialog.shared, "Share across all pool hosts");
+                    ui.label(RichText::new("Pool Shared:").bold());
+                    crate::ui::theme::checkbox(ui, &mut dialog.shared, "Share across all pool hosts");
                     ui.end_row();
                 });
 
@@ -92,7 +93,7 @@ pub fn render_new_sr_dialog(
             ui.separator();
 
             ui.horizontal(|ui| {
-                if ui.button(RichText::new("Create Storage Repository").strong()).clicked() {
+                if ui.button(RichText::new("Create Storage Repository").bold()).clicked() {
                     let new_sr = SrRecord {
                         opaque_ref: format!("OpaqueRef:sr_custom_{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(888)),
                         uuid: "s9d3-0001-custom-uuid".into(),

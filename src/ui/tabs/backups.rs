@@ -1,6 +1,7 @@
 //! "Backups" tab: Xen Orchestra connection, backup status per VM, restore
 //! points, VM restore and entry point to file-level restore.
 
+use crate::ui::theme::Bold as _;
 use crate::model::{ClusterState, SelectedItem};
 use crate::xo::{BackupState, RestorePoint, XoState};
 use egui::{Color32, ComboBox, Grid, RichText, ScrollArea, Ui};
@@ -98,7 +99,7 @@ pub fn render_backups_tab(
 
     // --- Connection header / form
     if !xo.connected {
-        ui.label(RichText::new(format!("Xen Orchestra for {}", state.pool.name_label)).strong().size(15.0));
+        ui.label(RichText::new(format!("Xen Orchestra for {}", state.pool.name_label)).bold().size(15.0));
         ui.label("Each pool (or standalone server) has its own Xen Orchestra: connect the one that backs up this pool to see backup status and restore VMs or files.");
         ui.add_space(6.0);
         ui.horizontal(|ui| {
@@ -145,12 +146,12 @@ pub fn render_backups_tab(
                 .color(crate::ui::theme::map(Color32::GRAY)),
             );
         }
-        ui.checkbox(&mut tab.accept_self_signed, "Accept a self-signed certificate (fingerprint confirmed on first connection)");
-        ui.checkbox(&mut tab.auto_connect, "Connect automatically at startup");
+        crate::ui::theme::checkbox(ui, &mut tab.accept_self_signed, "Accept a self-signed certificate (fingerprint confirmed on first connection)");
+        crate::ui::theme::checkbox(ui, &mut tab.auto_connect, "Connect automatically at startup");
         ui.horizontal(|ui| {
             let ok = !tab.address.trim().is_empty()
                 && if tab.use_token { !tab.token.trim().is_empty() } else { !tab.username.trim().is_empty() && !tab.password.is_empty() };
-            if ui.add_enabled(ok && !xo.connecting, egui::Button::new(RichText::new("Connect and save").strong())).clicked() {
+            if ui.add_enabled(ok && !xo.connecting, egui::Button::new(RichText::new("Connect and save").bold())).clicked() {
                 action = BackupsAction::Connect;
             }
             if xo.connecting {
@@ -167,7 +168,7 @@ pub fn render_backups_tab(
 
     ui.horizontal(|ui| {
         ui.label(RichText::new("⏺").color(crate::ui::theme::rgb(46, 170, 90)));
-        ui.label(RichText::new(format!("Xen Orchestra {} — {} (pool {})", xo_address, xo.user, state.pool.name_label)).strong());
+        ui.label(RichText::new(format!("Xen Orchestra {} — {} (pool {})", xo_address, xo.user, state.pool.name_label)).bold());
         if let Some(t) = xo.last_refresh {
             ui.label(RichText::new(format!("updated {}s ago", t.elapsed().as_secs())).small().color(crate::ui::theme::map(Color32::GRAY)));
         }
@@ -193,14 +194,14 @@ pub fn render_backups_tab(
     // --- Pool / host view: backup jobs, then the status of every VM
     let Some(vm) = vm else {
         ui.horizontal(|ui| {
-            ui.label(RichText::new(format!("Backup jobs ({})", xo.jobs.len())).strong());
+            ui.label(RichText::new(format!("Backup jobs ({})", xo.jobs.len())).bold());
             if ui.small_button("➕ New job...").clicked() {
                 tab.job.open_new(xo);
             }
         });
         Grid::new("xo_jobs").striped(true).num_columns(6).spacing([14.0, 4.0]).show(ui, |ui| {
             for h in ["Job", "Type", "VMs", "Schedules", "Keep", ""] {
-                ui.label(RichText::new(h).strong());
+                ui.label(RichText::new(h).bold());
             }
             ui.end_row();
             for j in &xo.jobs {
@@ -259,11 +260,11 @@ pub fn render_backups_tab(
             action = BackupsAction::SaveJob(spec);
         }
         ui.add_space(8.0);
-        ui.label(RichText::new("Last backup of each VM").strong());
+        ui.label(RichText::new("Last backup of each VM").bold());
         ScrollArea::vertical().show(ui, |ui| {
             Grid::new("xo_all").striped(true).num_columns(4).spacing([16.0, 4.0]).show(ui, |ui| {
                 for h in ["VM", "Last backup", "Job", "Restore points"] {
-                    ui.label(RichText::new(h).strong());
+                    ui.label(RichText::new(h).bold());
                 }
                 ui.end_row();
                 let mut vms: Vec<_> = state.vms.iter().filter(|v| !v.is_template).collect();
@@ -290,14 +291,14 @@ pub fn render_backups_tab(
     };
 
     // --- Single VM
-    ui.label(RichText::new(format!("Backups of {}", vm.name_label)).strong().size(15.0));
+    ui.label(RichText::new(format!("Backups of {}", vm.name_label)).bold().size(15.0));
     let runs = xo.runs_by_vm.get(&vm.uuid).cloned().unwrap_or_default();
     match runs.first() {
         Some(r) => {
             ui.label(
                 RichText::new(format!("Last backup: {} — {} ({})", r.state.label(), fmt_ms(r.start_ms), r.job_name))
                     .color(state_color(&r.state))
-                    .strong(),
+                    .bold(),
             );
             if r.state == BackupState::Failure && !r.message.is_empty() {
                 ui.label(RichText::new(format!("Error: {}", r.message)).color(crate::ui::theme::rgb(200, 40, 40)));
@@ -352,11 +353,11 @@ pub fn render_backups_tab(
 
     // Restore points
     let points = xo.points_by_vm.get(&vm.uuid).cloned().unwrap_or_default();
-    ui.label(RichText::new(format!("Restore points ({})", points.len())).strong());
+    ui.label(RichText::new(format!("Restore points ({})", points.len())).bold());
     ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
         Grid::new("xo_points").striped(true).num_columns(5).spacing([14.0, 4.0]).show(ui, |ui| {
             for h in ["Date", "Type", "Size", "Backup repository", ""] {
-                ui.label(RichText::new(h).strong());
+                ui.label(RichText::new(h).bold());
             }
             ui.end_row();
             for p in &points {
@@ -387,7 +388,7 @@ pub fn render_backups_tab(
     // Restore confirmation
     if let Some(p) = tab.restore_point.clone() {
         ui.separator();
-        ui.label(RichText::new(format!("Restore {} of {}", fmt_ms(p.timestamp_ms), vm.name_label)).strong());
+        ui.label(RichText::new(format!("Restore {} of {}", fmt_ms(p.timestamp_ms), vm.name_label)).bold());
         ui.label("The backup is restored as a NEW VM; the current VM is not touched.");
         let srs: Vec<_> = state.srs.iter().filter(|s| !matches!(s.sr_type.as_str(), "iso" | "udev")).collect();
         ui.horizontal(|ui| {
@@ -399,7 +400,7 @@ pub fn render_backups_tab(
                 }
             });
         });
-        ui.checkbox(&mut tab.restore_new_macs, "Generate new MAC addresses")
+        crate::ui::theme::checkbox(ui, &mut tab.restore_new_macs, "Generate new MAC addresses")
             .on_hover_text(
                 "Recommended. With the original MACs the restored VM conflicts with the current one\n\
                  if both are started on the same network.",
@@ -412,7 +413,7 @@ pub fn render_backups_tab(
         }
         ui.horizontal(|ui| {
             let sr_uuid = srs.iter().find(|s| s.opaque_ref == tab.restore_sr).map(|s| s.uuid.clone()).unwrap_or_default();
-            if ui.add_enabled(!sr_uuid.is_empty(), egui::Button::new(RichText::new("Restore as new VM").strong())).clicked() {
+            if ui.add_enabled(!sr_uuid.is_empty(), egui::Button::new(RichText::new("Restore as new VM").bold())).clicked() {
                 action = BackupsAction::Restore {
                     backup_id: p.id.clone(),
                     sr_uuid,
@@ -474,7 +475,7 @@ pub fn render_pve_backups(ui: &mut Ui, state: &ClusterState, selected: &Selected
 
         // Scheduled jobs
         ui.horizontal(|ui| {
-            ui.label(RichText::new(format!("Backup jobs ({})", x.jobs.len())).strong());
+            ui.label(RichText::new(format!("Backup jobs ({})", x.jobs.len())).bold());
             if ui.small_button("➕ New job...").clicked() {
                 t.job.open_new(state);
             }
@@ -484,7 +485,7 @@ pub fn render_pve_backups(ui: &mut Ui, state: &ClusterState, selected: &Selected
         } else {
             Grid::new("pve_jobs").num_columns(8).striped(true).spacing([14.0, 4.0]).show(ui, |ui| {
                 for h in ["Job", "Schedule", "Storage", "Guests", "Mode", "Retention", "Enabled", ""] {
-                    ui.label(RichText::new(h).strong());
+                    ui.label(RichText::new(h).bold());
                 }
                 ui.end_row();
                 for j in &x.jobs {
@@ -552,10 +553,10 @@ pub fn render_pve_backups(ui: &mut Ui, state: &ClusterState, selected: &Selected
         };
         let Some(vm) = vm else {
             // Overview per guest
-            ui.label(RichText::new("Last backup per guest").strong());
+            ui.label(RichText::new("Last backup per guest").bold());
             Grid::new("pve_backup_overview").num_columns(4).striped(true).spacing([14.0, 4.0]).show(ui, |ui| {
                 for h in ["Guest", "Last backup task", "Result", "Archives"] {
-                    ui.label(RichText::new(h).strong());
+                    ui.label(RichText::new(h).bold());
                 }
                 ui.end_row();
                 for v in state.vms.iter().filter(|v| !v.is_template) {
@@ -588,7 +589,7 @@ pub fn render_pve_backups(ui: &mut Ui, state: &ClusterState, selected: &Selected
 
         let Some((kind, vmid)) = parse_vm_ref(&vm.opaque_ref) else { return };
         let node = parse_host_ref(&vm.host_ref).unwrap_or_default().to_string();
-        ui.label(RichText::new(format!("{} ({})", vm.name_label, vmid)).strong().size(14.0));
+        ui.label(RichText::new(format!("{} ({})", vm.name_label, vmid)).bold().size(14.0));
         if let Some(r) = x.last_backup_of(vmid) {
             let res = if r.running { "running".to_string() } else { r.status.clone() };
             ui.label(format!("Last backup task: {} — {}", fmt_unix(r.starttime), res));
@@ -611,10 +612,10 @@ pub fn render_pve_backups(ui: &mut Ui, state: &ClusterState, selected: &Selected
         ui.add_space(8.0);
 
         let list = x.backups_of(vmid);
-        ui.label(RichText::new(format!("Backup archives ({})", list.len())).strong());
+        ui.label(RichText::new(format!("Backup archives ({})", list.len())).bold());
         Grid::new("pve_backups").num_columns(5).striped(true).spacing([14.0, 4.0]).show(ui, |ui| {
             for h in ["Date", "Size", "Storage", "Notes", ""] {
-                ui.label(RichText::new(h).strong());
+                ui.label(RichText::new(h).bold());
             }
             ui.end_row();
             for b in &list {
@@ -643,7 +644,7 @@ pub fn render_pve_backups(ui: &mut Ui, state: &ClusterState, selected: &Selected
 
         if let Some(b) = t.restore.clone() {
             ui.separator();
-            ui.label(RichText::new(format!("Restore {} of {}", fmt_unix(b.ctime), vm.name_label)).strong());
+            ui.label(RichText::new(format!("Restore {} of {}", fmt_unix(b.ctime), vm.name_label)).bold());
             ui.label("The archive is restored as a NEW guest with a new VMID and new MAC addresses; the current guest is not touched. It is not started.");
             let content = if kind == "lxc" { "rootdir" } else { "images" };
             let targets = pve_storages(state, &node, content);
@@ -659,7 +660,7 @@ pub fn render_pve_backups(ui: &mut Ui, state: &ClusterState, selected: &Selected
                 });
             });
             ui.horizontal(|ui| {
-                if ui.add_enabled(!t.restore_storage.is_empty(), egui::Button::new(RichText::new("Restore as new guest").strong())).clicked() {
+                if ui.add_enabled(!t.restore_storage.is_empty(), egui::Button::new(RichText::new("Restore as new guest").bold())).clicked() {
                     cmd = Some(XenCommand::PveRestore { volid: b.volid.clone(), node: node.clone(), storage: t.restore_storage.clone(), kind: kind.to_string() });
                     t.restore = None;
                 }

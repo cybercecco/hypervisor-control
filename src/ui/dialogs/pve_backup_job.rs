@@ -1,5 +1,6 @@
 //! Proxmox backup job editor: schedule, guests, storage, mode and retention.
 
+use crate::ui::theme::Bold as _;
 use crate::model::ClusterState;
 use crate::pve::extra::{BackupJob, JobSpec, Retention};
 use crate::pve::map::parse_vm_ref;
@@ -111,7 +112,7 @@ pub fn render_pve_job(ctx: &egui::Context, d: &mut PveJobDialog, state: &Cluster
         None => "📅 New backup job".to_string(),
     };
     Window::new(title).open(&mut open).collapsible(false).default_width(560.0).show(ctx, |ui| {
-        ui.checkbox(&mut d.spec.enabled, "Enabled");
+        crate::ui::theme::checkbox(ui, &mut d.spec.enabled, "Enabled");
         egui::Grid::new("pve_job_grid").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
             ui.label("Schedule:");
             ui.horizontal(|ui| {
@@ -161,7 +162,7 @@ pub fn render_pve_job(ctx: &egui::Context, d: &mut PveJobDialog, state: &Cluster
         });
 
         ui.add_space(6.0);
-        ui.label(RichText::new("Guests").strong());
+        ui.label(RichText::new("Guests").bold());
         ui.horizontal(|ui| {
             ui.radio_value(&mut d.spec.all, true, "All guests (including future ones)");
             ui.radio_value(&mut d.spec.all, false, "Selected guests");
@@ -171,7 +172,7 @@ pub fn render_pve_job(ctx: &egui::Context, d: &mut PveJobDialog, state: &Cluster
                 for vm in state.vms.iter().filter(|v| !v.is_template) {
                     let Some((_, vmid)) = parse_vm_ref(&vm.opaque_ref) else { continue };
                     let mut on = d.spec.vmids.contains(&vmid);
-                    if ui.checkbox(&mut on, format!("{} {} ({})", if vm.is_container() { "📦" } else { "💻" }, vm.name_label, vmid)).changed() {
+                    if crate::ui::theme::checkbox(ui, &mut on, format!("{} {} ({})", if vm.is_container() { "📦" } else { "💻" }, vm.name_label, vmid)).changed() {
                         if on {
                             d.spec.vmids.push(vmid);
                             d.spec.vmids.sort_unstable();
@@ -184,7 +185,7 @@ pub fn render_pve_job(ctx: &egui::Context, d: &mut PveJobDialog, state: &Cluster
         }
 
         ui.add_space(6.0);
-        ui.label(RichText::new("Retention").strong());
+        ui.label(RichText::new("Retention").bold());
         ui.horizontal(|ui| {
             ui.radio_value(&mut d.retention_mode, 0, "Storage default");
             ui.radio_value(&mut d.retention_mode, 1, "Keep all");
@@ -221,7 +222,7 @@ pub fn render_pve_job(ctx: &egui::Context, d: &mut PveJobDialog, state: &Cluster
         }
         ui.separator();
         ui.horizontal(|ui| {
-            if ui.button(RichText::new("Save").strong()).clicked() {
+            if ui.button(RichText::new("Save").bold()).clicked() {
                 let mut spec = d.spec.clone();
                 spec.retention = match d.retention_mode {
                     0 => Retention::default(),

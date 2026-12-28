@@ -394,9 +394,9 @@ pub enum VmBadgeStatus {
 impl VmBadgeStatus {
     pub fn color(&self) -> egui::Color32 {
         match self {
-            VmBadgeStatus::OkRunning => crate::ui::theme::rgb(46, 204, 113),   // Vivid green
-            VmBadgeStatus::Transitioning => crate::ui::theme::rgb(243, 156, 18), // Amber / Yellow
-            VmBadgeStatus::Halted => crate::ui::theme::rgb(231, 76, 60),       // Vivid red
+            VmBadgeStatus::OkRunning => crate::ui::theme::dot(46, 204, 113),   // Vivid green
+            VmBadgeStatus::Transitioning => crate::ui::theme::dot(243, 156, 18), // Amber / Yellow
+            VmBadgeStatus::Halted => crate::ui::theme::dot(231, 76, 60),       // Vivid red
         }
     }
 

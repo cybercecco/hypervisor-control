@@ -2,6 +2,7 @@
 //! integrated RDP, VNC or SSH. The tree is customer / folders / connection;
 //! open sessions are tabs in the central area.
 
+use crate::ui::theme::Bold as _;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
@@ -802,7 +803,7 @@ fn export_window(ctx: &egui::Context, remotes: &[RemoteConnection], folders: &[S
         let set = io::select(remotes, folders, &creds, &d.scope);
         ui.label(format!("{} connection(s), {} folder(s), {} folder login(s).", set.connections.len(), set.folders.len(), set.creds.len()));
         ui.add_space(6.0);
-        ui.checkbox(&mut d.with_creds, "Include credentials (passwords, SSH keys and passphrases)");
+        crate::ui::theme::checkbox(ui, &mut d.with_creds, "Include credentials (passwords, SSH keys and passphrases)");
         if d.with_creds {
             ui.label(RichText::new("The file is encrypted with this passphrase. Give it to your colleague by another channel (phone, not in the same e-mail).").small().color(crate::ui::theme::map(Color32::GRAY)));
             egui::Grid::new("exp_pass").num_columns(2).spacing([10.0, 4.0]).show(ui, |ui| {
@@ -814,7 +815,7 @@ fn export_window(ctx: &egui::Context, remotes: &[RemoteConnection], folders: &[S
                 ui.end_row();
             });
         } else {
-            ui.checkbox(&mut d.keep_users, "Keep user names and domains");
+            crate::ui::theme::checkbox(ui, &mut d.keep_users, "Keep user names and domains");
             ui.label(RichText::new("Passwords, SSH keys and passphrases are left out: the file is plain JSON.").small().color(crate::ui::theme::map(Color32::GRAY)));
         }
         if let Some(e) = &d.error {
@@ -928,7 +929,7 @@ fn import_window(ctx: &egui::Context, remotes: &[RemoteConnection], folders: &[S
         if ndup > 0 {
             ui.add_space(4.0);
             egui::Frame::group(ui.style()).fill(crate::ui::theme::rgb(255, 246, 225)).show(ui, |ui| {
-                ui.label(RichText::new(format!("⚠ {} connection(s) already in the tree (same protocol, host and port). What should be done with them?", ndup)).strong().color(crate::ui::theme::rgb(150, 90, 0)));
+                ui.label(RichText::new(format!("⚠ {} connection(s) already in the tree (same protocol, host and port). What should be done with them?", ndup)).bold().color(crate::ui::theme::rgb(150, 90, 0)));
                 ui.horizontal(|ui| {
                     for (v, l, tip) in [
                         (io::Dup::Skip, "Skip", "Leave the existing ones as they are"),
@@ -996,7 +997,7 @@ fn import_window(ctx: &egui::Context, remotes: &[RemoteConnection], folders: &[S
             }
             let summary = parts.join(", ");
             let any = m.added > 0 || m.replaced > 0 || m.folders.len() > folders.len();
-            let btn = ui.add_enabled(undecided == 0 && any, egui::Button::new(RichText::new(format!("📥 Import ({})", summary)).strong()));
+            let btn = ui.add_enabled(undecided == 0 && any, egui::Button::new(RichText::new(format!("📥 Import ({})", summary)).bold()));
             if undecided > 0 {
                 ui.label(RichText::new(format!("Choose what to do with {} duplicate(s)", undecided)).color(crate::ui::theme::rgb(150, 90, 0)));
             }
@@ -1063,7 +1064,7 @@ fn cred_window(ctx: &egui::Context, remotes: &[RemoteConnection], folders: &[Str
             let show = d.show_secret;
             for l in d.logins.iter_mut() {
                 ui.group(|ui| {
-                    ui.label(RichText::new(format!("{} {}", icon(l.protocol), l.protocol.label())).strong());
+                    ui.label(RichText::new(format!("{} {}", icon(l.protocol), l.protocol.label())).bold());
                     egui::Grid::new(("cred_grid", l.protocol.label())).num_columns(2).spacing([10.0, 4.0]).show(ui, |ui| {
                         if l.protocol != RemoteProtocol::Vnc {
                             ui.label("User name:");
@@ -1113,7 +1114,7 @@ fn cred_window(ctx: &egui::Context, remotes: &[RemoteConnection], folders: &[Str
                     }
                 });
             }
-            ui.checkbox(&mut d.show_secret, "Show passwords");
+            crate::ui::theme::checkbox(ui, &mut d.show_secret, "Show passwords");
             ui.add_space(4.0);
             let any = d.logins.iter().any(|l| !l.has_no_login());
             if d.confirm_force {
@@ -1126,11 +1127,11 @@ fn cred_window(ctx: &egui::Context, remotes: &[RemoteConnection], folders: &[Str
                         m,
                         protos.join(" / ")
                     ))
-                    .strong()
+                    .bold()
                     .color(crate::ui::theme::rgb(190, 60, 20)),
                 );
                 ui.horizontal(|ui| {
-                    if ui.button(RichText::new("Confirm: overwrite below").strong().color(crate::ui::theme::rgb(190, 60, 20))).clicked() {
+                    if ui.button(RichText::new("Confirm: overwrite below").bold().color(crate::ui::theme::rgb(190, 60, 20))).clicked() {
                         force = true;
                     }
                     if ui.button("Back").clicked() {
@@ -1139,7 +1140,7 @@ fn cred_window(ctx: &egui::Context, remotes: &[RemoteConnection], folders: &[Str
                 });
             } else {
                 ui.horizontal(|ui| {
-                    if ui.button(RichText::new("💾 Save").strong()).clicked() {
+                    if ui.button(RichText::new("💾 Save").bold()).clicked() {
                         save = true;
                     }
                     if ui
@@ -1310,7 +1311,7 @@ fn draw_node(ui: &mut Ui, node: &Node, path: &mut Vec<String>, st: &mut RemoteSt
             ui.label(RichText::new(icon(c.protocol)).color(col)).on_hover_text(tip);
             let mut text = RichText::new(c.title());
             if open {
-                text = text.strong().color(crate::ui::theme::rgb(0, 102, 204));
+                text = text.bold().color(crate::ui::theme::rgb(0, 102, 204));
             }
             let r = ui.selectable_label(selected, text).interact(egui::Sense::click_and_drag());
             if r.drag_started() {
@@ -1535,7 +1536,7 @@ fn details_view(ui: &mut Ui, remotes: &[RemoteConnection], st: &mut RemoteState,
         return;
     };
     ui.add_space(6.0);
-    ui.label(RichText::new(format!("{} {}", icon(c.protocol), c.title())).size(20.0).strong().color(crate::ui::theme::rgb(30, 40, 55)));
+    ui.label(RichText::new(format!("{} {}", icon(c.protocol), c.title())).size(20.0).bold().color(crate::ui::theme::rgb(30, 40, 55)));
     ui.add_space(8.0);
     egui::Grid::new("remote_details").num_columns(2).spacing([16.0, 6.0]).show(ui, |ui| {
         let row = |ui: &mut Ui, k: &str, v: &str| {
@@ -1573,7 +1574,7 @@ fn details_view(ui: &mut Ui, remotes: &[RemoteConnection], st: &mut RemoteState,
     });
     ui.add_space(12.0);
     ui.horizontal(|ui| {
-        if ui.button(RichText::new("▶ Connect").strong()).clicked() {
+        if ui.button(RichText::new("▶ Connect").bold()).clicked() {
             st.connect(&c);
         }
         if ui.button("Connect in a new window").clicked() {
@@ -1611,7 +1612,7 @@ pub fn detached_windows(ctx: &egui::Context, remotes: &[RemoteConnection], st: &
                 egui::Window::new(&title).id(egui::Id::new(("remote_window", id.as_str()))).default_size([760.0, 520.0]).show(ctx, |ui| session_view(ui, st, &id, conn, now, &mut action));
                 return;
             }
-            let frame = egui::Frame::default().fill(if full { Color32::BLACK } else { crate::ui::theme::rgb(250, 251, 253) }).inner_margin(egui::Margin::same(if full { 0.0 } else { 6.0 }));
+            let frame = egui::Frame::default().fill(if full { Color32::BLACK } else { crate::ui::theme::page_solid() }).inner_margin(egui::Margin::same(if full { 0.0 } else { 6.0 }));
             egui::CentralPanel::default().frame(frame).show(ctx, |ui| session_view(ui, st, &id, conn, now, &mut action));
             if raise {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
@@ -1675,20 +1676,20 @@ fn session_body(ui: &mut Ui, st: &mut RemoteState, id: &str, conn: Option<&Remot
         let s = &st.sessions[idx];
         let status = s.status();
         ui.horizontal(|ui| {
-            ui.label(RichText::new(&s.title).strong().size(14.0));
+            ui.label(RichText::new(&s.title).bold().size(14.0));
             if let Some(c) = conn {
                 ui.label(RichText::new(format!("{}:{} · {}", c.host, c.port(), c.protocol.label())).color(crate::ui::theme::map(Color32::GRAY)));
             }
             match &status {
                 VncStatus::Connected { width, height, .. } => {
                     if matches!(s.kind, SessionKind::Ssh(_)) {
-                        ui.label(RichText::new("⏺ Connected").color(crate::ui::theme::rgb(30, 150, 60)).strong());
+                        ui.label(RichText::new("⏺ Connected").color(crate::ui::theme::rgb(30, 150, 60)).bold());
                     } else {
-                        ui.label(RichText::new(format!("⏺ Live ({}x{})", width, height)).color(crate::ui::theme::rgb(30, 150, 60)).strong());
+                        ui.label(RichText::new(format!("⏺ Live ({}x{})", width, height)).color(crate::ui::theme::rgb(30, 150, 60)).bold());
                     }
                 }
                 VncStatus::Connecting { .. } => {
-                    ui.label(RichText::new("⏺ Connecting...").color(crate::ui::theme::rgb(200, 140, 20)).strong());
+                    ui.label(RichText::new("⏺ Connecting...").color(crate::ui::theme::rgb(200, 140, 20)).bold());
                 }
                 VncStatus::Disconnected { .. } => {
                     ui.label(RichText::new("🔴 Not connected").color(crate::ui::theme::rgb(210, 40, 40)));
@@ -1781,7 +1782,7 @@ fn session_body(ui: &mut Ui, st: &mut RemoteState, id: &str, conn: Option<&Remot
                 .show(ui.ctx(), |ui| {
                     let fr = egui::Frame::popup(ui.style()).inner_margin(egui::Margin::symmetric(10.0, 6.0)).show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new(&st.sessions[idx].title).strong());
+                            ui.label(RichText::new(&st.sessions[idx].title).bold());
                             ui.separator();
                             if ui.button("Exit fullscreen (Ctrl+Enter)").clicked() {
                                 *full = false;
@@ -1940,7 +1941,7 @@ fn draw_screen(ui: &mut Ui, rect: Rect, resp: &egui::Response, s: &mut RemoteSes
             }
 
             if let Some(t) = &s.texture {
-                painter.image(t.id(), image_rect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), crate::ui::theme::map(Color32::WHITE));
+                painter.image(t.id(), image_rect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
             }
             if !s.focused {
                 focus_banner(&painter, rect);
@@ -2146,7 +2147,7 @@ pub fn editor_window(ctx: &egui::Context, remotes: &[RemoteConnection], folders:
                 ui.label("Password:");
                 ui.horizontal(|ui| {
                     ui.add(egui::TextEdit::singleline(&mut c.password).password(!ed.show_secret).desired_width(260.0));
-                    ui.checkbox(&mut ed.show_secret, "show");
+                    crate::ui::theme::checkbox(ui, &mut ed.show_secret, "show");
                 });
                 ui.end_row();
                 if c.protocol == RemoteProtocol::Rdp {
@@ -2203,7 +2204,7 @@ pub fn editor_window(ctx: &egui::Context, remotes: &[RemoteConnection], folders:
             }
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                if ui.button(RichText::new(if ed.connect { "💾 Save and connect" } else { "💾 Save" }).strong()).clicked() {
+                if ui.button(RichText::new(if ed.connect { "💾 Save and connect" } else { "💾 Save" }).bold()).clicked() {
                     save = true;
                 }
                 if ui.button("Cancel").clicked() {

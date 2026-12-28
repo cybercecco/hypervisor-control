@@ -1,4 +1,5 @@
-use egui::{Color32, RichText, Rounding, ScrollArea, Stroke, Ui};
+use crate::ui::theme::Bold as _;
+use egui::{Color32, RichText, ScrollArea, Stroke, Ui};
 use crate::model::{ClusterState, PbdRecord, SelectedItem, SrRecord, VbdRecord, VdiRecord};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -291,7 +292,7 @@ pub fn render_storage_tab(
         }
     }
 
-    ScrollArea::vertical().show(ui, |ui| {
+    ScrollArea::both().show(ui, |ui| {
         // Status notification banner
         let mut dismiss_status = false;
         if let Some((msg, is_err)) = &tab_state.status_message {
@@ -309,11 +310,11 @@ pub fn render_storage_tab(
             egui::Frame::none()
                 .fill(bg_color)
                 .stroke(Stroke::new(1.0_f32, text_color))
-                .rounding(Rounding::same(4.0))
+                .rounding(crate::ui::theme::radius(4.0))
                 .inner_margin(egui::Margin::symmetric(10.0, 6.0))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(if *is_err { "⚠ " } else { "✔ " }).color(text_color).strong());
+                        ui.label(RichText::new(if *is_err { "⚠ " } else { "✔ " }).color(text_color).bold());
                         ui.label(RichText::new(msg).color(text_color).size(12.0));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui.small_button("✖").clicked() {
@@ -395,12 +396,12 @@ fn render_vm_storage(
     egui::Frame::none()
         .fill(crate::ui::theme::rgb(240, 244, 250))
         .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(215, 225, 238)))
-        .rounding(Rounding::same(4.0))
+        .rounding(crate::ui::theme::radius(4.0))
         .inner_margin(egui::Margin::same(10.0))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Virtual Machine Attached Storage:").strong().size(13.5).color(crate::ui::theme::rgb(20, 35, 60)));
-                ui.label(RichText::new(&vm.name_label).strong().color(crate::ui::theme::rgb(0, 102, 204)).size(13.5));
+                ui.label(RichText::new("Virtual Machine Attached Storage:").bold().size(13.5).color(crate::ui::theme::rgb(20, 35, 60)));
+                ui.label(RichText::new(&vm.name_label).bold().color(crate::ui::theme::rgb(0, 102, 204)).size(13.5));
                 ui.separator();
                 ui.label(format!("Attached Disks & Optical Drives: {}", vm_vbds.len()));
 
@@ -408,7 +409,7 @@ fn render_vm_storage(
                     state.vdis.iter().find(|vdi| vdi.opaque_ref == vbd.vdi_ref).map(|v| v.virtual_size_bytes).unwrap_or(0)
                 }).sum();
                 ui.separator();
-                ui.label(RichText::new(format!("Total Virtual Disk Space: {:.2} GB", total_size_bytes as f64 / (1024.0 * 1024.0 * 1024.0))).strong().color(crate::ui::theme::rgb(30, 40, 60)));
+                ui.label(RichText::new(format!("Total Virtual Disk Space: {:.2} GB", total_size_bytes as f64 / (1024.0 * 1024.0 * 1024.0))).bold().color(crate::ui::theme::rgb(30, 40, 60)));
             });
         });
 
@@ -418,7 +419,7 @@ fn render_vm_storage(
     egui::Frame::none()
         .fill(crate::ui::theme::rgb(248, 250, 253))
         .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(220, 226, 235)))
-        .rounding(Rounding::same(3.0))
+        .rounding(crate::ui::theme::radius(3.0))
         .inner_margin(egui::Margin::symmetric(8.0, 6.0))
         .show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
@@ -428,7 +429,7 @@ fn render_vm_storage(
                 )
                 .fill(crate::ui::theme::rgb(238, 241, 246))
                 .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(205, 212, 222)))
-                .rounding(Rounding::same(3.0));
+                .rounding(crate::ui::theme::radius(3.0));
 
                 if ui.add(btn_add).clicked() {
                     tab_state.show_add_disk_dialog = true;
@@ -449,7 +450,7 @@ fn render_vm_storage(
                 )
                 .fill(crate::ui::theme::rgb(238, 241, 246))
                 .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(205, 212, 222)))
-                .rounding(Rounding::same(3.0));
+                .rounding(crate::ui::theme::radius(3.0));
 
                 if ui.add(btn_attach).clicked() {
                     tab_state.show_attach_existing_vdi_dialog = true;
@@ -470,7 +471,7 @@ fn render_vm_storage(
                 )
                 .fill(crate::ui::theme::rgb(238, 241, 246))
                 .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(205, 212, 222)))
-                .rounding(Rounding::same(3.0));
+                .rounding(crate::ui::theme::radius(3.0));
 
                 if ui.add_enabled(can_edit, btn_edit).clicked() {
                     if let Some(vbd) = selected_vbd {
@@ -483,7 +484,7 @@ fn render_vm_storage(
                 let btn_plug = egui::Button::new(RichText::new("🔌 Activate (Plug)").size(11.5))
                     .fill(crate::ui::theme::rgb(238, 241, 246))
                     .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(205, 212, 222)))
-                    .rounding(Rounding::same(3.0));
+                    .rounding(crate::ui::theme::radius(3.0));
 
                 if ui.add_enabled(can_plug, btn_plug).clicked() {
                     if let Some(vbd) = selected_vbd {
@@ -496,7 +497,7 @@ fn render_vm_storage(
                 let btn_unplug = egui::Button::new(RichText::new("⏏ Deactivate (Unplug)").size(11.5))
                     .fill(crate::ui::theme::rgb(238, 241, 246))
                     .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(205, 212, 222)))
-                    .rounding(Rounding::same(3.0));
+                    .rounding(crate::ui::theme::radius(3.0));
 
                 if ui.add_enabled(can_unplug, btn_unplug).clicked() {
                     if let Some(vbd) = selected_vbd {
@@ -510,7 +511,7 @@ fn render_vm_storage(
                 )
                 .fill(crate::ui::theme::rgb(238, 241, 246))
                 .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(205, 212, 222)))
-                .rounding(Rounding::same(3.0));
+                .rounding(crate::ui::theme::radius(3.0));
 
                 if ui.add_enabled(can_edit, btn_remove).clicked() {
                     if let Some(vbd) = selected_vbd {
@@ -531,7 +532,7 @@ fn render_vm_storage(
         egui::Frame::none()
             .fill(crate::ui::theme::rgb(245, 248, 252))
             .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(180, 205, 235)))
-            .rounding(Rounding::same(5.0))
+            .rounding(crate::ui::theme::radius(5.0))
             .inner_margin(egui::Margin::same(14.0))
             .show(ui, |ui| {
                 ui.heading(RichText::new("Add Virtual Disk to Virtual Machine").size(14.0).color(crate::ui::theme::rgb(20, 35, 60)));
@@ -542,11 +543,11 @@ fn render_vm_storage(
                     .num_columns(2)
                     .spacing([20.0, 10.0])
                     .show(ui, |ui| {
-                        ui.label(RichText::new("Disk Name:").strong());
+                        ui.label(RichText::new("Disk Name:").bold());
                         ui.add(egui::TextEdit::singleline(&mut tab_state.new_disk_name).desired_width(220.0));
                         ui.end_row();
 
-                        ui.label(RichText::new("Storage Repository:").strong());
+                        ui.label(RichText::new("Storage Repository:").bold());
                         egui::ComboBox::from_id_salt("add_disk_sr_select")
                             .selected_text(
                                 state.srs.iter()
@@ -562,11 +563,11 @@ fn render_vm_storage(
                             });
                         ui.end_row();
 
-                        ui.label(RichText::new("Disk Size (GB):").strong());
+                        ui.label(RichText::new("Disk Size (GB):").bold());
                         ui.add(egui::Slider::new(&mut tab_state.new_disk_size_gb, 5..=2000).suffix(" GB"));
                         ui.end_row();
 
-                        ui.label(RichText::new("Device Position:").strong());
+                        ui.label(RichText::new("Device Position:").bold());
                         egui::ComboBox::from_id_salt("add_disk_userdevice_select")
                             .selected_text(format!("Position {} (xvd{})", tab_state.new_disk_userdevice, (b'a' + tab_state.new_disk_userdevice.parse::<u8>().unwrap_or(0)) as char))
                             .show_ui(ui, |ui| {
@@ -578,23 +579,23 @@ fn render_vm_storage(
                             });
                         ui.end_row();
 
-                        ui.label(RichText::new("Read/Write Mode:").strong());
+                        ui.label(RichText::new("Read/Write Mode:").bold());
                         ui.horizontal(|ui| {
                             ui.radio_value(&mut tab_state.new_disk_mode, "RW".into(), "Read / Write (Standard)");
                             ui.radio_value(&mut tab_state.new_disk_mode, "RO".into(), "Read Only");
                         });
                         ui.end_row();
 
-                        ui.label(RichText::new("Bootable Flag:").strong());
-                        ui.checkbox(&mut tab_state.new_disk_bootable, "Mark as primary bootable disk");
+                        ui.label(RichText::new("Bootable Flag:").bold());
+                        crate::ui::theme::checkbox(ui, &mut tab_state.new_disk_bootable, "Mark as primary bootable disk");
                         ui.end_row();
                     });
 
                 ui.add_space(12.0);
                 ui.horizontal(|ui| {
-                    let btn_create = egui::Button::new(RichText::new("Create and Attach Disk").strong().color(crate::ui::theme::map(Color32::WHITE)))
-                        .fill(crate::ui::theme::rgb(0, 110, 210))
-                        .rounding(Rounding::same(3.0));
+                    let btn_create = egui::Button::new(RichText::new("Create and Attach Disk").bold().color(crate::ui::theme::on_primary()))
+                        .fill(crate::ui::theme::primary(0, 110, 210))
+                        .rounding(crate::ui::theme::radius(3.0));
 
                     let sr_ok = state.srs.iter().any(|s| s.opaque_ref == tab_state.new_disk_sr_ref && sr_holds_disks(s));
                     if ui.add_enabled(sr_ok, btn_create).on_disabled_hover_text("Choose a storage repository that can hold virtual disks").clicked() {
@@ -623,7 +624,7 @@ fn render_vm_storage(
         egui::Frame::none()
             .fill(crate::ui::theme::rgb(245, 248, 252))
             .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(180, 205, 235)))
-            .rounding(Rounding::same(5.0))
+            .rounding(crate::ui::theme::radius(5.0))
             .inner_margin(egui::Margin::same(14.0))
             .show(ui, |ui| {
                 ui.heading(RichText::new("Attach Existing Virtual Disk (VDI)").size(14.0).color(crate::ui::theme::rgb(20, 35, 60)));
@@ -634,7 +635,7 @@ fn render_vm_storage(
                     .num_columns(2)
                     .spacing([20.0, 10.0])
                     .show(ui, |ui| {
-                        ui.label(RichText::new("Select VDI Image:").strong());
+                        ui.label(RichText::new("Select VDI Image:").bold());
                         egui::ComboBox::from_id_salt("attach_vdi_select")
                             .selected_text(
                                 state.vdis.iter()
@@ -651,7 +652,7 @@ fn render_vm_storage(
                             });
                         ui.end_row();
 
-                        ui.label(RichText::new("Device Position:").strong());
+                        ui.label(RichText::new("Device Position:").bold());
                         egui::ComboBox::from_id_salt("attach_userdevice_select")
                             .selected_text(format!("Position {} (xvd{})", tab_state.attach_userdevice, (b'a' + tab_state.attach_userdevice.parse::<u8>().unwrap_or(0)) as char))
                             .show_ui(ui, |ui| {
@@ -663,23 +664,23 @@ fn render_vm_storage(
                             });
                         ui.end_row();
 
-                        ui.label(RichText::new("Access Mode:").strong());
+                        ui.label(RichText::new("Access Mode:").bold());
                         ui.horizontal(|ui| {
                             ui.radio_value(&mut tab_state.attach_mode, "RW".into(), "Read / Write");
                             ui.radio_value(&mut tab_state.attach_mode, "RO".into(), "Read Only");
                         });
                         ui.end_row();
 
-                        ui.label(RichText::new("Bootable Flag:").strong());
-                        ui.checkbox(&mut tab_state.attach_bootable, "Bootable");
+                        ui.label(RichText::new("Bootable Flag:").bold());
+                        crate::ui::theme::checkbox(ui, &mut tab_state.attach_bootable, "Bootable");
                         ui.end_row();
                     });
 
                 ui.add_space(12.0);
                 ui.horizontal(|ui| {
-                    let btn_attach = egui::Button::new(RichText::new("Attach VDI to VM").strong().color(crate::ui::theme::map(Color32::WHITE)))
-                        .fill(crate::ui::theme::rgb(0, 110, 210))
-                        .rounding(Rounding::same(3.0));
+                    let btn_attach = egui::Button::new(RichText::new("Attach VDI to VM").bold().color(crate::ui::theme::on_primary()))
+                        .fill(crate::ui::theme::primary(0, 110, 210))
+                        .rounding(crate::ui::theme::radius(3.0));
 
                     if ui.add(btn_attach).clicked() {
                         action = StorageAction::AttachExistingVdi {
@@ -705,7 +706,7 @@ fn render_vm_storage(
         egui::Frame::none()
             .fill(crate::ui::theme::rgb(245, 248, 252))
             .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(180, 205, 235)))
-            .rounding(Rounding::same(5.0))
+            .rounding(crate::ui::theme::radius(5.0))
             .inner_margin(egui::Margin::same(14.0))
             .show(ui, |ui| {
                 ui.heading(RichText::new("Edit Virtual Disk Properties").size(14.0).color(crate::ui::theme::rgb(20, 35, 60)));
@@ -716,31 +717,31 @@ fn render_vm_storage(
                     .num_columns(2)
                     .spacing([20.0, 10.0])
                     .show(ui, |ui| {
-                        ui.label(RichText::new("Disk Name:").strong());
+                        ui.label(RichText::new("Disk Name:").bold());
                         ui.add(egui::TextEdit::singleline(&mut tab_state.edit_disk_name).desired_width(220.0));
                         ui.end_row();
 
-                        ui.label(RichText::new("Disk Size (GB):").strong());
+                        ui.label(RichText::new("Disk Size (GB):").bold());
                         ui.add(egui::Slider::new(&mut tab_state.edit_disk_size_gb, 5..=4000).suffix(" GB"));
                         ui.end_row();
 
-                        ui.label(RichText::new("Read/Write Mode:").strong());
+                        ui.label(RichText::new("Read/Write Mode:").bold());
                         ui.horizontal(|ui| {
                             ui.radio_value(&mut tab_state.edit_disk_mode, "RW".into(), "Read / Write");
                             ui.radio_value(&mut tab_state.edit_disk_mode, "RO".into(), "Read Only");
                         });
                         ui.end_row();
 
-                        ui.label(RichText::new("Bootable Flag:").strong());
-                        ui.checkbox(&mut tab_state.edit_disk_bootable, "Mark as primary bootable disk");
+                        ui.label(RichText::new("Bootable Flag:").bold());
+                        crate::ui::theme::checkbox(ui, &mut tab_state.edit_disk_bootable, "Mark as primary bootable disk");
                         ui.end_row();
                     });
 
                 ui.add_space(12.0);
                 ui.horizontal(|ui| {
-                    let btn_save = egui::Button::new(RichText::new("Save Changes & Resize").strong().color(crate::ui::theme::map(Color32::WHITE)))
-                        .fill(crate::ui::theme::rgb(0, 110, 210))
-                        .rounding(Rounding::same(3.0));
+                    let btn_save = egui::Button::new(RichText::new("Save Changes & Resize").bold().color(crate::ui::theme::on_primary()))
+                        .fill(crate::ui::theme::primary(0, 110, 210))
+                        .rounding(crate::ui::theme::radius(3.0));
 
                     if ui.add(btn_save).clicked() {
                         action = StorageAction::EditVbdAndVdi {
@@ -767,7 +768,7 @@ fn render_vm_storage(
         egui::Frame::none()
             .fill(crate::ui::theme::rgb(245, 248, 252))
             .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(180, 205, 235)))
-            .rounding(Rounding::same(5.0))
+            .rounding(crate::ui::theme::radius(5.0))
             .inner_margin(egui::Margin::same(14.0))
             .show(ui, |ui| {
                 ui.heading(RichText::new("Insert ISO Media into Virtual CD/DVD Drive").size(14.0).color(crate::ui::theme::rgb(20, 35, 60)));
@@ -780,7 +781,7 @@ fn render_vm_storage(
                         || v.vdi_type == "system"
                 }).collect();
 
-                ui.label(RichText::new("Available ISO Images:").strong());
+                ui.label(RichText::new("Available ISO Images:").bold());
                 egui::ComboBox::from_id_salt("insert_iso_select")
                     .selected_text(
                         state.vdis.iter()
@@ -797,9 +798,9 @@ fn render_vm_storage(
 
                 ui.add_space(12.0);
                 ui.horizontal(|ui| {
-                    let btn_insert = egui::Button::new(RichText::new("Insert ISO Media").strong().color(crate::ui::theme::map(Color32::WHITE)))
-                        .fill(crate::ui::theme::rgb(0, 110, 210))
-                        .rounding(Rounding::same(3.0));
+                    let btn_insert = egui::Button::new(RichText::new("Insert ISO Media").bold().color(crate::ui::theme::on_primary()))
+                        .fill(crate::ui::theme::primary(0, 110, 210))
+                        .rounding(crate::ui::theme::radius(3.0));
 
                     if ui.add(btn_insert).clicked() {
                         action = StorageAction::InsertCdIso {
@@ -821,24 +822,24 @@ fn render_vm_storage(
     egui::Frame::none()
         .fill(crate::ui::theme::map(Color32::WHITE))
         .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(215, 222, 230)))
-        .rounding(Rounding::same(4.0))
+        .rounding(crate::ui::theme::radius(4.0))
         .inner_margin(egui::Margin::same(8.0))
         .show(ui, |ui| {
             egui::Grid::new("vm_vbds_table")
                 .striped(true)
                 .min_col_width(70.0)
-                .spacing([12.0, 7.0])
+                .spacing([crate::ui::theme::column_gap(), 7.0])
                 .show(ui, |ui| {
                     // Header row
-                    ui.label(RichText::new("Device").strong().color(crate::ui::theme::rgb(30, 45, 65)));
-                    ui.label(RichText::new("Type").strong().color(crate::ui::theme::rgb(30, 45, 65)));
-                    ui.label(RichText::new("Disk / Media Name").strong().color(crate::ui::theme::rgb(30, 45, 65)));
-                    ui.label(RichText::new("Size (Virtual)").strong().color(crate::ui::theme::rgb(30, 45, 65)));
-                    ui.label(RichText::new("Storage Repository").strong().color(crate::ui::theme::rgb(30, 45, 65)));
-                    ui.label(RichText::new("Mode").strong().color(crate::ui::theme::rgb(30, 45, 65)));
-                    ui.label(RichText::new("Bootable").strong().color(crate::ui::theme::rgb(30, 45, 65)));
-                    ui.label(RichText::new("Status").strong().color(crate::ui::theme::rgb(30, 45, 65)));
-                    ui.label(RichText::new("Actions").strong().color(crate::ui::theme::rgb(30, 45, 65)));
+                    ui.label(RichText::new("Device").bold().color(crate::ui::theme::rgb(30, 45, 65)));
+                    ui.label(RichText::new("Type").bold().color(crate::ui::theme::rgb(30, 45, 65)));
+                    ui.label(RichText::new("Disk / Media Name").bold().color(crate::ui::theme::rgb(30, 45, 65)));
+                    ui.label(RichText::new("Size (Virtual)").bold().color(crate::ui::theme::rgb(30, 45, 65)));
+                    ui.label(RichText::new("Storage Repository").bold().color(crate::ui::theme::rgb(30, 45, 65)));
+                    ui.label(RichText::new("Mode").bold().color(crate::ui::theme::rgb(30, 45, 65)));
+                    ui.label(RichText::new("Bootable").bold().color(crate::ui::theme::rgb(30, 45, 65)));
+                    ui.label(RichText::new("Status").bold().color(crate::ui::theme::rgb(30, 45, 65)));
+                    ui.label(RichText::new("Actions").bold().color(crate::ui::theme::rgb(30, 45, 65)));
                     ui.end_row();
 
                     if vm_vbds.is_empty() {
@@ -874,7 +875,7 @@ fn render_vm_storage(
                         } else {
                             "Unknown Disk"
                         };
-                        ui.label(RichText::new(disk_name).strong());
+                        ui.label(RichText::new(disk_name).bold());
 
                         // Size
                         if let Some(vdi) = vdi_opt {
@@ -895,7 +896,7 @@ fn render_vm_storage(
 
                         // Bootable
                         if vbd.bootable {
-                            ui.label(RichText::new("★ Bootable").color(crate::ui::theme::rgb(0, 102, 204)).strong());
+                            ui.label(RichText::new("★ Bootable").color(crate::ui::theme::rgb(0, 102, 204)).bold());
                         } else {
                             ui.label(RichText::new("No").color(crate::ui::theme::map(Color32::GRAY)));
                         }
@@ -903,9 +904,9 @@ fn render_vm_storage(
                         // Status
                         if vbd.currently_attached {
                             if vbd.vbd_type == "CD" && !vbd.empty {
-                                ui.label(RichText::new("⏺ ISO Loaded").color(crate::ui::theme::rgb(0, 140, 210)).strong());
+                                ui.label(RichText::new("⏺ ISO Loaded").color(crate::ui::theme::rgb(0, 140, 210)).bold());
                             } else {
-                                ui.label(RichText::new("⏺ Connected").color(crate::ui::theme::rgb(20, 160, 60)).strong());
+                                ui.label(RichText::new("⏺ Connected").color(crate::ui::theme::rgb(20, 160, 60)).bold());
                             }
                         } else {
                             ui.label(RichText::new("○ Detached").color(crate::ui::theme::map(Color32::GRAY)));
@@ -1009,16 +1010,16 @@ fn render_host_or_pool_storage(
     egui::Frame::none()
         .fill(crate::ui::theme::rgb(240, 244, 250))
         .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(215, 225, 238)))
-        .rounding(Rounding::same(4.0))
+        .rounding(crate::ui::theme::radius(4.0))
         .inner_margin(egui::Margin::same(10.0))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 if let Some(h) = host_opt {
-                    ui.label(RichText::new("Host Node Storage Architecture:").strong().size(13.5).color(crate::ui::theme::rgb(20, 35, 60)));
-                    ui.label(RichText::new(&h.name_label).strong().color(crate::ui::theme::rgb(0, 102, 204)).size(13.5));
+                    ui.label(RichText::new("Host Node Storage Architecture:").bold().size(13.5).color(crate::ui::theme::rgb(20, 35, 60)));
+                    ui.label(RichText::new(&h.name_label).bold().color(crate::ui::theme::rgb(0, 102, 204)).size(13.5));
                 } else {
-                    ui.label(RichText::new("Pool Storage Repositories:").strong().size(13.5).color(crate::ui::theme::rgb(20, 35, 60)));
-                    ui.label(RichText::new(&state.pool.name_label).strong().color(crate::ui::theme::rgb(0, 102, 204)).size(13.5));
+                    ui.label(RichText::new("Pool Storage Repositories:").bold().size(13.5).color(crate::ui::theme::rgb(20, 35, 60)));
+                    ui.label(RichText::new(&state.pool.name_label).bold().color(crate::ui::theme::rgb(0, 102, 204)).size(13.5));
                 }
                 ui.separator();
                 ui.label(format!("Repositories: {}", state.srs.len()));
@@ -1037,7 +1038,7 @@ fn render_host_or_pool_storage(
     egui::Frame::none()
         .fill(crate::ui::theme::rgb(248, 250, 253))
         .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(220, 226, 235)))
-        .rounding(Rounding::same(3.0))
+        .rounding(crate::ui::theme::radius(3.0))
         .inner_margin(egui::Margin::symmetric(8.0, 6.0))
         .show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
@@ -1047,7 +1048,7 @@ fn render_host_or_pool_storage(
                 )
                 .fill(crate::ui::theme::rgb(238, 241, 246))
                 .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(205, 212, 222)))
-                .rounding(Rounding::same(3.0));
+                .rounding(crate::ui::theme::radius(3.0));
 
                 if ui.add(btn_new_sr).clicked() {
                     tab_state.show_new_sr_dialog = true;
@@ -1062,7 +1063,7 @@ fn render_host_or_pool_storage(
                 )
                 .fill(crate::ui::theme::rgb(238, 241, 246))
                 .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(205, 212, 222)))
-                .rounding(Rounding::same(3.0));
+                .rounding(crate::ui::theme::radius(3.0));
 
                 if ui.add(btn_attach_sr).clicked() {
                     tab_state.show_attach_sr_dialog = true;
@@ -1094,7 +1095,7 @@ fn render_host_or_pool_storage(
                 )
                 .fill(crate::ui::theme::rgb(238, 241, 246))
                 .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(205, 212, 222)))
-                .rounding(Rounding::same(3.0));
+                .rounding(crate::ui::theme::radius(3.0));
 
                 if ui.add_enabled(can_plug, btn_plug).clicked() {
                     if let Some(pbd) = selected_pbd {
@@ -1109,7 +1110,7 @@ fn render_host_or_pool_storage(
                 )
                 .fill(crate::ui::theme::rgb(238, 241, 246))
                 .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(205, 212, 222)))
-                .rounding(Rounding::same(3.0));
+                .rounding(crate::ui::theme::radius(3.0));
 
                 if ui.add_enabled(can_unplug, btn_unplug).clicked() {
                     if let Some(pbd) = selected_pbd {
@@ -1123,7 +1124,7 @@ fn render_host_or_pool_storage(
                 )
                 .fill(crate::ui::theme::rgb(238, 241, 246))
                 .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(205, 212, 222)))
-                .rounding(Rounding::same(3.0));
+                .rounding(crate::ui::theme::radius(3.0));
 
                 if ui.add_enabled(has_selected_sr, btn_rescan).clicked() {
                     if let Some(sr) = selected_sr {
@@ -1137,7 +1138,7 @@ fn render_host_or_pool_storage(
                 )
                 .fill(crate::ui::theme::rgb(238, 241, 246))
                 .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(205, 212, 222)))
-                .rounding(Rounding::same(3.0));
+                .rounding(crate::ui::theme::radius(3.0));
 
                 if ui.add_enabled(has_selected_sr, btn_edit_sr).clicked() {
                     if let Some(sr) = selected_sr {
@@ -1155,7 +1156,7 @@ fn render_host_or_pool_storage(
                 )
                 .fill(crate::ui::theme::rgb(238, 241, 246))
                 .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(205, 212, 222)))
-                .rounding(Rounding::same(3.0));
+                .rounding(crate::ui::theme::radius(3.0));
 
                 if ui.add_enabled(has_selected_sr, btn_forget).clicked() {
                     if let Some(sr) = selected_sr {
@@ -1169,7 +1170,7 @@ fn render_host_or_pool_storage(
                 )
                 .fill(crate::ui::theme::rgb(238, 241, 246))
                 .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(205, 212, 222)))
-                .rounding(Rounding::same(3.0));
+                .rounding(crate::ui::theme::radius(3.0));
 
                 if ui.add_enabled(has_selected_sr, btn_destroy).clicked() {
                     if let Some(sr) = selected_sr {
@@ -1186,7 +1187,7 @@ fn render_host_or_pool_storage(
         egui::Frame::none()
             .fill(crate::ui::theme::rgb(245, 248, 252))
             .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(180, 205, 235)))
-            .rounding(Rounding::same(5.0))
+            .rounding(crate::ui::theme::radius(5.0))
             .inner_margin(egui::Margin::same(14.0))
             .show(ui, |ui| {
                 ui.heading(RichText::new("New Storage Repository (SR)").size(14.0).color(crate::ui::theme::rgb(20, 35, 60)));
@@ -1197,7 +1198,7 @@ fn render_host_or_pool_storage(
                     .num_columns(2)
                     .spacing([20.0, 10.0])
                     .show(ui, |ui| {
-                        ui.label(RichText::new("Storage Type:").strong());
+                        ui.label(RichText::new("Storage Type:").bold());
                         egui::ComboBox::from_id_salt("new_sr_type_select")
                             .selected_text(&tab_state.new_sr_type)
                             .show_ui(ui, |ui| {
@@ -1210,38 +1211,38 @@ fn render_host_or_pool_storage(
                             });
                         ui.end_row();
 
-                        ui.label(RichText::new("Name:").strong());
+                        ui.label(RichText::new("Name:").bold());
                         ui.add(egui::TextEdit::singleline(&mut tab_state.new_sr_name).desired_width(220.0));
                         ui.end_row();
 
-                        ui.label(RichText::new("Description:").strong());
+                        ui.label(RichText::new("Description:").bold());
                         ui.add(egui::TextEdit::singleline(&mut tab_state.new_sr_desc).desired_width(220.0));
                         ui.end_row();
 
                         if tab_state.new_sr_type.contains("nfs") || tab_state.new_sr_type.contains("iscsi") || tab_state.new_sr_type.contains("cifs") {
-                            ui.label(RichText::new("Server IP / Hostname:").strong());
+                            ui.label(RichText::new("Server IP / Hostname:").bold());
                             ui.add(egui::TextEdit::singleline(&mut tab_state.new_sr_server).desired_width(220.0));
                             ui.end_row();
 
-                            ui.label(RichText::new(if tab_state.new_sr_type.contains("iscsi") { "Target IQN / LUN:" } else { "Share Path:" }).strong());
+                            ui.label(RichText::new(if tab_state.new_sr_type.contains("iscsi") { "Target IQN / LUN:" } else { "Share Path:" }).bold());
                             ui.add(egui::TextEdit::singleline(&mut tab_state.new_sr_path).desired_width(220.0));
                             ui.end_row();
                         } else {
-                            ui.label(RichText::new("Block Device Path:").strong());
+                            ui.label(RichText::new("Block Device Path:").bold());
                             ui.add(egui::TextEdit::singleline(&mut tab_state.new_sr_path).desired_width(220.0));
                             ui.end_row();
                         }
 
-                        ui.label(RichText::new("Shared Storage:").strong());
-                        ui.checkbox(&mut tab_state.new_sr_shared, "Share across all hosts in pool");
+                        ui.label(RichText::new("Shared Storage:").bold());
+                        crate::ui::theme::checkbox(ui, &mut tab_state.new_sr_shared, "Share across all hosts in pool");
                         ui.end_row();
                     });
 
                 ui.add_space(12.0);
                 ui.horizontal(|ui| {
-                    let btn_create = egui::Button::new(RichText::new("Create and Connect SR").strong().color(crate::ui::theme::map(Color32::WHITE)))
-                        .fill(crate::ui::theme::rgb(0, 110, 210))
-                        .rounding(Rounding::same(3.0));
+                    let btn_create = egui::Button::new(RichText::new("Create and Connect SR").bold().color(crate::ui::theme::on_primary()))
+                        .fill(crate::ui::theme::primary(0, 110, 210))
+                        .rounding(crate::ui::theme::radius(3.0));
 
                     if ui.add(btn_create).clicked() {
                         action = StorageAction::CreateSr {
@@ -1270,7 +1271,7 @@ fn render_host_or_pool_storage(
         egui::Frame::none()
             .fill(crate::ui::theme::rgb(245, 248, 252))
             .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(180, 205, 235)))
-            .rounding(Rounding::same(5.0))
+            .rounding(crate::ui::theme::radius(5.0))
             .inner_margin(egui::Margin::same(14.0))
             .show(ui, |ui| {
                 ui.heading(RichText::new("Attach Existing Storage Repository (Introduce SR)").size(14.0).color(crate::ui::theme::rgb(20, 35, 60)));
@@ -1281,7 +1282,7 @@ fn render_host_or_pool_storage(
                     .num_columns(2)
                     .spacing([20.0, 10.0])
                     .show(ui, |ui| {
-                        ui.label(RichText::new("Storage Type:").strong());
+                        ui.label(RichText::new("Storage Type:").bold());
                         egui::ComboBox::from_id_salt("intro_sr_type_select")
                             .selected_text(&tab_state.intro_sr_type)
                             .show_ui(ui, |ui| {
@@ -1292,32 +1293,32 @@ fn render_host_or_pool_storage(
                             });
                         ui.end_row();
 
-                        ui.label(RichText::new("Name Label:").strong());
+                        ui.label(RichText::new("Name Label:").bold());
                         ui.add(egui::TextEdit::singleline(&mut tab_state.intro_sr_name).desired_width(220.0));
                         ui.end_row();
 
-                        ui.label(RichText::new("Server IP / Hostname:").strong());
+                        ui.label(RichText::new("Server IP / Hostname:").bold());
                         ui.add(egui::TextEdit::singleline(&mut tab_state.intro_sr_server).desired_width(220.0));
                         ui.end_row();
 
-                        ui.label(RichText::new("Share Path / Target:").strong());
+                        ui.label(RichText::new("Share Path / Target:").bold());
                         ui.add(egui::TextEdit::singleline(&mut tab_state.intro_sr_path).desired_width(220.0));
                         ui.end_row();
 
-                        ui.label(RichText::new("SR UUID (Optional):").strong());
+                        ui.label(RichText::new("SR UUID (Optional):").bold());
                         ui.add(egui::TextEdit::singleline(&mut tab_state.intro_sr_uuid).desired_width(220.0));
                         ui.end_row();
 
-                        ui.label(RichText::new("Shared Across Pool:").strong());
-                        ui.checkbox(&mut tab_state.intro_sr_shared, "Shared");
+                        ui.label(RichText::new("Shared Across Pool:").bold());
+                        crate::ui::theme::checkbox(ui, &mut tab_state.intro_sr_shared, "Shared");
                         ui.end_row();
                     });
 
                 ui.add_space(12.0);
                 ui.horizontal(|ui| {
-                    let btn_intro = egui::Button::new(RichText::new("Introduce and Connect").strong().color(crate::ui::theme::map(Color32::WHITE)))
-                        .fill(crate::ui::theme::rgb(0, 110, 210))
-                        .rounding(Rounding::same(3.0));
+                    let btn_intro = egui::Button::new(RichText::new("Introduce and Connect").bold().color(crate::ui::theme::on_primary()))
+                        .fill(crate::ui::theme::primary(0, 110, 210))
+                        .rounding(crate::ui::theme::radius(3.0));
 
                     if ui.add(btn_intro).clicked() {
                         action = StorageAction::IntroduceSr {
@@ -1345,7 +1346,7 @@ fn render_host_or_pool_storage(
         egui::Frame::none()
             .fill(crate::ui::theme::rgb(245, 248, 252))
             .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(180, 205, 235)))
-            .rounding(Rounding::same(5.0))
+            .rounding(crate::ui::theme::radius(5.0))
             .inner_margin(egui::Margin::same(14.0))
             .show(ui, |ui| {
                 ui.heading(RichText::new("Edit Storage Repository Properties").size(14.0).color(crate::ui::theme::rgb(20, 35, 60)));
@@ -1356,24 +1357,24 @@ fn render_host_or_pool_storage(
                     .num_columns(2)
                     .spacing([20.0, 10.0])
                     .show(ui, |ui| {
-                        ui.label(RichText::new("Name Label:").strong());
+                        ui.label(RichText::new("Name Label:").bold());
                         ui.add(egui::TextEdit::singleline(&mut tab_state.edit_sr_name).desired_width(220.0));
                         ui.end_row();
 
-                        ui.label(RichText::new("Description:").strong());
+                        ui.label(RichText::new("Description:").bold());
                         ui.add(egui::TextEdit::singleline(&mut tab_state.edit_sr_desc).desired_width(220.0));
                         ui.end_row();
 
-                        ui.label(RichText::new("Shared Flag:").strong());
-                        ui.checkbox(&mut tab_state.edit_sr_shared, "Shared across all pool hosts");
+                        ui.label(RichText::new("Shared Flag:").bold());
+                        crate::ui::theme::checkbox(ui, &mut tab_state.edit_sr_shared, "Shared across all pool hosts");
                         ui.end_row();
                     });
 
                 ui.add_space(12.0);
                 ui.horizontal(|ui| {
-                    let btn_save = egui::Button::new(RichText::new("Save Properties").strong().color(crate::ui::theme::map(Color32::WHITE)))
-                        .fill(crate::ui::theme::rgb(0, 110, 210))
-                        .rounding(Rounding::same(3.0));
+                    let btn_save = egui::Button::new(RichText::new("Save Properties").bold().color(crate::ui::theme::on_primary()))
+                        .fill(crate::ui::theme::primary(0, 110, 210))
+                        .rounding(crate::ui::theme::radius(3.0));
 
                     if ui.add(btn_save).clicked() {
                         action = StorageAction::EditSr {
@@ -1397,24 +1398,24 @@ fn render_host_or_pool_storage(
     egui::Frame::none()
         .fill(crate::ui::theme::map(Color32::WHITE))
         .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(215, 222, 230)))
-        .rounding(Rounding::same(4.0))
+        .rounding(crate::ui::theme::radius(4.0))
         .inner_margin(egui::Margin::same(8.0))
         .show(ui, |ui| {
             egui::Grid::new("host_pool_srs_table")
                 .striped(true)
                 .min_col_width(75.0)
-                .spacing([12.0, 7.0])
+                .spacing([crate::ui::theme::column_gap(), 7.0])
                 .show(ui, |ui| {
                     // Header row
-                    ui.label(RichText::new("SR Name").strong().color(crate::ui::theme::rgb(30, 45, 65)));
-                    ui.label(RichText::new("Type").strong().color(crate::ui::theme::rgb(30, 45, 65)));
-                    ui.label(RichText::new("Total Size").strong().color(crate::ui::theme::rgb(30, 45, 65)));
-                    ui.label(RichText::new("Used Space").strong().color(crate::ui::theme::rgb(30, 45, 65)));
-                    ui.label(RichText::new("Free Space").strong().color(crate::ui::theme::rgb(30, 45, 65)));
-                    ui.label(RichText::new("Utilisation").strong().color(crate::ui::theme::rgb(30, 45, 65)));
-                    ui.label(RichText::new("Shared").strong().color(crate::ui::theme::rgb(30, 45, 65)));
-                    ui.label(RichText::new("Connection State").strong().color(crate::ui::theme::rgb(30, 45, 65)));
-                    ui.label(RichText::new("Actions").strong().color(crate::ui::theme::rgb(30, 45, 65)));
+                    ui.label(RichText::new("SR Name").bold().color(crate::ui::theme::rgb(30, 45, 65)));
+                    ui.label(RichText::new("Type").bold().color(crate::ui::theme::rgb(30, 45, 65)));
+                    ui.label(RichText::new("Total Size").bold().color(crate::ui::theme::rgb(30, 45, 65)));
+                    ui.label(RichText::new("Used Space").bold().color(crate::ui::theme::rgb(30, 45, 65)));
+                    ui.label(RichText::new("Free Space").bold().color(crate::ui::theme::rgb(30, 45, 65)));
+                    ui.label(RichText::new("Utilisation").bold().color(crate::ui::theme::rgb(30, 45, 65)));
+                    ui.label(RichText::new("Shared").bold().color(crate::ui::theme::rgb(30, 45, 65)));
+                    ui.label(RichText::new("Connection State").bold().color(crate::ui::theme::rgb(30, 45, 65)));
+                    ui.label(RichText::new("Actions").bold().color(crate::ui::theme::rgb(30, 45, 65)));
                     ui.end_row();
 
                     for sr in &state.srs {
@@ -1459,7 +1460,7 @@ fn render_host_or_pool_storage(
 
                         // Shared
                         if sr.shared {
-                            ui.label(RichText::new("Pool Shared").color(crate::ui::theme::rgb(0, 102, 204)).strong());
+                            ui.label(RichText::new("Pool Shared").color(crate::ui::theme::rgb(0, 102, 204)).bold());
                         } else {
                             ui.label("Local");
                         }
@@ -1467,13 +1468,13 @@ fn render_host_or_pool_storage(
                         // Connection State
                         if is_host {
                             if is_host_attached {
-                                ui.label(RichText::new("⏺ Connected").color(crate::ui::theme::rgb(20, 160, 60)).strong());
+                                ui.label(RichText::new("⏺ Connected").color(crate::ui::theme::rgb(20, 160, 60)).bold());
                             } else {
-                                ui.label(RichText::new("○ Detached / Connectable").color(crate::ui::theme::rgb(200, 120, 0)).strong());
+                                ui.label(RichText::new("○ Detached / Connectable").color(crate::ui::theme::rgb(200, 120, 0)).bold());
                             }
                         } else {
                             if attached_count == state.hosts.len() {
-                                ui.label(RichText::new("⏺ Attached (All Hosts)").color(crate::ui::theme::rgb(20, 160, 60)).strong());
+                                ui.label(RichText::new("⏺ Attached (All Hosts)").color(crate::ui::theme::rgb(20, 160, 60)).bold());
                             } else if attached_count > 0 {
                                 ui.label(RichText::new(format!("◑ Attached ({}/{})", attached_count, state.hosts.len())).color(crate::ui::theme::rgb(0, 120, 200)));
                             } else {
@@ -1542,19 +1543,19 @@ fn render_sr_direct_storage(
     egui::Frame::none()
         .fill(crate::ui::theme::rgb(240, 244, 250))
         .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(215, 225, 238)))
-        .rounding(Rounding::same(4.0))
+        .rounding(crate::ui::theme::radius(4.0))
         .inner_margin(egui::Margin::same(10.0))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Storage Repository:").strong().size(13.5).color(crate::ui::theme::rgb(20, 35, 60)));
-                ui.label(RichText::new(&sr.name_label).strong().color(crate::ui::theme::rgb(0, 102, 204)).size(13.5));
+                ui.label(RichText::new("Storage Repository:").bold().size(13.5).color(crate::ui::theme::rgb(20, 35, 60)));
+                ui.label(RichText::new(&sr.name_label).bold().color(crate::ui::theme::rgb(0, 102, 204)).size(13.5));
                 ui.separator();
                 ui.label(format!("Type: {}", sr.sr_type));
                 ui.separator();
                 ui.label(format!("Location: {}", sr.location));
                 ui.separator();
                 if sr.shared {
-                    ui.label(RichText::new("Pool Shared").strong().color(crate::ui::theme::rgb(0, 102, 204)));
+                    ui.label(RichText::new("Pool Shared").bold().color(crate::ui::theme::rgb(0, 102, 204)));
                 } else {
                     ui.label("Local");
                 }
@@ -1567,7 +1568,7 @@ fn render_sr_direct_storage(
     egui::Frame::none()
         .fill(crate::ui::theme::rgb(248, 250, 253))
         .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(220, 226, 235)))
-        .rounding(Rounding::same(3.0))
+        .rounding(crate::ui::theme::radius(3.0))
         .inner_margin(egui::Margin::symmetric(8.0, 6.0))
         .show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
@@ -1603,10 +1604,10 @@ fn render_sr_direct_storage(
     egui::Frame::none()
         .fill(crate::ui::theme::map(Color32::WHITE))
         .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(215, 222, 230)))
-        .rounding(Rounding::same(4.0))
+        .rounding(crate::ui::theme::radius(4.0))
         .inner_margin(egui::Margin::same(10.0))
         .show(ui, |ui| {
-            ui.label(RichText::new("Host Node Attachments (PBDs)").strong().color(crate::ui::theme::rgb(30, 45, 65)));
+            ui.label(RichText::new("Host Node Attachments (PBDs)").bold().color(crate::ui::theme::rgb(30, 45, 65)));
             ui.add_space(6.0);
 
             let matching_pbds: Vec<&PbdRecord> = state.pbds.iter().filter(|p| p.sr_ref == sr.opaque_ref).collect();
@@ -1615,10 +1616,10 @@ fn render_sr_direct_storage(
                 .striped(true)
                 .spacing([14.0, 6.0])
                 .show(ui, |ui| {
-                    ui.label(RichText::new("Host Node").strong());
-                    ui.label(RichText::new("Attachment Status").strong());
-                    ui.label(RichText::new("Device Target").strong());
-                    ui.label(RichText::new("Control").strong());
+                    ui.label(RichText::new("Host Node").bold());
+                    ui.label(RichText::new("Attachment Status").bold());
+                    ui.label(RichText::new("Device Target").bold());
+                    ui.label(RichText::new("Control").bold());
                     ui.end_row();
 
                     for host in &state.hosts {
@@ -1627,9 +1628,9 @@ fn render_sr_direct_storage(
 
                         if let Some(pbd) = pbd_opt {
                             if pbd.currently_attached {
-                                ui.label(RichText::new("⏺ Connected & Active").color(crate::ui::theme::rgb(20, 160, 60)).strong());
+                                ui.label(RichText::new("⏺ Connected & Active").color(crate::ui::theme::rgb(20, 160, 60)).bold());
                             } else {
-                                ui.label(RichText::new("○ Unplugged / Detached").color(crate::ui::theme::rgb(180, 80, 0)).strong());
+                                ui.label(RichText::new("○ Unplugged / Detached").color(crate::ui::theme::rgb(180, 80, 0)).bold());
                             }
 
                             let target_str = pbd.device_config.get("target")
@@ -1688,7 +1689,7 @@ fn render_sr_vdis_panel(
     egui::Frame::none()
         .fill(crate::ui::theme::map(Color32::WHITE))
         .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(215, 222, 230)))
-        .rounding(Rounding::same(4.0))
+        .rounding(crate::ui::theme::radius(4.0))
         .inner_margin(egui::Margin::same(10.0))
         .show(ui, |ui| {
             let used = sr.physical_utilisation_bytes;
@@ -1696,13 +1697,13 @@ fn render_sr_vdis_panel(
             let free = total.saturating_sub(used);
             let pct = if total > 0 { (used as f64 / total as f64) * 100.0 } else { 0.0 };
 
-            ui.label(RichText::new(format!("Storage Repository: {} - Space Allocation", sr.name_label)).strong().color(crate::ui::theme::rgb(30, 40, 55)));
+            ui.label(RichText::new(format!("Storage Repository: {} - Space Allocation", sr.name_label)).bold().color(crate::ui::theme::rgb(30, 40, 55)));
             ui.add_space(4.0);
 
             let progress = egui::ProgressBar::new((pct / 100.0) as f32)
                 .show_percentage()
                 .text(format!("{:.1} GB used of {:.1} GB ({:.1}% allocated)", used as f64 / 1e9, total as f64 / 1e9, pct));
-            ui.add(progress);
+            crate::ui::theme::progress(ui, progress);
 
             ui.add_space(4.0);
             ui.label(RichText::new(format!("Free Available Space: {:.2} GB | Total Capacity: {:.2} GB", free as f64 / 1e9, total as f64 / 1e9)).size(11.5).color(crate::ui::theme::rgb(80, 90, 105)));
@@ -1715,7 +1716,7 @@ fn render_sr_vdis_panel(
         egui::Frame::none()
             .fill(crate::ui::theme::rgb(245, 248, 252))
             .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(180, 205, 235)))
-            .rounding(Rounding::same(5.0))
+            .rounding(crate::ui::theme::radius(5.0))
             .inner_margin(egui::Margin::same(14.0))
             .show(ui, |ui| {
                 ui.heading(RichText::new(format!("Create Virtual Disk on SR '{}'", sr.name_label)).size(14.0).color(crate::ui::theme::rgb(20, 35, 60)));
@@ -1725,19 +1726,19 @@ fn render_sr_vdis_panel(
                     .num_columns(2)
                     .spacing([20.0, 10.0])
                     .show(ui, |ui| {
-                        ui.label(RichText::new("Disk Name:").strong());
+                        ui.label(RichText::new("Disk Name:").bold());
                         ui.add(egui::TextEdit::singleline(&mut tab_state.new_vdi_name));
                         ui.end_row();
 
-                        ui.label(RichText::new("Virtual Size (GB):").strong());
+                        ui.label(RichText::new("Virtual Size (GB):").bold());
                         ui.add(egui::Slider::new(&mut tab_state.new_vdi_size_gb, 5..=2000).suffix(" GB"));
                         ui.end_row();
                     });
 
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
-                    let btn_create = egui::Button::new(RichText::new("Create Disk").strong().color(crate::ui::theme::map(Color32::WHITE)))
-                        .fill(crate::ui::theme::rgb(0, 110, 210));
+                    let btn_create = egui::Button::new(RichText::new("Create Disk").bold().color(crate::ui::theme::on_primary()))
+                        .fill(crate::ui::theme::primary(0, 110, 210));
                     if ui.add(btn_create).clicked() {
                         *action = StorageAction::CreateVdiOnSr {
                             sr_ref: sr.opaque_ref.clone(),
@@ -1760,7 +1761,7 @@ fn render_sr_vdis_panel(
         egui::Frame::none()
             .fill(crate::ui::theme::rgb(245, 248, 252))
             .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(180, 205, 235)))
-            .rounding(Rounding::same(5.0))
+            .rounding(crate::ui::theme::radius(5.0))
             .inner_margin(egui::Margin::same(14.0))
             .show(ui, |ui| {
                 ui.heading(RichText::new(format!("Resize Virtual Disk '{}'", tab_state.resize_vdi_name)).size(14.0).color(crate::ui::theme::rgb(20, 35, 60)));
@@ -1771,15 +1772,15 @@ fn render_sr_vdis_panel(
                     .num_columns(2)
                     .spacing([20.0, 10.0])
                     .show(ui, |ui| {
-                        ui.label(RichText::new("New Size (GB):").strong());
+                        ui.label(RichText::new("New Size (GB):").bold());
                         ui.add(egui::Slider::new(&mut tab_state.resize_vdi_size_gb, 10..=4000).suffix(" GB"));
                         ui.end_row();
                     });
 
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
-                    let btn_resize = egui::Button::new(RichText::new("Resize Virtual Disk").strong().color(crate::ui::theme::map(Color32::WHITE)))
-                        .fill(crate::ui::theme::rgb(0, 110, 210));
+                    let btn_resize = egui::Button::new(RichText::new("Resize Virtual Disk").bold().color(crate::ui::theme::on_primary()))
+                        .fill(crate::ui::theme::primary(0, 110, 210));
                     if ui.add(btn_resize).clicked() {
                         *action = StorageAction::ResizeVdi {
                             vdi_ref: tab_state.resize_vdi_ref.clone(),
@@ -1800,11 +1801,11 @@ fn render_sr_vdis_panel(
     egui::Frame::none()
         .fill(crate::ui::theme::map(Color32::WHITE))
         .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(215, 222, 230)))
-        .rounding(Rounding::same(4.0))
+        .rounding(crate::ui::theme::radius(4.0))
         .inner_margin(egui::Margin::same(8.0))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new(format!("Resident Virtual Disks (VDIs) on {}: {}", sr.name_label, sr_vdis.len())).strong().color(crate::ui::theme::rgb(30, 45, 65)));
+                ui.label(RichText::new(format!("Resident Virtual Disks (VDIs) on {}: {}", sr.name_label, sr_vdis.len())).bold().color(crate::ui::theme::rgb(30, 45, 65)));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.button("➕ Add Disk to SR...").clicked() {
                         tab_state.show_create_vdi_dialog = true;
@@ -1818,12 +1819,12 @@ fn render_sr_vdis_panel(
                 .min_col_width(70.0)
                 .spacing([12.0, 6.0])
                 .show(ui, |ui| {
-                    ui.label(RichText::new("Disk Name").strong());
-                    ui.label(RichText::new("Type").strong());
-                    ui.label(RichText::new("Virtual Size").strong());
-                    ui.label(RichText::new("Physical Utilisation").strong());
-                    ui.label(RichText::new("Attached To VM").strong());
-                    ui.label(RichText::new("Actions").strong());
+                    ui.label(RichText::new("Disk Name").bold());
+                    ui.label(RichText::new("Type").bold());
+                    ui.label(RichText::new("Virtual Size").bold());
+                    ui.label(RichText::new("Physical Utilisation").bold());
+                    ui.label(RichText::new("Attached To VM").bold());
+                    ui.label(RichText::new("Actions").bold());
                     ui.end_row();
 
                     if sr_vdis.is_empty() {
@@ -1838,7 +1839,7 @@ fn render_sr_vdis_panel(
                             .map(|vm| vm.name_label.as_str())
                             .unwrap_or(if vdi.vdi_type == "system" { "Media Library" } else { "Unattached" });
 
-                        ui.label(RichText::new(&vdi.name_label).strong());
+                        ui.label(RichText::new(&vdi.name_label).bold());
                         ui.label(&vdi.vdi_type);
 
                         if vdi.virtual_size_bytes >= 1e9 as u64 {
@@ -1856,7 +1857,7 @@ fn render_sr_vdis_panel(
                         if attached_vm_name == "Unattached" {
                             ui.label(RichText::new("Unattached").color(crate::ui::theme::rgb(0, 102, 204)));
                         } else {
-                            ui.label(RichText::new(attached_vm_name).strong());
+                            ui.label(RichText::new(attached_vm_name).bold());
                         }
 
                         ui.horizontal(|ui| {

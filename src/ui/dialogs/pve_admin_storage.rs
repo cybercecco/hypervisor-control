@@ -2,6 +2,7 @@
 //! (delete, notes, protection, prune, upload from this PC, appliance
 //! templates) and storage definitions.
 
+use crate::ui::theme::Bold as _;
 use super::pve_admin::{green, pending, red, PveAdminDialog, PveDataCache};
 use crate::pve::admin::Query;
 use crate::pve::map::fmt_unix;
@@ -94,7 +95,7 @@ pub fn content(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &mut PveDataCac
     ScrollArea::vertical().id_salt("content").max_height(240.0).show(ui, |ui| {
         egui::Grid::new("pve_content").num_columns(6).striped(true).spacing([12.0, 3.0]).show(ui, |ui| {
             for h in ["Volume", "Type", "Size", "Date", "Notes", ""] {
-                ui.label(RichText::new(h).strong());
+                ui.label(RichText::new(h).bold());
             }
             ui.end_row();
             for c in &list {
@@ -126,10 +127,10 @@ pub fn content(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &mut PveDataCac
     let mut close = false;
     if let Some((volid, notes, prot)) = s.edit.as_mut() {
         ui.group(|ui| {
-            ui.label(RichText::new(volid.as_str()).strong());
+            ui.label(RichText::new(volid.as_str()).bold());
             ui.add(egui::TextEdit::multiline(notes).desired_rows(2).desired_width(f32::INFINITY).hint_text("notes"));
             ui.horizontal(|ui| {
-                ui.checkbox(prot, "Protected (not pruned, not deletable)");
+                crate::ui::theme::checkbox(ui, prot, "Protected (not pruned, not deletable)");
                 if ui.button("Save").clicked() {
                     out.push(XenCommand::PveCall(pn::set_volume_attrs(&node, &storage, volid, notes, *prot)));
                     close = true;
@@ -147,7 +148,7 @@ pub fn content(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &mut PveDataCac
     let content_types: Vec<&str> = def.content.split(',').collect();
     if content_types.contains(&"backup") {
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Prune backups").strong());
+            ui.label(RichText::new("Prune backups").bold());
             ui.add(egui::TextEdit::singleline(&mut s.prune_vmid).desired_width(60.0).hint_text("all VMIDs"));
             if ui.button("Simulate").on_hover_text("Shows what the storage retention keeps and removes").clicked() {
                 s.show_prune = true;
@@ -185,7 +186,7 @@ pub fn content(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &mut PveDataCac
             s.upload_content = up_types[0].to_string();
         }
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Upload from this PC").strong());
+            ui.label(RichText::new("Upload from this PC").bold());
             for t in &up_types {
                 ui.radio_value(&mut s.upload_content, t.to_string(), if *t == "iso" { "ISO" } else { "CT template" });
             }
@@ -239,7 +240,7 @@ pub fn definitions(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &PveDataCac
     ScrollArea::vertical().id_salt("stdefs").max_height(240.0).show(ui, |ui| {
         egui::Grid::new("pve_stdefs").num_columns(7).striped(true).spacing([12.0, 3.0]).show(ui, |ui| {
             for h in ["ID", "Type", "Content", "Target", "Shared", "Nodes", ""] {
-                ui.label(RichText::new(h).strong());
+                ui.label(RichText::new(h).bold());
             }
             ui.end_row();
             for s in &list {
@@ -271,7 +272,7 @@ pub fn definitions(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &PveDataCac
         n.kind = "nfs".into();
         n.content = vec!["images".into(), "iso".into(), "backup".into()];
     }
-    ui.label(RichText::new("New storage").strong());
+    ui.label(RichText::new("New storage").bold());
     ui.horizontal(|ui| {
         for (k, l) in [("dir", "Directory"), ("nfs", "NFS"), ("cifs", "SMB/CIFS"), ("pbs", "Proxmox Backup Server")] {
             ui.radio_value(&mut n.kind, k.to_string(), l);
@@ -319,7 +320,7 @@ pub fn definitions(ui: &mut egui::Ui, d: &mut PveAdminDialog, cache: &PveDataCac
             ui.horizontal_wrapped(|ui| {
                 for c in ["images", "rootdir", "iso", "vztmpl", "backup", "snippets"] {
                     let mut on = n.content.iter().any(|x| x == c);
-                    if ui.checkbox(&mut on, c).changed() {
+                    if crate::ui::theme::checkbox(ui, &mut on, c).changed() {
                         if on {
                             n.content.push(c.to_string());
                         } else {

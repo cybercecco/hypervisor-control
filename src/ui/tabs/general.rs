@@ -1,4 +1,5 @@
-use egui::{Color32, RichText, Rounding, ScrollArea, Stroke, Ui};
+use crate::ui::theme::Bold as _;
+use egui::{Color32, RichText, ScrollArea, Stroke, Ui};
 use crate::model::{ClusterState, SelectedItem, VmPowerState};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -50,68 +51,70 @@ pub fn render_general_tab(ui: &mut Ui, state: &ClusterState, selected: &Selected
                 );
 
                 render_section_title(ui, "Pool Properties & Configuration", None, &mut action);
-                egui::Grid::new("pool_general_grid")
-                    .num_columns(2)
-                    .spacing([24.0, 8.0])
-                    .striped(true)
-                    .show(ui, |ui| {
-                        prop_row(ui, "Pool UUID:", &state.pool.uuid);
-                        tags_row(ui, &pool_item, &state.pool.tags, !state.is_proxmox(), &mut action);
-                        let master_name = state.hosts.iter().find(|h| h.is_master).map(|h| h.name_label.as_str()).unwrap_or("Unknown");
-                        prop_row(ui, "Master Host Coordinator:", master_name);
-                        prop_row(ui, "Connected Hypervisor Hosts:", &format!("{} hosts", state.hosts.len()));
-                        let guests: Vec<_> = state.vms.iter().filter(|v| !v.is_template).collect();
-                        let running = guests.iter().filter(|v| v.power_state == VmPowerState::Running).count();
-                        let containers = guests.iter().filter(|v| v.is_container()).count();
-                        let total = if containers > 0 {
-                            format!("{} total ({} running, {} containers)", guests.len(), running, containers)
-                        } else {
-                            format!("{} total ({} running)", guests.len(), running)
-                        };
-                        prop_row(ui, "Managed Virtual Machines:", &total);
-                        let in_remote = guests.iter().filter(|v| remotes.iter().any(|r| r.vm_uuid == state.vm_key(v))).count();
-                        ui.label(RichText::new("Remote:").strong().size(12.0).color(crate::ui::theme::rgb(50, 60, 75)));
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(format!("{} of {} VMs in the Remote tab", in_remote, guests.len())).size(12.0).color(crate::ui::theme::rgb(20, 25, 35)));
-                            ui.add_space(8.0);
-                            let btn = ui
-                                .add_enabled(in_remote < guests.len(), egui::Button::new(RichText::new("🔗 Add all VMs to Remote").size(11.0)))
-                                .on_hover_text("Add every VM of this pool not yet in the Remote tab (RDP for Windows, SSH otherwise), under the pool name; VMs without an IP from the guest tools are skipped");
-                            if btn.clicked() {
-                                action = GeneralAction::AddAllToRemote;
+                crate::ui::theme::card(ui, |ui| {
+                    egui::Grid::new("pool_general_grid")
+                        .num_columns(2)
+                        .spacing([24.0, 8.0])
+                        .striped(true)
+                        .show(ui, |ui| {
+                            prop_row(ui, "Pool UUID:", &state.pool.uuid);
+                            tags_row(ui, &pool_item, &state.pool.tags, !state.is_proxmox(), &mut action);
+                            let master_name = state.hosts.iter().find(|h| h.is_master).map(|h| h.name_label.as_str()).unwrap_or("Unknown");
+                            prop_row(ui, "Master Host Coordinator:", master_name);
+                            prop_row(ui, "Connected Hypervisor Hosts:", &format!("{} hosts", state.hosts.len()));
+                            let guests: Vec<_> = state.vms.iter().filter(|v| !v.is_template).collect();
+                            let running = guests.iter().filter(|v| v.power_state == VmPowerState::Running).count();
+                            let containers = guests.iter().filter(|v| v.is_container()).count();
+                            let total = if containers > 0 {
+                                format!("{} total ({} running, {} containers)", guests.len(), running, containers)
+                            } else {
+                                format!("{} total ({} running)", guests.len(), running)
+                            };
+                            prop_row(ui, "Managed Virtual Machines:", &total);
+                            let in_remote = guests.iter().filter(|v| remotes.iter().any(|r| r.vm_uuid == state.vm_key(v))).count();
+                            ui.label(RichText::new("Remote:").bold().size(12.0).color(crate::ui::theme::rgb(50, 60, 75)));
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(format!("{} of {} VMs in the Remote tab", in_remote, guests.len())).size(12.0).color(crate::ui::theme::rgb(20, 25, 35)));
+                                ui.add_space(8.0);
+                                let btn = ui
+                                    .add_enabled(in_remote < guests.len(), egui::Button::new(RichText::new("🔗 Add all VMs to Remote").size(11.0)))
+                                    .on_hover_text("Add every VM of this pool not yet in the Remote tab (RDP for Windows, SSH otherwise), under the pool name; VMs without an IP from the guest tools are skipped");
+                                if btn.clicked() {
+                                    action = GeneralAction::AddAllToRemote;
+                                }
+                            });
+                            ui.end_row();
+                            if !state.is_proxmox() {
+                                let default_sr = state.srs.iter().find(|s| s.opaque_ref == state.pool.default_sr_ref).map(|s| s.name_label.as_str()).unwrap_or("Not set");
+                                prop_row(ui, "Default Storage Repository:", default_sr);
                             }
+                            let ha = if state.is_proxmox() {
+                                let q = state.pve.ha_status.iter().find(|l| l.kind == "quorum").map(|l| l.status.clone());
+                                let n = state.pve.ha.len();
+                                match (n, q) {
+                                    (0, _) => "No guest managed by the HA manager".to_string(),
+                                    (n, Some(q)) => format!("{} guest(s) managed — quorum {}", n, q),
+                                    (n, None) => format!("{} guest(s) managed", n),
+                                }
+                            } else if state.pool.ha_enabled {
+                                let protected = state.vms.iter().filter(|v| v.ha_restart_priority == "restart").count();
+                                format!(
+                                    "Enabled — tolerates {} host failure(s), {} VM(s) protected{}",
+                                    state.pool.ha_host_failures_to_tolerate,
+                                    protected,
+                                    if state.pool.ha_overcommitted { " — OVERCOMMITTED" } else { "" }
+                                )
+                            } else {
+                                "Disabled".to_string()
+                            };
+                            if ha_row(ui, "High Availability (HA):", &ha) {
+                                action = GeneralAction::OpenHa;
+                            }
+                            let total_ram_gb: f64 = state.hosts.iter().map(|h| h.memory_total_bytes).sum::<u64>() as f64 / (1024.0 * 1024.0 * 1024.0);
+                            let free_ram_gb: f64 = state.hosts.iter().map(|h| h.memory_free_bytes).sum::<u64>() as f64 / (1024.0 * 1024.0 * 1024.0);
+                            prop_row(ui, "Aggregate Physical Memory:", &format!("{:.1} GB Total ({:.1} GB Free)", total_ram_gb, free_ram_gb));
                         });
-                        ui.end_row();
-                        if !state.is_proxmox() {
-                            let default_sr = state.srs.iter().find(|s| s.opaque_ref == state.pool.default_sr_ref).map(|s| s.name_label.as_str()).unwrap_or("Not set");
-                            prop_row(ui, "Default Storage Repository:", default_sr);
-                        }
-                        let ha = if state.is_proxmox() {
-                            let q = state.pve.ha_status.iter().find(|l| l.kind == "quorum").map(|l| l.status.clone());
-                            let n = state.pve.ha.len();
-                            match (n, q) {
-                                (0, _) => "No guest managed by the HA manager".to_string(),
-                                (n, Some(q)) => format!("{} guest(s) managed — quorum {}", n, q),
-                                (n, None) => format!("{} guest(s) managed", n),
-                            }
-                        } else if state.pool.ha_enabled {
-                            let protected = state.vms.iter().filter(|v| v.ha_restart_priority == "restart").count();
-                            format!(
-                                "Enabled — tolerates {} host failure(s), {} VM(s) protected{}",
-                                state.pool.ha_host_failures_to_tolerate,
-                                protected,
-                                if state.pool.ha_overcommitted { " — OVERCOMMITTED" } else { "" }
-                            )
-                        } else {
-                            "Disabled".to_string()
-                        };
-                        if ha_row(ui, "High Availability (HA):", &ha) {
-                            action = GeneralAction::OpenHa;
-                        }
-                        let total_ram_gb: f64 = state.hosts.iter().map(|h| h.memory_total_bytes).sum::<u64>() as f64 / (1024.0 * 1024.0 * 1024.0);
-                        let free_ram_gb: f64 = state.hosts.iter().map(|h| h.memory_free_bytes).sum::<u64>() as f64 / (1024.0 * 1024.0 * 1024.0);
-                        prop_row(ui, "Aggregate Physical Memory:", &format!("{:.1} GB Total ({:.1} GB Free)", total_ram_gb, free_ram_gb));
-                    });
+                });
             }
             SelectedItem::Host(host_ref) => {
                 if let Some(host) = state.hosts.iter().find(|h| &h.opaque_ref == host_ref) {
@@ -129,22 +132,24 @@ pub fn render_general_tab(ui: &mut Ui, state: &ClusterState, selected: &Selected
                     );
 
                     render_section_title(ui, "Hypervisor & Hardware Specifications", None, &mut action);
-                    egui::Grid::new("host_general_grid")
-                        .num_columns(2)
-                        .spacing([24.0, 8.0])
-                        .striped(true)
-                        .show(ui, |ui| {
-                            prop_row(ui, "Host UUID:", &host.uuid);
-                            tags_row(ui, &host_item, &host.tags, !state.is_proxmox(), &mut action);
-                            prop_row(ui, "IP Address / Management:", &host.address);
-                            prop_row(ui, "Software Version:", &host.version);
-                            prop_row(ui, "CPU Model & Topology:", &format!("{} ({} logical cores)", host.cpu_model, host.cpu_count));
-                            let total_gb = host.memory_total_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
-                            let free_gb = host.memory_free_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
-                            prop_row(ui, "Physical Memory (RAM):", &format!("{:.1} GB Total ({:.1} GB Free)", total_gb, free_gb));
-                            prop_row(ui, "Host Status:", if host.enabled { "Enabled / Online" } else { "Maintenance Mode" });
-                            prop_row(ui, "Virtualization Acceleration:", "Intel VT-x / AMD-V Active, Nested Virtualization Enabled");
-                        });
+                    crate::ui::theme::card(ui, |ui| {
+                        egui::Grid::new("host_general_grid")
+                            .num_columns(2)
+                            .spacing([24.0, 8.0])
+                            .striped(true)
+                            .show(ui, |ui| {
+                                prop_row(ui, "Host UUID:", &host.uuid);
+                                tags_row(ui, &host_item, &host.tags, !state.is_proxmox(), &mut action);
+                                prop_row(ui, "IP Address / Management:", &host.address);
+                                prop_row(ui, "Software Version:", &host.version);
+                                prop_row(ui, "CPU Model & Topology:", &format!("{} ({} logical cores)", host.cpu_model, host.cpu_count));
+                                let total_gb = host.memory_total_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
+                                let free_gb = host.memory_free_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
+                                prop_row(ui, "Physical Memory (RAM):", &format!("{:.1} GB Total ({:.1} GB Free)", total_gb, free_gb));
+                                prop_row(ui, "Host Status:", if host.enabled { "Enabled / Online" } else { "Maintenance Mode" });
+                                prop_row(ui, "Virtualization Acceleration:", "Intel VT-x / AMD-V Active, Nested Virtualization Enabled");
+                            });
+                    });
                 }
             }
             SelectedItem::Vm(vm_ref) => {
@@ -172,128 +177,130 @@ pub fn render_general_tab(ui: &mut Ui, state: &ClusterState, selected: &Selected
                     );
 
                     render_section_title(ui, "General Properties", None, &mut action);
-                    egui::Grid::new("vm_general_grid")
-                        .num_columns(2)
-                        .spacing([24.0, 8.0])
-                        .striped(true)
-                        .show(ui, |ui| {
-                            prop_row(ui, "VM UUID:", &vm.uuid);
-                            tags_row(ui, &vm_item, &vm.tags, true, &mut action);
-                            let host_name = state.hosts.iter().find(|h| h.opaque_ref == vm.host_ref).map(|h| h.name_label.as_str()).unwrap_or("unknown host");
-                            prop_row(ui, "Assigned Home Server:", host_name);
-                            prop_row(ui, "Operating System:", &vm.os_name);
-                            prop_row(ui, "IP Address:", &vm.ip_address);
-                            if let Some(why) = no_address_reason(vm, state.is_proxmox()) {
-                                ui.label("");
-                                ui.add(egui::Label::new(RichText::new(why).size(11.5).color(crate::ui::theme::rgb(190, 110, 0))).wrap());
-                                ui.end_row();
-                            }
+                    crate::ui::theme::card(ui, |ui| {
+                        egui::Grid::new("vm_general_grid")
+                            .num_columns(2)
+                            .spacing([24.0, 8.0])
+                            .striped(true)
+                            .show(ui, |ui| {
+                                prop_row(ui, "VM UUID:", &vm.uuid);
+                                tags_row(ui, &vm_item, &vm.tags, true, &mut action);
+                                let host_name = state.hosts.iter().find(|h| h.opaque_ref == vm.host_ref).map(|h| h.name_label.as_str()).unwrap_or("unknown host");
+                                prop_row(ui, "Assigned Home Server:", host_name);
+                                prop_row(ui, "Operating System:", &vm.os_name);
+                                prop_row(ui, "IP Address:", &vm.ip_address);
+                                if let Some(why) = no_address_reason(vm, state.is_proxmox()) {
+                                    ui.label("");
+                                    ui.add(egui::Label::new(RichText::new(why).size(11.5).color(crate::ui::theme::rgb(190, 110, 0))).wrap());
+                                    ui.end_row();
+                                }
 
-                            if !vm.is_container() && !vm.is_template {
-                                use crate::model::GuestAgent as A;
-                                let name = if state.is_proxmox() { "QEMU guest agent" } else { "Guest tools" };
-                                let (green, amber, gray) = (crate::ui::theme::rgb(20, 140, 60), crate::ui::theme::rgb(190, 110, 0), crate::ui::theme::rgb(110, 120, 135));
-                                use crate::ui::dialogs::guest_agent::{just_started, problem, Problem};
-                                let problem = problem(vm, state.is_proxmox());
-                                let (text, color) = match (&problem, &vm.agent) {
-                                    (Some(Problem::Absent(t) | Problem::Outdated(t)), _) => (t.clone(), amber),
-                                    (None, A::Running(v)) if v.is_empty() => (format!("{} running", name), green),
-                                    (None, A::Running(v)) => (format!("{} running (version {})", name, v), green),
-                                    _ if vm.power_state != VmPowerState::Running => ("Known when the VM is running".to_string(), gray),
-                                    (None, A::Missing) if just_started(vm) => ("VM just started: waiting for the agent".to_string(), gray),
-                                    _ => ("Not checked yet".to_string(), gray),
-                                };
-                                ui.label(RichText::new("Guest Agent:").strong().size(12.0).color(crate::ui::theme::rgb(50, 60, 75)));
-                                ui.horizontal(|ui| {
-                                    ui.label(RichText::new(text).size(12.0).color(color));
-                                    if matches!(problem, Some(Problem::Outdated(_))) {
-                                        ui.add_space(8.0);
-                                        if ui.button(RichText::new("Update...").size(11.0)).on_hover_text("Update it with the login this VM has in the Remote tab").clicked() {
-                                            action = GeneralAction::InstallAgent { vm_ref: vm.opaque_ref.clone() };
-                                        }
-                                    }
-                                    if matches!(problem, Some(Problem::Absent(_))) {
-                                        ui.add_space(8.0);
-                                        if ui.button(RichText::new("Install...").size(11.0)).on_hover_text("Install it with the login this VM has in the Remote tab").clicked() {
-                                            action = GeneralAction::InstallAgent { vm_ref: vm.opaque_ref.clone() };
-                                        }
-                                    }
-                                });
-                                ui.end_row();
-                            }
-
-                            // Remote tab: where this VM is, or a button to add it
-                            if !vm.is_template {
-                                ui.label(RichText::new("Remote:").strong().size(12.0).color(crate::ui::theme::rgb(50, 60, 75)));
-                                ui.horizontal(|ui| {
-                                    match remotes.iter().find(|r| r.vm_uuid == state.vm_key(vm)) {
-                                        Some(r) => {
-                                            ui.label(RichText::new(format!("{}  ({})", r.path_label(), r.protocol.label())).size(12.0).color(crate::ui::theme::rgb(20, 25, 35)));
+                                if !vm.is_container() && !vm.is_template {
+                                    use crate::model::GuestAgent as A;
+                                    let name = if state.is_proxmox() { "QEMU guest agent" } else { "Guest tools" };
+                                    let (green, amber, gray) = (crate::ui::theme::rgb(20, 140, 60), crate::ui::theme::rgb(190, 110, 0), crate::ui::theme::rgb(110, 120, 135));
+                                    use crate::ui::dialogs::guest_agent::{just_started, problem, Problem};
+                                    let problem = problem(vm, state.is_proxmox());
+                                    let (text, color) = match (&problem, &vm.agent) {
+                                        (Some(Problem::Absent(t) | Problem::Outdated(t)), _) => (t.clone(), amber),
+                                        (None, A::Running(v)) if v.is_empty() => (format!("{} running", name), green),
+                                        (None, A::Running(v)) => (format!("{} running (version {})", name, v), green),
+                                        _ if vm.power_state != VmPowerState::Running => ("Known when the VM is running".to_string(), gray),
+                                        (None, A::Missing) if just_started(vm) => ("VM just started: waiting for the agent".to_string(), gray),
+                                        _ => ("Not checked yet".to_string(), gray),
+                                    };
+                                    ui.label(RichText::new("Guest Agent:").bold().size(12.0).color(crate::ui::theme::rgb(50, 60, 75)));
+                                    ui.horizontal(|ui| {
+                                        ui.label(RichText::new(text).size(12.0).color(color));
+                                        if matches!(problem, Some(Problem::Outdated(_))) {
                                             ui.add_space(8.0);
-                                            if ui.button(RichText::new("🖧 Open in Remote").size(11.0)).clicked() {
-                                                action = GeneralAction::OpenInRemote { remote_id: r.id.clone() };
+                                            if ui.button(RichText::new("Update...").size(11.0)).on_hover_text("Update it with the login this VM has in the Remote tab").clicked() {
+                                                action = GeneralAction::InstallAgent { vm_ref: vm.opaque_ref.clone() };
                                             }
                                         }
-                                        None => {
-                                            let btn = ui.button(RichText::new("🔗 Add to Remote").size(11.0)).on_hover_text(
-                                                "Add this VM to the Remote tab (RDP for Windows, SSH otherwise), in the folder you choose",
-                                            );
-                                            if btn.clicked() {
-                                                action = GeneralAction::AddToRemote { vm_ref: vm.opaque_ref.clone() };
+                                        if matches!(problem, Some(Problem::Absent(_))) {
+                                            ui.add_space(8.0);
+                                            if ui.button(RichText::new("Install...").size(11.0)).on_hover_text("Install it with the login this VM has in the Remote tab").clicked() {
+                                                action = GeneralAction::InstallAgent { vm_ref: vm.opaque_ref.clone() };
                                             }
                                         }
+                                    });
+                                    ui.end_row();
+                                }
+
+                                // Remote tab: where this VM is, or a button to add it
+                                if !vm.is_template {
+                                    ui.label(RichText::new("Remote:").bold().size(12.0).color(crate::ui::theme::rgb(50, 60, 75)));
+                                    ui.horizontal(|ui| {
+                                        match remotes.iter().find(|r| r.vm_uuid == state.vm_key(vm)) {
+                                            Some(r) => {
+                                                ui.label(RichText::new(format!("{}  ({})", r.path_label(), r.protocol.label())).size(12.0).color(crate::ui::theme::rgb(20, 25, 35)));
+                                                ui.add_space(8.0);
+                                                if ui.button(RichText::new("🖧 Open in Remote").size(11.0)).clicked() {
+                                                    action = GeneralAction::OpenInRemote { remote_id: r.id.clone() };
+                                                }
+                                            }
+                                            None => {
+                                                let btn = ui.button(RichText::new("🔗 Add to Remote").size(11.0)).on_hover_text(
+                                                    "Add this VM to the Remote tab (RDP for Windows, SSH otherwise), in the folder you choose",
+                                                );
+                                                if btn.clicked() {
+                                                    action = GeneralAction::AddToRemote { vm_ref: vm.opaque_ref.clone() };
+                                                }
+                                            }
+                                        }
+                                    });
+                                    ui.end_row();
+                                }
+
+                                // vCPU row with inline edit button
+                                ui.label(RichText::new("vCPU Count:").bold().size(12.0).color(crate::ui::theme::rgb(50, 60, 75)));
+                                ui.horizontal(|ui| {
+                                    ui.label(RichText::new(format!("{} vCPUs", vm.vcpus)).bold().size(12.0).color(crate::ui::theme::rgb(20, 25, 35)));
+                                    ui.add_space(8.0);
+                                    let edit_btn = egui::Button::new(RichText::new("✏ Modify vCPUs...").size(11.0).color(crate::ui::theme::rgb(0, 102, 204)))
+                                        .fill(crate::ui::theme::rgb(240, 245, 255))
+                                        .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(180, 210, 245)))
+                                        .rounding(crate::ui::theme::radius(2.0));
+                                    if ui.add(edit_btn).clicked() {
+                                        action = GeneralAction::OpenProperties { target: vm_item.clone(), category: "CPU" };
                                     }
                                 });
                                 ui.end_row();
-                            }
 
-                            // vCPU row with inline edit button
-                            ui.label(RichText::new("vCPU Count:").strong().size(12.0).color(crate::ui::theme::rgb(50, 60, 75)));
-                            ui.horizontal(|ui| {
-                                ui.label(RichText::new(format!("{} vCPUs", vm.vcpus)).strong().size(12.0).color(crate::ui::theme::rgb(20, 25, 35)));
-                                ui.add_space(8.0);
-                                let edit_btn = egui::Button::new(RichText::new("✏ Modify vCPUs...").size(11.0).color(crate::ui::theme::rgb(0, 102, 204)))
-                                    .fill(crate::ui::theme::rgb(240, 245, 255))
-                                    .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(180, 210, 245)))
-                                    .rounding(Rounding::same(2.0));
-                                if ui.add(edit_btn).clicked() {
-                                    action = GeneralAction::OpenProperties { target: vm_item.clone(), category: "CPU" };
+                                let ram_gb = vm.memory_actual_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
+                                prop_row(ui, "Assigned Memory:", &format!("{:.1} GB ({:.0} MB)", ram_gb, ram_gb * 1024.0));
+                                let disk_gb = vm.disk_size_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
+                                prop_row(ui, "Virtual Disk Size:", &format!("{:.1} GB", disk_gb));
+                                prop_row(ui, "Guest Uptime:", &format!("{}h {}m", vm.uptime_seconds / 3600, (vm.uptime_seconds % 3600) / 60));
+                                if !state.is_proxmox() && !vm.is_template {
+                                    let ha = if !state.pool.ha_enabled {
+                                        format!("{} (pool HA disabled)", crate::ui::dialogs::ha::priority_label(&vm.ha_restart_priority))
+                                    } else {
+                                        format!("{} — start order {}, delay {} s", crate::ui::dialogs::ha::priority_label(&vm.ha_restart_priority), vm.ha_order, vm.ha_start_delay)
+                                    };
+                                    if ha_row(ui, "High Availability (HA):", &ha) {
+                                        action = GeneralAction::OpenHa;
+                                    }
+                                }
+                                if let Some((kind, vmid)) = crate::pve::map::parse_vm_ref(&vm.opaque_ref) {
+                                    let ha = state
+                                        .pve
+                                        .ha_for(kind, vmid)
+                                        .map(|h| format!("{}{}", h.state, if h.group.is_empty() { String::new() } else { format!(" (group {})", h.group) }))
+                                        .unwrap_or_else(|| "not managed".into());
+                                    if ha_row(ui, "High Availability (HA):", &ha) {
+                                        action = GeneralAction::OpenHa;
+                                    }
+                                    let last = state
+                                        .pve
+                                        .last_backup_of(vmid)
+                                        .map(|r| format!("{} — {}", crate::pve::map::fmt_unix(r.starttime), if r.running { "running".into() } else { r.status.clone() }))
+                                        .unwrap_or_else(|| "no recent backup task".into());
+                                    prop_row(ui, "Last backup:", &last);
                                 }
                             });
-                            ui.end_row();
-
-                            let ram_gb = vm.memory_actual_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
-                            prop_row(ui, "Assigned Memory:", &format!("{:.1} GB ({:.0} MB)", ram_gb, ram_gb * 1024.0));
-                            let disk_gb = vm.disk_size_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
-                            prop_row(ui, "Virtual Disk Size:", &format!("{:.1} GB", disk_gb));
-                            prop_row(ui, "Guest Uptime:", &format!("{}h {}m", vm.uptime_seconds / 3600, (vm.uptime_seconds % 3600) / 60));
-                            if !state.is_proxmox() && !vm.is_template {
-                                let ha = if !state.pool.ha_enabled {
-                                    format!("{} (pool HA disabled)", crate::ui::dialogs::ha::priority_label(&vm.ha_restart_priority))
-                                } else {
-                                    format!("{} — start order {}, delay {} s", crate::ui::dialogs::ha::priority_label(&vm.ha_restart_priority), vm.ha_order, vm.ha_start_delay)
-                                };
-                                if ha_row(ui, "High Availability (HA):", &ha) {
-                                    action = GeneralAction::OpenHa;
-                                }
-                            }
-                            if let Some((kind, vmid)) = crate::pve::map::parse_vm_ref(&vm.opaque_ref) {
-                                let ha = state
-                                    .pve
-                                    .ha_for(kind, vmid)
-                                    .map(|h| format!("{}{}", h.state, if h.group.is_empty() { String::new() } else { format!(" (group {})", h.group) }))
-                                    .unwrap_or_else(|| "not managed".into());
-                                if ha_row(ui, "High Availability (HA):", &ha) {
-                                    action = GeneralAction::OpenHa;
-                                }
-                                let last = state
-                                    .pve
-                                    .last_backup_of(vmid)
-                                    .map(|r| format!("{} — {}", crate::pve::map::fmt_unix(r.starttime), if r.running { "running".into() } else { r.status.clone() }))
-                                    .unwrap_or_else(|| "no recent backup task".into());
-                                prop_row(ui, "Last backup:", &last);
-                            }
-                        });
+                    });
 
                 }
             }
@@ -312,19 +319,21 @@ pub fn render_general_tab(ui: &mut Ui, state: &ClusterState, selected: &Selected
                     );
 
                     render_section_title(ui, "Storage Repository Details", None, &mut action);
-                    egui::Grid::new("sr_general_grid")
-                        .num_columns(2)
-                        .spacing([24.0, 8.0])
-                        .striped(true)
-                        .show(ui, |ui| {
-                            prop_row(ui, "Repository UUID:", &sr.uuid);
-                            tags_row(ui, &sr_item, &sr.tags, !state.is_proxmox(), &mut action);
-                            prop_row(ui, "Storage Type:", &sr.sr_type);
-                            let used_gb = sr.physical_utilisation_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
-                            let total_gb = sr.physical_size_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
-                            prop_row(ui, "Capacity Utilization:", &format!("{:.1} GB used of {:.1} GB ({:.1}%)", used_gb, total_gb, (used_gb / total_gb.max(1.0)) * 100.0));
-                            prop_row(ui, "Shared Pool Storage:", if sr.shared { "Yes (Multi-host accessible)" } else { "No (Local to host)" });
-                        });
+                    crate::ui::theme::card(ui, |ui| {
+                        egui::Grid::new("sr_general_grid")
+                            .num_columns(2)
+                            .spacing([24.0, 8.0])
+                            .striped(true)
+                            .show(ui, |ui| {
+                                prop_row(ui, "Repository UUID:", &sr.uuid);
+                                tags_row(ui, &sr_item, &sr.tags, !state.is_proxmox(), &mut action);
+                                prop_row(ui, "Storage Type:", &sr.sr_type);
+                                let used_gb = sr.physical_utilisation_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
+                                let total_gb = sr.physical_size_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
+                                prop_row(ui, "Capacity Utilization:", &format!("{:.1} GB used of {:.1} GB ({:.1}%)", used_gb, total_gb, (used_gb / total_gb.max(1.0)) * 100.0));
+                                prop_row(ui, "Shared Pool Storage:", if sr.shared { "Yes (Multi-host accessible)" } else { "No (Local to host)" });
+                            });
+                    });
                 }
             }
             SelectedItem::Network(net_ref) => {
@@ -342,16 +351,18 @@ pub fn render_general_tab(ui: &mut Ui, state: &ClusterState, selected: &Selected
                     );
 
                     render_section_title(ui, "Network Configuration", None, &mut action);
-                    egui::Grid::new("net_general_grid")
-                        .num_columns(2)
-                        .spacing([24.0, 8.0])
-                        .striped(true)
-                        .show(ui, |ui| {
-                            prop_row(ui, "Network UUID:", &net.uuid);
-                            tags_row(ui, &net_item, &net.tags, !state.is_proxmox(), &mut action);
-                            prop_row(ui, "Bridge Interface:", &net.bridge);
-                            prop_row(ui, "MTU Frame Size:", &format!("{} bytes", net.mtu));
-                        });
+                    crate::ui::theme::card(ui, |ui| {
+                        egui::Grid::new("net_general_grid")
+                            .num_columns(2)
+                            .spacing([24.0, 8.0])
+                            .striped(true)
+                            .show(ui, |ui| {
+                                prop_row(ui, "Network UUID:", &net.uuid);
+                                tags_row(ui, &net_item, &net.tags, !state.is_proxmox(), &mut action);
+                                prop_row(ui, "Bridge Interface:", &net.bridge);
+                                prop_row(ui, "MTU Frame Size:", &format!("{} bytes", net.mtu));
+                            });
+                    });
                 }
             }
         }
@@ -375,15 +386,9 @@ fn render_header_card_with_color(
         ui.add_space(4.0);
         ui.vertical(|ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new(title).strong().size(18.0).color(crate::ui::theme::rgb(20, 30, 45)));
+                ui.label(RichText::new(title).bold().size(18.0).color(crate::ui::theme::rgb(20, 30, 45)));
                 ui.add_space(8.0);
-                ui.label(
-                    RichText::new(format!(" {} ", badge_text))
-                        .size(11.0)
-                        .strong()
-                        .color(crate::ui::theme::map(Color32::WHITE))
-                        .background_color(badge_color),
-                );
+                crate::ui::theme::badge(ui, badge_text, badge_color);
             });
             if !desc.is_empty() {
                 ui.label(RichText::new(desc).size(12.0).color(crate::ui::theme::rgb(90, 100, 115)));
@@ -393,11 +398,11 @@ fn render_header_card_with_color(
         // Top-right Properties button (as in XCP-ng Center and picture-5.png)
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let prop_btn = egui::Button::new(
-                RichText::new("⚙ Properties...").strong().color(crate::ui::theme::rgb(20, 30, 45)),
+                RichText::new("⚙ Properties...").bold().color(crate::ui::theme::rgb(20, 30, 45)),
             )
             .fill(crate::ui::theme::rgb(238, 243, 250))
             .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(175, 195, 220)))
-            .rounding(Rounding::same(3.0));
+            .rounding(crate::ui::theme::radius(3.0));
 
             if ui.add_sized([115.0, 26.0], prop_btn).on_hover_text("Open properties dialog to modify CPU, memory, name, description and settings").clicked() {
                 *action = GeneralAction::OpenProperties { target: selected.clone(), category: "General" };
@@ -418,7 +423,7 @@ fn render_section_title(
         let (rect, _) = ui.allocate_exact_size(egui::vec2(4.0, 16.0), egui::Sense::hover());
         ui.painter().rect_filled(rect, 1.0, crate::ui::theme::rgb(0, 120, 215));
         ui.add_space(4.0);
-        ui.label(RichText::new(title).strong().size(13.5).color(crate::ui::theme::rgb(30, 45, 65)));
+        ui.label(RichText::new(title).bold().size(13.5).color(crate::ui::theme::rgb(30, 45, 65)));
 
         if let Some((btn_label, item, cat)) = action_btn {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -434,14 +439,14 @@ fn render_section_title(
 }
 
 fn prop_row(ui: &mut Ui, label: &str, val: &str) {
-    ui.label(RichText::new(label).strong().size(12.0).color(crate::ui::theme::rgb(50, 60, 75)));
+    ui.label(RichText::new(label).bold().size(12.0).color(crate::ui::theme::rgb(50, 60, 75)));
     ui.label(RichText::new(val).size(12.0).color(crate::ui::theme::rgb(20, 25, 35)));
     ui.end_row();
 }
 
 /// Property row with a "Configure HA..." button; true when it is clicked.
 fn ha_row(ui: &mut Ui, label: &str, val: &str) -> bool {
-    ui.label(RichText::new(label).strong().size(12.0).color(crate::ui::theme::rgb(50, 60, 75)));
+    ui.label(RichText::new(label).bold().size(12.0).color(crate::ui::theme::rgb(50, 60, 75)));
     let clicked = ui
         .horizontal(|ui| {
             ui.label(RichText::new(val).size(12.0).color(crate::ui::theme::rgb(20, 25, 35)));
@@ -455,7 +460,7 @@ fn ha_row(ui: &mut Ui, label: &str, val: &str) -> bool {
 /// "Tags:" grid row: one chip per tag (✖ removes it) and a field to add one.
 /// Not `editable` (Proxmox objects other than guests): the tags, or "—".
 fn tags_row(ui: &mut Ui, item: &SelectedItem, tags: &[String], editable: bool, action: &mut GeneralAction) {
-    ui.label(RichText::new("Tags:").strong().size(12.0).color(crate::ui::theme::rgb(50, 60, 75)));
+    ui.label(RichText::new("Tags:").bold().size(12.0).color(crate::ui::theme::rgb(50, 60, 75)));
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         if tags.is_empty() && !editable {

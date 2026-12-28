@@ -2,6 +2,7 @@
 //! with the login the VM has in the Remote tab: over SSH on Linux, over WinRM on Windows
 //! (see `win_agent`), after a snapshot. Windows VMs are never restarted from here.
 
+use crate::ui::theme::Bold as _;
 use std::sync::{Arc, Mutex};
 
 use egui::{Color32, RichText};
@@ -650,7 +651,7 @@ fn windows_notes(ui: &mut egui::Ui, o: &mut Open, latest: &Latest) {
         ui.label("The guest agent option of the VM is turned on too: it works after the VM is shut down and started again.");
     }
     ui.add_space(4.0);
-    ui.checkbox(&mut o.take_snapshot, "Take a snapshot of the disks first").on_hover_text("The only way back if Windows does not start with the new drivers. Delete it when all is well");
+    crate::ui::theme::checkbox(ui, &mut o.take_snapshot, "Take a snapshot of the disks first").on_hover_text("The only way back if Windows does not start with the new drivers. Delete it when all is well");
 }
 
 /// `state`: the pool of the VM; `remotes`: connections with the login they use (inherited too).
@@ -719,7 +720,7 @@ pub fn render(ctx: &egui::Context, dlg: &mut GuestAgentDialog, state: &ClusterSt
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
             ui.set_max_width(620.0);
-            ui.label(RichText::new(&o.vm.name_label).strong().size(15.0));
+            ui.label(RichText::new(&o.vm.name_label).bold().size(15.0));
             ui.label(RichText::new(&o.vm.os_name).color(gray));
             ui.add_space(6.0);
             if windows && !o.proxmox && o.vm.vendor_device {
@@ -813,7 +814,7 @@ pub fn render(ctx: &egui::Context, dlg: &mut GuestAgentDialog, state: &ClusterSt
                 _ => {}
             }
             if windows && matches!(status, Some(JobState::Done(Err(_)))) && !o.snapshot_done {
-                ui.checkbox(&mut o.take_snapshot, "Take a snapshot of the disks first");
+                crate::ui::theme::checkbox(ui, &mut o.take_snapshot, "Take a snapshot of the disks first");
             }
             ui.add_space(6.0);
             ui.horizontal(|ui| {
@@ -827,7 +828,7 @@ pub fn render(ctx: &egui::Context, dlg: &mut GuestAgentDialog, state: &ClusterSt
                     None if windows && c.password.is_empty() => {
                         ui.colored_label(crate::ui::theme::rgb(200, 40, 40), "The connection has no password: edit it in Remote.");
                     }
-                    None => start = ui.button(RichText::new(if o.update { "Update" } else { "Install" }).strong()).clicked(),
+                    None => start = ui.button(RichText::new(if o.update { "Update" } else { "Install" }).bold()).clicked(),
                     Some(JobState::Done(Err(_))) => {
                         if let Some((key, fingerprint)) = untrusted {
                             if ui.button("Verify fingerprint...").clicked() {

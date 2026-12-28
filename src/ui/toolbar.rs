@@ -1,3 +1,4 @@
+use crate::ui::theme::Bold as _;
 use egui::{Color32, RichText, Rounding, Stroke, Ui};
 use crate::model::{ClusterState, SelectedItem, VmPowerState};
 
@@ -48,17 +49,21 @@ pub fn render_toolbar(
     // Nothing connected: only connecting / adding a server makes sense
     let offline = state.is_offline();
 
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+        if !crate::ui::theme::is_legacy() {
+            ui.spacing_mut().button_padding = egui::vec2(9.0, 4.0);
+        }
 
         // Connection status & primary connection buttons
         if !state.connected {
             let btn_connect = egui::Button::new(
-                RichText::new("⚡ Connect Pool").size(13.0).strong().color(crate::ui::theme::rgb(0, 102, 204)),
+                RichText::new("⚡ Connect Pool").size(13.0).bold().color(crate::ui::theme::rgb(0, 102, 204)),
             )
-            .fill(crate::ui::theme::rgb(230, 242, 255))
-            .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(140, 195, 250)))
-            .rounding(Rounding::same(3.0));
+            .fill(tint(crate::ui::theme::rgb(230, 242, 255), btn_fill()))
+            .stroke(Stroke::new(1.0_f32, tint(crate::ui::theme::rgb(140, 195, 250), btn_stroke())))
+            .rounding(btn_rounding());
 
             if ui.add(btn_connect).on_hover_text("Connect to saved pool using permanent credentials").clicked() {
                 actions.quick_connect = true;
@@ -67,9 +72,9 @@ pub fn render_toolbar(
             let btn_disconnect = egui::Button::new(
                 RichText::new("🔌 Disconnect").size(13.0).color(crate::ui::theme::rgb(180, 50, 50)),
             )
-            .fill(crate::ui::theme::rgb(253, 242, 242))
-            .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(240, 180, 180)))
-            .rounding(Rounding::same(3.0));
+            .fill(tint(crate::ui::theme::rgb(253, 242, 242), btn_fill()))
+            .stroke(Stroke::new(1.0_f32, tint(crate::ui::theme::rgb(240, 180, 180), btn_stroke())))
+            .rounding(btn_rounding());
 
             if ui.add(btn_disconnect).on_hover_text(format!("Disconnect active session ({})", state.connection_address)).clicked() {
                 actions.disconnect = true;
@@ -81,7 +86,7 @@ pub fn render_toolbar(
         )
         .fill(btn_fill())
         .stroke(Stroke::new(1.0_f32, btn_stroke()))
-        .rounding(Rounding::same(3.0));
+        .rounding(btn_rounding());
 
         if ui.add(btn_add_server).on_hover_text("Manage server connection profiles and permanent credentials").clicked() {
             actions.add_server = true;
@@ -96,7 +101,7 @@ pub fn render_toolbar(
         )
         .fill(btn_fill())
         .stroke(Stroke::new(1.0_f32, btn_stroke()))
-        .rounding(Rounding::same(3.0));
+        .rounding(btn_rounding());
 
         if ui.add_enabled(!offline, btn_new_vm).clicked() {
             actions.new_vm = true;
@@ -107,7 +112,7 @@ pub fn render_toolbar(
         )
         .fill(btn_fill())
         .stroke(Stroke::new(1.0_f32, btn_stroke()))
-        .rounding(Rounding::same(3.0));
+        .rounding(btn_rounding());
 
         if ui.add_enabled(!pve && !offline, btn_new_sr).on_disabled_hover_text(if offline { "Disconnected" } else { crate::ui::PVE_NA }).clicked() {
             actions.new_storage = true;
@@ -115,18 +120,16 @@ pub fn render_toolbar(
 
         // Delete / Remove button for selected Pool, Host, VM or SR
         let can_remove = !pve && !offline && matches!(selected, SelectedItem::Pool(_) | SelectedItem::Host(_) | SelectedItem::Vm(_) | SelectedItem::Sr(_));
-        ui.add_enabled_ui(can_remove, |ui| {
-            let btn_remove = egui::Button::new(
-                RichText::new("🗑 Remove").size(13.0).color(if can_remove { crate::ui::theme::rgb(180, 35, 35) } else { disabled_text() }),
-            )
-            .fill(if can_remove { crate::ui::theme::rgb(253, 242, 242) } else { btn_fill() })
-            .stroke(Stroke::new(1.0_f32, if can_remove { crate::ui::theme::rgb(230, 180, 180) } else { btn_stroke() }))
-            .rounding(Rounding::same(3.0));
+        let btn_remove = egui::Button::new(
+            RichText::new("🗑 Remove").size(13.0).color(if can_remove { crate::ui::theme::rgb(180, 35, 35) } else { disabled_text() }),
+        )
+        .fill(if can_remove { tint(crate::ui::theme::rgb(253, 242, 242), btn_fill()) } else { btn_fill() })
+        .stroke(Stroke::new(1.0_f32, if can_remove { tint(crate::ui::theme::rgb(230, 180, 180), btn_stroke()) } else { btn_stroke() }))
+        .rounding(btn_rounding());
 
-            if ui.add(btn_remove).clicked() {
-                actions.remove_selected = true;
-            }
-        });
+        if ui.add_enabled(can_remove, btn_remove).clicked() {
+            actions.remove_selected = true;
+        }
 
         ui.add_space(6.0);
         ui.separator();
@@ -163,70 +166,60 @@ pub fn render_toolbar(
         } };
         let count = multi.map(|r| format!(" ({})", r.len())).unwrap_or_default();
 
-        ui.add_enabled_ui(can_start, |ui| {
-            let btn = egui::Button::new(
-                RichText::new(format!("▶ Start{}", count)).size(13.0).color(if can_start { crate::ui::theme::rgb(0, 140, 50) } else { disabled_text() }),
-            )
-            .fill(btn_fill())
-            .stroke(Stroke::new(1.0_f32, btn_stroke()))
-            .rounding(Rounding::same(3.0));
+        let btn = egui::Button::new(
+            RichText::new(format!("▶ Start{}", count)).size(13.0).color(if can_start { crate::ui::theme::rgb(0, 140, 50) } else { disabled_text() }),
+        )
+        .fill(btn_fill())
+        .stroke(Stroke::new(1.0_f32, btn_stroke()))
+        .rounding(btn_rounding());
 
-            if ui.add(btn).clicked() {
-                actions.vm_start = true;
-            }
-        });
+        if ui.add_enabled(can_start, btn).clicked() {
+            actions.vm_start = true;
+        }
 
-        ui.add_enabled_ui(can_shutdown, |ui| {
-            let btn = egui::Button::new(
-                RichText::new(format!("⏹ Shut Down{}", count)).size(13.0).color(if can_shutdown { crate::ui::theme::rgb(180, 30, 30) } else { disabled_text() }),
-            )
-            .fill(btn_fill())
-            .stroke(Stroke::new(1.0_f32, btn_stroke()))
-            .rounding(Rounding::same(3.0));
+        let btn = egui::Button::new(
+            RichText::new(format!("⏹ Shut Down{}", count)).size(13.0).color(if can_shutdown { crate::ui::theme::rgb(180, 30, 30) } else { disabled_text() }),
+        )
+        .fill(btn_fill())
+        .stroke(Stroke::new(1.0_f32, btn_stroke()))
+        .rounding(btn_rounding());
 
-            if ui.add(btn).clicked() {
-                actions.vm_shutdown = true;
-            }
-        });
+        if ui.add_enabled(can_shutdown, btn).clicked() {
+            actions.vm_shutdown = true;
+        }
 
-        ui.add_enabled_ui(can_reboot, |ui| {
-            let btn = egui::Button::new(
-                RichText::new(format!("🔄 Reboot{}", count)).size(13.0).color(if can_reboot { crate::ui::theme::rgb(0, 100, 180) } else { disabled_text() }),
-            )
-            .fill(btn_fill())
-            .stroke(Stroke::new(1.0_f32, btn_stroke()))
-            .rounding(Rounding::same(3.0));
+        let btn = egui::Button::new(
+            RichText::new(format!("🔄 Reboot{}", count)).size(13.0).color(if can_reboot { crate::ui::theme::rgb(0, 100, 180) } else { disabled_text() }),
+        )
+        .fill(btn_fill())
+        .stroke(Stroke::new(1.0_f32, btn_stroke()))
+        .rounding(btn_rounding());
 
-            if ui.add(btn).clicked() {
-                actions.vm_reboot = true;
-            }
-        });
+        if ui.add_enabled(can_reboot, btn).clicked() {
+            actions.vm_reboot = true;
+        }
 
-        ui.add_enabled_ui(can_suspend, |ui| {
-            let btn = egui::Button::new(
-                RichText::new("⏸ Suspend").size(13.0).color(if can_suspend { crate::ui::theme::rgb(180, 120, 0) } else { disabled_text() }),
-            )
-            .fill(btn_fill())
-            .stroke(Stroke::new(1.0_f32, btn_stroke()))
-            .rounding(Rounding::same(3.0));
+        let btn = egui::Button::new(
+            RichText::new("⏸ Suspend").size(13.0).color(if can_suspend { crate::ui::theme::rgb(180, 120, 0) } else { disabled_text() }),
+        )
+        .fill(btn_fill())
+        .stroke(Stroke::new(1.0_f32, btn_stroke()))
+        .rounding(btn_rounding());
 
-            if ui.add(btn).clicked() {
-                actions.vm_suspend = true;
-            }
-        });
+        if ui.add_enabled(can_suspend, btn).clicked() {
+            actions.vm_suspend = true;
+        }
 
-        ui.add_enabled_ui(can_resume, |ui| {
-            let btn = egui::Button::new(
-                RichText::new("▶ Resume").size(13.0).color(if can_resume { crate::ui::theme::rgb(0, 140, 50) } else { disabled_text() }),
-            )
-            .fill(btn_fill())
-            .stroke(Stroke::new(1.0_f32, btn_stroke()))
-            .rounding(Rounding::same(3.0));
+        let btn = egui::Button::new(
+            RichText::new("▶ Resume").size(13.0).color(if can_resume { crate::ui::theme::rgb(0, 140, 50) } else { disabled_text() }),
+        )
+        .fill(btn_fill())
+        .stroke(Stroke::new(1.0_f32, btn_stroke()))
+        .rounding(btn_rounding());
 
-            if ui.add(btn).clicked() {
-                actions.vm_resume = true;
-            }
-        });
+        if ui.add_enabled(can_resume, btn).clicked() {
+            actions.vm_resume = true;
+        }
 
         ui.add_space(6.0);
         ui.separator();
@@ -237,7 +230,7 @@ pub fn render_toolbar(
         )
         .fill(btn_fill())
         .stroke(Stroke::new(1.0_f32, btn_stroke()))
-        .rounding(Rounding::same(3.0));
+        .rounding(btn_rounding());
 
         if ui.add_enabled(!offline, btn_console).clicked() {
             actions.open_console = true;
@@ -247,31 +240,51 @@ pub fn render_toolbar(
 
         // On Proxmox only guest properties (name, description, vCPU) are supported
         let can_open_prop = !offline && !matches!(selected, SelectedItem::None) && (!pve || matches!(selected, SelectedItem::Vm(_)));
-        ui.add_enabled_ui(can_open_prop, |ui| {
-            let btn_props = egui::Button::new(
-                RichText::new("⚙ Properties").size(13.0).color(if can_open_prop { crate::ui::theme::rgb(20, 30, 45) } else { disabled_text() }),
-            )
-            .fill(btn_fill())
-            .stroke(Stroke::new(1.0_f32, btn_stroke()))
-            .rounding(Rounding::same(3.0));
+        let btn_props = egui::Button::new(
+            RichText::new("⚙ Properties").size(13.0).color(if can_open_prop { crate::ui::theme::rgb(20, 30, 45) } else { disabled_text() }),
+        )
+        .fill(btn_fill())
+        .stroke(Stroke::new(1.0_f32, btn_stroke()))
+        .rounding(btn_rounding());
 
-            if ui.add(btn_props).on_hover_text("Open Properties dialog for selected object").clicked() {
-                actions.open_properties = true;
-            }
-        });
+        if ui.add_enabled(can_open_prop, btn_props).on_hover_text("Open Properties dialog for selected object").clicked() {
+            actions.open_properties = true;
+        }
     });
 
     actions
 }
 
-// Toolbar buttons: in the dark theme the mirrored light colours left them the
+// Toolbar buttons. Legacy: in its dark theme the mirrored light colours left them the
 // same shade as the bar, with no visible border and very dim disabled labels.
 fn btn_fill() -> Color32 {
-    if crate::ui::theme::is_dark() { Color32::from_rgb(56, 66, 84) } else { Color32::from_rgb(238, 241, 246) }
+    use crate::ui::theme;
+    match (theme::is_legacy(), theme::is_dark()) {
+        (false, _) => theme::tokens().surface,
+        (true, true) => Color32::from_rgb(56, 66, 84),
+        (true, false) => Color32::from_rgb(238, 241, 246),
+    }
 }
 fn btn_stroke() -> Color32 {
-    if crate::ui::theme::is_dark() { Color32::from_rgb(98, 112, 136) } else { Color32::from_rgb(205, 212, 222) }
+    use crate::ui::theme;
+    match (theme::is_legacy(), theme::is_dark()) {
+        (false, _) => theme::tokens().border,
+        (true, true) => Color32::from_rgb(98, 112, 136),
+        (true, false) => Color32::from_rgb(205, 212, 222),
+    }
 }
 fn disabled_text() -> Color32 {
-    if crate::ui::theme::is_dark() { Color32::from_rgb(160, 168, 182) } else { Color32::GRAY }
+    use crate::ui::theme;
+    match (theme::is_legacy(), theme::is_dark()) {
+        (false, _) => theme::tokens().muted,
+        (true, true) => Color32::from_rgb(160, 168, 182),
+        (true, false) => Color32::GRAY,
+    }
+}
+fn btn_rounding() -> Rounding {
+    if crate::ui::theme::is_legacy() { Rounding::same(3.0) } else { Rounding::same(14.0) }
+}
+/// Connecting, disconnecting and removing have a tint of their own only in Legacy.
+fn tint(legacy: Color32, others: Color32) -> Color32 {
+    if crate::ui::theme::is_legacy() { legacy } else { others }
 }

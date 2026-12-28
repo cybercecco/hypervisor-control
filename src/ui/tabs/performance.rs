@@ -1,6 +1,7 @@
 
+use crate::ui::theme::Bold as _;
 use std::collections::HashMap;
-use egui::{Color32, RichText, Rounding, ScrollArea, Stroke, Ui, Vec2};
+use egui::{Color32, RichText, ScrollArea, Stroke, Ui, Vec2};
 use crate::ui::theme::rgb;
 use crate::model::{ClusterState, SelectedItem, VmPowerState};
 use crate::xenapi::rrd::{self, RrdPoint};
@@ -288,11 +289,11 @@ pub fn render_performance_tab(
     ScrollArea::vertical().show(ui, |ui| {
         // ---- header: target, time span, graphs, refresh
         ui.horizontal(|ui| {
-            ui.label(RichText::new(format!("📊 {}", title)).strong().size(17.0).color(rgb(25, 35, 50)));
+            ui.label(RichText::new(format!("📊 {}", title)).bold().size(17.0).color(rgb(25, 35, 50)));
             ui.label(RichText::new(kind).size(12.0).color(rgb(110, 120, 135)));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 egui::ComboBox::from_id_salt("perf_range")
-                    .selected_text(RichText::new(perf_state.selected_range.long_label()).strong())
+                    .selected_text(RichText::new(perf_state.selected_range.long_label()).bold())
                     .width(150.0)
                     .show_ui(ui, |ui| {
                         for r in [TimeRange::Last10Minutes, TimeRange::Last1Hour, TimeRange::Last2Hours, TimeRange::Last24Hours] {
@@ -310,15 +311,15 @@ pub fn render_performance_tab(
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("Graphs:").color(rgb(90, 100, 115)));
-            ui.checkbox(&mut perf_state.show_cpu, "CPU");
-            ui.checkbox(&mut perf_state.show_memory, "Memory");
-            ui.checkbox(&mut perf_state.show_network, "Network");
-            ui.checkbox(&mut perf_state.show_disk, "Disk");
+            crate::ui::theme::checkbox(ui, &mut perf_state.show_cpu, "CPU");
+            crate::ui::theme::checkbox(ui, &mut perf_state.show_memory, "Memory");
+            crate::ui::theme::checkbox(ui, &mut perf_state.show_network, "Network");
+            crate::ui::theme::checkbox(ui, &mut perf_state.show_disk, "Disk");
             if !is_vm {
-                ui.checkbox(&mut perf_state.show_load, "Load");
+                crate::ui::theme::checkbox(ui, &mut perf_state.show_load, "Load");
             }
             ui.separator();
-            ui.checkbox(&mut perf_state.auto_refresh, "Auto-refresh");
+            crate::ui::theme::checkbox(ui, &mut perf_state.auto_refresh, "Auto-refresh");
             ui.add_enabled_ui(perf_state.auto_refresh, |ui| {
                 let label = |n: u64| match n {
                     0 => format!("Auto ({}s)", poll),
@@ -648,13 +649,13 @@ fn render_card(ui: &mut Ui, c: &Chart, subtitle: &str, ts: &[u64], range_secs: u
     egui::Frame::default()
         .fill(rgb(255, 255, 255))
         .stroke(Stroke::new(1.0_f32, rgb(218, 225, 234)))
-        .rounding(Rounding::same(8.0))
+        .rounding(crate::ui::theme::radius(8.0))
         .inner_margin(egui::Margin::symmetric(16.0, 12.0))
         .show(ui, |ui| {
             ui.set_width(width - 34.0);
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
-                    ui.label(RichText::new(c.title).strong().size(15.0).color(rgb(25, 35, 50)));
+                    ui.label(RichText::new(c.title).bold().size(15.0).color(rgb(25, 35, 50)));
                     ui.label(RichText::new(subtitle).size(12.0).color(rgb(120, 130, 145)));
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
@@ -751,7 +752,7 @@ fn render_card(ui: &mut Ui, c: &Chart, subtitle: &str, ts: &[u64], range_secs: u
                 });
             if let (Some(i), true) = (hovered, resp.response.hovered()) {
                 resp.response.on_hover_ui_at_pointer(|ui| {
-                    ui.label(RichText::new(clock(ts[i], offset, true)).strong());
+                    ui.label(RichText::new(clock(ts[i], offset, true)).bold());
                     // highest first; with many lines only the top 12
                     let mut rows: Vec<&Series> = c.series.iter().collect();
                     if rows.len() > 8 {

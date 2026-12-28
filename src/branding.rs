@@ -1,5 +1,6 @@
 //! inXpire brand assets (logo, application icon, colours), embedded in the binary.
 
+use crate::ui::theme::Bold as _;
 use egui::{Color32, TextureHandle, TextureOptions};
 use std::sync::OnceLock;
 
@@ -55,6 +56,11 @@ fn texture(ctx: &egui::Context, cell: &'static OnceLock<Option<TextureHandle>>, 
 
 /// Horizontal "mark | inXpire" logo.
 pub fn logo_texture(ctx: &egui::Context) -> Option<TextureHandle> {
+    // Legacy always had the logo for light backgrounds
+    if crate::ui::theme::is_dark() && !crate::ui::theme::is_legacy() {
+        static DARK: OnceLock<Option<TextureHandle>> = OnceLock::new();
+        return texture(ctx, &DARK, "inxpire_logo_dark", include_bytes!("../assets/brand/logo-dark-600.png"));
+    }
     static CELL: OnceLock<Option<TextureHandle>> = OnceLock::new();
     texture(ctx, &CELL, "inxpire_logo", LOGO_WIDE)
 }
@@ -71,6 +77,58 @@ pub fn mark_large_texture(ctx: &egui::Context) -> Option<TextureHandle> {
     texture(ctx, &CELL, "inxpire_mark_512", ICON_512)
 }
 
+/// Globe of the Glass backdrop, with its aura.
+pub fn globe_texture(ctx: &egui::Context) -> Option<TextureHandle> {
+    static CELL: OnceLock<Option<TextureHandle>> = OnceLock::new();
+    CELL.get_or_init(|| {
+        let (w, h, rgba) = decode(include_bytes!("../assets/brand/globe-backdrop.png"))?;
+        // Premultiplied as written: `from_rgba_unmultiplied` works in linear space and makes the faint aura bright
+        let pm = |c: u8, a: u8| (c as u16 * a as u16 / 255) as u8;
+        let pixels = rgba.chunks_exact(4).map(|p| Color32::from_rgba_premultiplied(pm(p[0], p[3]), pm(p[1], p[3]), pm(p[2], p[3]), p[3])).collect();
+        Some(ctx.load_texture("inxpire_globe", egui::ColorImage { size: [w as usize, h as usize], pixels }, TextureOptions::LINEAR))
+    })
+    .clone()
+}
+
+/// Mark of the company, for small placements.
+fn company_mark_texture(ctx: &egui::Context) -> Option<TextureHandle> {
+    static CELL: OnceLock<Option<TextureHandle>> = OnceLock::new();
+    texture(ctx, &CELL, "inxpire_company_mark", include_bytes!("../assets/brand/inxpire-mark-64.png"))
+}
+
+/// Application mark at 64 px, for small placements.
+pub fn mark_small_texture(ctx: &egui::Context) -> Option<TextureHandle> {
+    static CELL: OnceLock<Option<TextureHandle>> = OnceLock::new();
+    texture(ctx, &CELL, "inxpire_mark_64", include_bytes!("../assets/brand/favicon-64.png"))
+}
+
+/// "inXpire It-Solutions" in the colours for the current theme.
+fn wordmark_texture(ctx: &egui::Context) -> Option<TextureHandle> {
+    static LIGHT: OnceLock<Option<TextureHandle>> = OnceLock::new();
+    static DARK: OnceLock<Option<TextureHandle>> = OnceLock::new();
+    static WHITE: OnceLock<Option<TextureHandle>> = OnceLock::new();
+    if crate::ui::theme::is_glass() {
+        texture(ctx, &WHITE, "inxpire_wordmark_white", include_bytes!("../assets/brand/inxpire-wordmark-white.png"))
+    } else if crate::ui::theme::is_dark() {
+        texture(ctx, &DARK, "inxpire_wordmark_dark", include_bytes!("../assets/brand/inxpire-wordmark-dark.png"))
+    } else {
+        texture(ctx, &LIGHT, "inxpire_wordmark_light", include_bytes!("../assets/brand/inxpire-wordmark-light.png"))
+    }
+}
+
+/// Mark, line and wordmark, `height` points tall.
+pub fn company_logo(ui: &mut egui::Ui, height: f32) {
+    if let Some(tex) = company_mark_texture(ui.ctx()) {
+        ui.add(egui::Image::new(&tex).fit_to_exact_size(egui::vec2(height, height)));
+    }
+    let (line, _) = ui.allocate_exact_size(egui::vec2(1.0, height), egui::Sense::hover());
+    ui.painter().rect_filled(line, 0.0, crate::ui::theme::tokens().brand);
+    if let Some(tex) = wordmark_texture(ui.ctx()) {
+        let s = tex.size_vec2();
+        ui.add(egui::Image::new(&tex).fit_to_exact_size(egui::vec2(s.x * height / s.y, height)));
+    }
+}
+
 /// Draw the wide logo scaled to `height` points.
 pub fn logo(ui: &mut egui::Ui, height: f32) -> egui::Response {
     match logo_texture(ui.ctx()) {
@@ -78,7 +136,7 @@ pub fn logo(ui: &mut egui::Ui, height: f32) -> egui::Response {
             let s = tex.size_vec2();
             ui.add(egui::Image::new(&tex).fit_to_exact_size(egui::vec2(s.x * height / s.y, height)))
         }
-        None => ui.label(egui::RichText::new("inXpire").strong().color(BLUE)),
+        None => ui.label(egui::RichText::new("inXpire").bold().color(BLUE)),
     }
 }
 

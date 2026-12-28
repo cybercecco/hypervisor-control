@@ -1,3 +1,4 @@
+use crate::ui::theme::Bold as _;
 use egui::{Color32, RichText, ScrollArea, Ui};
 use crate::model::{ClusterState, TaskStatus};
 
@@ -21,13 +22,13 @@ pub fn render_tasks_tab(ui: &mut Ui, state: &ClusterState) -> TasksAction {
             .spacing([18.0, 8.0])
             .striped(true)
             .show(ui, |ui| {
-                ui.label(RichText::new("Task Name").strong().color(crate::ui::theme::rgb(40, 50, 65)));
-                ui.label(RichText::new("Description").strong().color(crate::ui::theme::rgb(40, 50, 65)));
-                ui.label(RichText::new("Status").strong().color(crate::ui::theme::rgb(40, 50, 65)));
-                ui.label(RichText::new("Progress").strong().color(crate::ui::theme::rgb(40, 50, 65)));
-                ui.label(RichText::new("Started").strong().color(crate::ui::theme::rgb(40, 50, 65)));
-                ui.label(RichText::new("Estimated end").strong().color(crate::ui::theme::rgb(40, 50, 65)));
-                ui.label(RichText::new("Action").strong().color(crate::ui::theme::rgb(40, 50, 65)));
+                ui.label(RichText::new("Task Name").bold().color(crate::ui::theme::rgb(40, 50, 65)));
+                ui.label(RichText::new("Description").bold().color(crate::ui::theme::rgb(40, 50, 65)));
+                ui.label(RichText::new("Status").bold().color(crate::ui::theme::rgb(40, 50, 65)));
+                ui.label(RichText::new("Progress").bold().color(crate::ui::theme::rgb(40, 50, 65)));
+                ui.label(RichText::new("Started").bold().color(crate::ui::theme::rgb(40, 50, 65)));
+                ui.label(RichText::new("Estimated end").bold().color(crate::ui::theme::rgb(40, 50, 65)));
+                ui.label(RichText::new("Action").bold().color(crate::ui::theme::rgb(40, 50, 65)));
                 ui.end_row();
 
                 for task in &state.tasks {
@@ -45,7 +46,7 @@ pub fn render_tasks_tab(ui: &mut Ui, state: &ClusterState) -> TasksAction {
                     let pb = egui::ProgressBar::new(task.progress)
                         .show_percentage()
                         .desired_width(110.0);
-                    ui.add(pb);
+                    crate::ui::theme::progress(ui, pb);
 
                     let now = crate::model::now_unix();
                     match task.created_unix() {

@@ -1,6 +1,7 @@
 //! XCP-ng administration window, part 2: networks (internal, VLAN, bond),
 //! disk moves, snapshot schedules (VMSS), vApps, VM options and USB passthrough.
 
+use crate::ui::theme::Bold as _;
 use super::xapi_admin::{green, host_name, pending, red, vm_combo, vm_name, XapiAdminDialog, XapiDataCache};
 use crate::model::{ClusterState, VmPowerState};
 use crate::xenapi::admin::{self, VmssSpec};
@@ -85,7 +86,7 @@ pub fn networks(ui: &mut egui::Ui, d: &mut XapiAdminDialog, state: &ClusterState
     ScrollArea::vertical().id_salt("xapi_nets").max_height(230.0).show(ui, |ui| {
         egui::Grid::new("xapi_nets_grid").num_columns(5).striped(true).spacing([14.0, 3.0]).show(ui, |ui| {
             for h in ["Network", "Kind", "Bridge", "MTU", ""] {
-                ui.label(RichText::new(h).strong());
+                ui.label(RichText::new(h).bold());
             }
             ui.end_row();
             let mut nets: Vec<&crate::model::NetworkRecord> = state.networks.iter().collect();
@@ -142,7 +143,7 @@ pub fn networks(ui: &mut egui::Ui, d: &mut XapiAdminDialog, state: &ClusterState
     }
     let v = &mut d.vm_ui;
     ui.separator();
-    ui.label(RichText::new("New internal network (no physical NIC, VMs on the same host only)").strong());
+    ui.label(RichText::new("New internal network (no physical NIC, VMs on the same host only)").bold());
     ui.horizontal(|ui| {
         ui.label("Name");
         ui.add(egui::TextEdit::singleline(&mut v.net_name).desired_width(160.0));
@@ -165,7 +166,7 @@ pub fn networks(ui: &mut egui::Ui, d: &mut XapiAdminDialog, state: &ClusterState
         p
     };
     ui.add_space(4.0);
-    ui.label(RichText::new("New VLAN (on every host of the pool)").strong());
+    ui.label(RichText::new("New VLAN (on every host of the pool)").bold());
     ui.horizontal(|ui| {
         ui.label("Name");
         ui.add(egui::TextEdit::singleline(&mut v.vlan_name).desired_width(140.0));
@@ -192,7 +193,7 @@ pub fn networks(ui: &mut egui::Ui, d: &mut XapiAdminDialog, state: &ClusterState
     });
 
     ui.add_space(4.0);
-    ui.label(RichText::new(format!("New bond on {} (repeat on every host of the pool)", host_name(state, &d.host))).strong());
+    ui.label(RichText::new(format!("New bond on {} (repeat on every host of the pool)", host_name(state, &d.host))).bold());
     let host = d.host.clone();
     ui.horizontal_wrapped(|ui| {
         for p in phys(&host) {
@@ -201,7 +202,7 @@ pub fn networks(ui: &mut egui::Ui, d: &mut XapiAdminDialog, state: &ClusterState
             }
             let mut on = v.bond_pifs.contains(&p.opaque_ref);
             let label = if p.management { format!("{} (management)", p.device) } else { p.device.clone() };
-            if ui.checkbox(&mut on, label).changed() {
+            if crate::ui::theme::checkbox(ui, &mut on, label).changed() {
                 if on {
                     v.bond_pifs.push(p.opaque_ref.clone());
                 } else {
@@ -280,7 +281,7 @@ pub fn move_disk(ui: &mut egui::Ui, d: &mut XapiAdminDialog, state: &ClusterStat
     let mut action: Option<(String, admin::Call)> = None;
     egui::Grid::new("xapi_disks").num_columns(5).striped(true).spacing([14.0, 4.0]).show(ui, |ui| {
         for h in ["Device", "Disk", "Size", "SR", "Move to"] {
-            ui.label(RichText::new(h).strong());
+            ui.label(RichText::new(h).bold());
         }
         ui.end_row();
         for (b, v) in &disks {
@@ -339,14 +340,14 @@ pub fn schedules(ui: &mut egui::Ui, d: &mut XapiAdminDialog, state: &ClusterStat
     egui::Grid::new("xapi_vmss").num_columns(7).striped(true).spacing([12.0, 3.0]).show(ui, |ui| {
         if !list.is_empty() {
             for h in ["Schedule", "On", "Type", "When", "Keep", "VMs", ""] {
-                ui.label(RichText::new(h).strong());
+                ui.label(RichText::new(h).bold());
             }
             ui.end_row();
         }
         for s in &list {
             ui.label(&s.name).on_hover_text(format!("Last run: {}", admin::fmt_xapi_time(&s.last_run)));
             let mut on = s.enabled;
-            if ui.checkbox(&mut on, "").changed() {
+            if crate::ui::theme::checkbox(ui, &mut on, "").changed() {
                 out.push(XenCommand::XapiCall(admin::vmss_set_enabled(&s.opaque_ref, &s.name, on)));
             }
             ui.label(s.kind.replace('_', " "));
@@ -370,7 +371,7 @@ pub fn schedules(ui: &mut egui::Ui, d: &mut XapiAdminDialog, state: &ClusterStat
     });
     let v = &mut d.vm_ui;
     ui.separator();
-    ui.label(RichText::new("Assign a VM").strong());
+    ui.label(RichText::new("Assign a VM").bold());
     ui.horizontal(|ui| {
         vm_combo(ui, "xapi_vmss_vm", state, &mut v.vmss_vm);
         ui.label("➡");
@@ -389,7 +390,7 @@ pub fn schedules(ui: &mut egui::Ui, d: &mut XapiAdminDialog, state: &ClusterStat
         ui.label(RichText::new(format!("{} currently uses '{}'", vm_name(state, &v.vmss_vm), s.name)).weak());
     }
     ui.separator();
-    ui.label(RichText::new("New schedule").strong());
+    ui.label(RichText::new("New schedule").bold());
     let spec = &mut v.vmss;
     egui::Grid::new("xapi_vmss_new").num_columns(2).show(ui, |ui| {
         ui.label("Name");
@@ -426,7 +427,7 @@ pub fn schedules(ui: &mut egui::Ui, d: &mut XapiAdminDialog, state: &ClusterStat
             ui.horizontal_wrapped(|ui| {
                 for day in admin::WEEKDAYS {
                     let mut on = spec.days.iter().any(|x| x == day);
-                    if ui.checkbox(&mut on, &day[..3]).changed() {
+                    if crate::ui::theme::checkbox(ui, &mut on, &day[..3]).changed() {
                         if on {
                             spec.days.push(day.to_string());
                         } else {
@@ -492,7 +493,7 @@ pub fn vapps(ui: &mut egui::Ui, d: &mut XapiAdminDialog, state: &ClusterState, c
     let v = &mut d.vm_ui;
     ui.separator();
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Assign a VM").strong());
+        ui.label(RichText::new("Assign a VM").bold());
         vm_combo(ui, "xapi_app_vm", state, &mut v.app_vm);
         ui.label("➡");
         let cur = list.iter().find(|a| a.opaque_ref == v.app_sel).map(|a| a.name.clone()).unwrap_or_else(|| "(none)".into());
@@ -507,7 +508,7 @@ pub fn vapps(ui: &mut egui::Ui, d: &mut XapiAdminDialog, state: &ClusterState, c
         }
     });
     ui.horizontal(|ui| {
-        ui.label(RichText::new("New vApp").strong());
+        ui.label(RichText::new("New vApp").bold());
         ui.label("Name");
         ui.add(egui::TextEdit::singleline(&mut v.app_name).desired_width(150.0));
         ui.label("Description");
@@ -545,7 +546,7 @@ pub fn vm_options(ui: &mut egui::Ui, d: &mut XapiAdminDialog, state: &ClusterSta
         out.push(XenCommand::XapiCall(admin::vm_protection(&r, &name, protected)));
     }
     let mut auto = o.auto_poweron;
-    if ui.checkbox(&mut auto, "Start automatically with the host (auto power-on)").on_hover_text("other_config:auto_poweron on the VM and on the pool").changed() {
+    if crate::ui::theme::checkbox(ui, &mut auto, "Start automatically with the host (auto power-on)").on_hover_text("other_config:auto_poweron on the VM and on the pool").changed() {
         out.push(XenCommand::XapiCall(admin::vm_auto_poweron(&r, &name, &state.pool.opaque_ref, auto)));
     }
     ui.add_space(4.0);
@@ -568,7 +569,7 @@ pub fn vm_options(ui: &mut egui::Ui, d: &mut XapiAdminDialog, state: &ClusterSta
     }
     ui.add_space(4.0);
     ui.horizontal(|ui| {
-        ui.label(RichText::new("vTPM").strong());
+        ui.label(RichText::new("vTPM").bold());
         if o.vtpms.is_empty() {
             ui.label("none");
             let ok = halted && o.uefi;
@@ -614,7 +615,7 @@ pub fn usb(ui: &mut egui::Ui, d: &mut XapiAdminDialog, state: &ClusterState, cac
             ui.label(&p.path);
             ui.label(&p.description);
             let mut on = p.passthrough;
-            if ui.checkbox(&mut on, "passthrough").changed() {
+            if crate::ui::theme::checkbox(ui, &mut on, "passthrough").changed() {
                 out.push(XenCommand::XapiCall(admin::pusb_passthrough(&p.opaque_ref, &p.description, on)));
             }
             let used = vusbs.iter().find(|u| u.group == p.group);

@@ -1,4 +1,5 @@
-use egui::{Color32, RichText, Rounding, ScrollArea, Stroke, Ui};
+use crate::ui::theme::Bold as _;
+use egui::{Color32, RichText, ScrollArea, Stroke, Ui};
 use crate::model::{ClusterState, SelectedItem, VmPowerState};
 
 #[derive(Debug, Clone)]
@@ -176,7 +177,7 @@ pub fn render_properties_dialog(
         SelectedItem::None => "Properties".into(),
     };
 
-    egui::Window::new(RichText::new(&title).size(15.0).strong())
+    egui::Window::new(RichText::new(&title).size(15.0).bold())
         .open(&mut is_open)
         .resizable(true)
         .default_size([720.0, 520.0])
@@ -202,7 +203,7 @@ pub fn render_properties_dialog(
                     egui::Frame::none()
                         .fill(crate::ui::theme::rgb(245, 247, 250))
                         .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(215, 222, 230)))
-                        .rounding(Rounding::same(3.0))
+                        .rounding(crate::ui::theme::radius(3.0))
                         .inner_margin(egui::Margin::symmetric(4.0, 4.0))
                         .show(ui, |ui| {
                             ui.set_height(380.0);
@@ -238,12 +239,12 @@ pub fn render_properties_dialog(
                                     let is_sel = dialog.selected_category == cat_id;
                                     let btn = egui::Button::new(
                                         RichText::new(cat_label)
-                                            .strong()
+                                            .bold()
                                             .color(if is_sel { crate::ui::theme::rgb(0, 102, 204) } else { crate::ui::theme::rgb(45, 55, 70) }),
                                     )
                                     .fill(if is_sel { crate::ui::theme::rgb(222, 238, 253) } else { Color32::TRANSPARENT })
                                     .stroke(if is_sel { Stroke::new(1.0_f32, crate::ui::theme::rgb(130, 185, 245)) } else { Stroke::NONE })
-                                    .rounding(Rounding::same(2.0));
+                                    .rounding(crate::ui::theme::radius(2.0));
 
                                     if ui.add_sized([160.0, 26.0], btn).clicked() {
                                         dialog.selected_category = cat_id.into();
@@ -288,10 +289,10 @@ pub fn render_properties_dialog(
                     }
 
                     let ok_btn = egui::Button::new(
-                        RichText::new("OK").strong().color(crate::ui::theme::map(Color32::WHITE)),
+                        RichText::new("OK").bold().color(crate::ui::theme::on_primary()),
                     )
-                    .fill(crate::ui::theme::rgb(0, 120, 215))
-                    .rounding(Rounding::same(3.0));
+                    .fill(crate::ui::theme::primary(0, 120, 215))
+                    .rounding(crate::ui::theme::radius(3.0));
 
                     if ui.add(ok_btn).clicked() {
                         match &dialog.target {
@@ -341,7 +342,7 @@ pub fn render_properties_dialog(
 // Page 1: General (Matching picture-5.png)
 // ---------------------------------------------------------------------------
 fn render_page_general(ui: &mut Ui, dialog: &mut PropertiesDialog) {
-    ui.label(RichText::new("General").strong().size(14.0).color(crate::ui::theme::rgb(20, 30, 45)));
+    ui.label(RichText::new("General").bold().size(14.0).color(crate::ui::theme::rgb(20, 30, 45)));
     ui.add_space(4.0);
     ui.label(
         RichText::new("inXpire Hypervisor Control provides several methods for labelling and organizing your resources. By using features such as folders and tags you can quickly group and manage resources across your connected servers.")
@@ -354,19 +355,19 @@ fn render_page_general(ui: &mut Ui, dialog: &mut PropertiesDialog) {
         .num_columns(2)
         .spacing([18.0, 12.0])
         .show(ui, |ui| {
-            ui.label(RichText::new("Name:").strong());
+            ui.label(RichText::new("Name:").bold());
             ui.add(egui::TextEdit::singleline(&mut dialog.name_label).desired_width(320.0));
             ui.end_row();
 
-            ui.label(RichText::new("Description:").strong());
+            ui.label(RichText::new("Description:").bold());
             ui.add(egui::TextEdit::multiline(&mut dialog.name_description).desired_width(320.0).desired_rows(3));
             ui.end_row();
 
-            ui.label(RichText::new("Folder:").strong());
+            ui.label(RichText::new("Folder:").bold());
             ui.add(egui::TextEdit::singleline(&mut dialog.folder).desired_width(320.0));
             ui.end_row();
 
-            ui.label(RichText::new("Tags:").strong());
+            ui.label(RichText::new("Tags:").bold());
             ui.add(egui::TextEdit::singleline(&mut dialog.tags).desired_width(320.0));
             ui.end_row();
         });
@@ -376,7 +377,7 @@ fn render_page_general(ui: &mut Ui, dialog: &mut PropertiesDialog) {
 // Page 2: Custom Fields
 // ---------------------------------------------------------------------------
 fn render_page_custom_fields(ui: &mut Ui, _dialog: &mut PropertiesDialog) {
-    ui.label(RichText::new("Custom Fields").strong().size(14.0));
+    ui.label(RichText::new("Custom Fields").bold().size(14.0));
     ui.add_space(8.0);
     ui.label(RichText::new("Custom fields are not read from the server in this version.").color(crate::ui::theme::map(Color32::GRAY)));
 }
@@ -385,7 +386,7 @@ fn render_page_custom_fields(ui: &mut Ui, _dialog: &mut PropertiesDialog) {
 // Page 3: CPU (vCPUs) - Matching picture-5.png
 // ---------------------------------------------------------------------------
 fn render_page_cpu(ui: &mut Ui, dialog: &mut PropertiesDialog, state: &ClusterState) {
-    ui.label(RichText::new("CPU Configuration (vCPUs)").strong().size(14.0));
+    ui.label(RichText::new("CPU Configuration (vCPUs)").bold().size(14.0));
     ui.add_space(4.0);
     ui.label(
         RichText::new("Specify the number of virtual CPUs (vCPUs) assigned to this virtual machine and its execution priority on host physical cores.")
@@ -409,7 +410,7 @@ fn render_page_cpu(ui: &mut Ui, dialog: &mut PropertiesDialog, state: &ClusterSt
         .num_columns(2)
         .spacing([20.0, 12.0])
         .show(ui, |ui| {
-            ui.label(RichText::new("Number of vCPUs:").strong());
+            ui.label(RichText::new("Number of vCPUs:").bold());
             ui.horizontal(|ui| {
                 egui::ComboBox::from_id_salt("prop_vcpus_combo")
                     .selected_text(format!("{} vCPU(s)", dialog.vcpus))
@@ -422,7 +423,7 @@ fn render_page_cpu(ui: &mut Ui, dialog: &mut PropertiesDialog, state: &ClusterSt
             });
             ui.end_row();
 
-            ui.label(RichText::new("Maximum vCPUs limit:").strong());
+            ui.label(RichText::new("Maximum vCPUs limit:").bold());
             ui.horizontal(|ui| {
                 if dialog.max_vcpus < dialog.vcpus {
                     dialog.max_vcpus = dialog.vcpus;
@@ -440,7 +441,7 @@ fn render_page_cpu(ui: &mut Ui, dialog: &mut PropertiesDialog, state: &ClusterSt
             });
             ui.end_row();
 
-            ui.label(RichText::new("CPU Scheduling Priority:").strong());
+            ui.label(RichText::new("CPU Scheduling Priority:").bold());
             ui.horizontal(|ui| {
                 let prio = if dialog.cpu_weight >= 512 { "High" } else if dialog.cpu_weight <= 128 { "Low" } else { "Normal" };
                 egui::ComboBox::from_id_salt("prop_cpu_prio_combo")
@@ -465,20 +466,20 @@ fn render_page_cpu(ui: &mut Ui, dialog: &mut PropertiesDialog, state: &ClusterSt
 // Page 4: Boot Options
 // ---------------------------------------------------------------------------
 fn render_page_boot_options(ui: &mut Ui, dialog: &mut PropertiesDialog) {
-    ui.label(RichText::new("Boot Options").strong().size(14.0));
+    ui.label(RichText::new("Boot Options").bold().size(14.0));
     ui.add_space(4.0);
     ui.label("Configure device boot order and operating system kernel parameters.");
     ui.add_space(10.0);
 
     ui.group(|ui| {
-        ui.label(RichText::new("Boot Device Order:").strong());
+        ui.label(RichText::new("Boot Device Order:").bold());
         ui.add_space(4.0);
         ui.radio_value(&mut dialog.boot_dvd_first, true, "1. DVD-Drive, 2. Hard Disk, 3. Network (PXE)");
         ui.radio_value(&mut dialog.boot_dvd_first, false, "1. Hard Disk, 2. DVD-Drive, 3. Network (PXE)");
     });
 
     ui.add_space(10.0);
-    ui.label(RichText::new("OS Boot Parameters (Kernel commandline):").strong());
+    ui.label(RichText::new("OS Boot Parameters (Kernel commandline):").bold());
     ui.add(egui::TextEdit::singleline(&mut dialog.boot_params).desired_width(360.0).hint_text("e.g. console=hvc0 quiet splash"));
 }
 
@@ -486,7 +487,7 @@ fn render_page_boot_options(ui: &mut Ui, dialog: &mut PropertiesDialog) {
 // Page 5: Home Server
 // ---------------------------------------------------------------------------
 fn render_page_home_server(ui: &mut Ui, dialog: &mut PropertiesDialog, state: &ClusterState) {
-    ui.label(RichText::new("Home Server & Node Affinity").strong().size(14.0));
+    ui.label(RichText::new("Home Server & Node Affinity").bold().size(14.0));
     ui.add_space(4.0);
     ui.label("Choose a preferred physical host on which this virtual machine should start.");
     ui.add_space(10.0);
@@ -526,12 +527,12 @@ fn render_page_home_server(ui: &mut Ui, dialog: &mut PropertiesDialog, state: &C
 // Page 6: Start Options
 // ---------------------------------------------------------------------------
 fn render_page_start_options(ui: &mut Ui, dialog: &mut PropertiesDialog) {
-    ui.label(RichText::new("Start Options & High Availability").strong().size(14.0));
+    ui.label(RichText::new("Start Options & High Availability").bold().size(14.0));
     ui.add_space(4.0);
     ui.label("Configure startup behavior when the server boots.");
     ui.add_space(10.0);
 
-    ui.checkbox(&mut dialog.auto_power_on, "Auto-power on this VM when the host server starts");
+    crate::ui::theme::checkbox(ui, &mut dialog.auto_power_on, "Auto-power on this VM when the host server starts");
     ui.add_space(8.0);
 
     ui.horizontal(|ui| {
@@ -545,12 +546,12 @@ fn render_page_start_options(ui: &mut Ui, dialog: &mut PropertiesDialog) {
 // Page 7: Advanced Options
 // ---------------------------------------------------------------------------
 fn render_page_advanced(ui: &mut Ui, dialog: &mut PropertiesDialog) {
-    ui.label(RichText::new("Advanced Virtualization Options").strong().size(14.0));
+    ui.label(RichText::new("Advanced Virtualization Options").bold().size(14.0));
     ui.add_space(4.0);
     ui.label("Low-level hypervisor enlightenments and tuning.");
     ui.add_space(10.0);
 
-    ui.checkbox(&mut dialog.viridian_enabled, "Enable Viridian enlightenments (recommended for Windows guests)");
+    crate::ui::theme::checkbox(ui, &mut dialog.viridian_enabled, "Enable Viridian enlightenments (recommended for Windows guests)");
     ui.add_space(8.0);
 
     ui.horizontal(|ui| {
@@ -569,13 +570,13 @@ fn render_page_advanced(ui: &mut Ui, dialog: &mut PropertiesDialog) {
 // Host Pages
 // ---------------------------------------------------------------------------
 fn render_page_power(ui: &mut Ui, _dialog: &mut PropertiesDialog) {
-    ui.label(RichText::new("Power Management").strong().size(14.0));
+    ui.label(RichText::new("Power Management").bold().size(14.0));
     ui.add_space(8.0);
     ui.label(RichText::new("Host power management (IPMI / iLO / DRAC, Wake-on-LAN) is not read from the server in this version.").color(crate::ui::theme::map(Color32::GRAY)));
 }
 
 fn render_page_alerts(ui: &mut Ui, _dialog: &mut PropertiesDialog) {
-    ui.label(RichText::new("Alerts").strong().size(14.0));
+    ui.label(RichText::new("Alerts").bold().size(14.0));
     ui.add_space(8.0);
     ui.label(RichText::new("Performance alert thresholds are not read from the server in this version.").color(crate::ui::theme::map(Color32::GRAY)));
 }
@@ -584,14 +585,14 @@ fn render_page_alerts(ui: &mut Ui, _dialog: &mut PropertiesDialog) {
 // Pool Pages
 // ---------------------------------------------------------------------------
 fn render_page_storage_defaults(ui: &mut Ui, dialog: &mut PropertiesDialog, state: &ClusterState) {
-    ui.label(RichText::new("Default Storage Repositories").strong().size(14.0));
+    ui.label(RichText::new("Default Storage Repositories").bold().size(14.0));
     ui.add_space(4.0);
     ui.label("Set the default storage repository for newly created virtual disks.");
     ui.add_space(10.0);
 
     let cur_name = state.srs.iter().find(|s| s.opaque_ref == dialog.pool_default_sr_ref).map(|s| s.name_label.as_str()).unwrap_or("Select Default SR");
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Default Virtual Disk SR:").strong());
+        ui.label(RichText::new("Default Virtual Disk SR:").bold());
         egui::ComboBox::from_id_salt("prop_pool_sr_combo")
             .selected_text(cur_name)
             .show_ui(ui, |ui| {
@@ -605,7 +606,7 @@ fn render_page_storage_defaults(ui: &mut Ui, dialog: &mut PropertiesDialog, stat
 }
 
 fn render_page_ha(ui: &mut Ui, _dialog: &mut PropertiesDialog) {
-    ui.label(RichText::new("High Availability (HA)").strong().size(14.0));
+    ui.label(RichText::new("High Availability (HA)").bold().size(14.0));
     ui.add_space(8.0);
     ui.label(RichText::new("See the pool General tab for the current HA state, and Pool > High Availability... to configure it.").color(crate::ui::theme::map(Color32::GRAY)));
 }

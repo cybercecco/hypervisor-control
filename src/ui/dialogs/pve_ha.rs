@@ -2,6 +2,7 @@
 //! running (requested state, restart / relocate limits, failback, group) and
 //! where they may run: HA groups on PVE 8, node / resource affinity rules on PVE 9.
 
+use crate::ui::theme::Bold as _;
 use crate::model::ClusterState;
 use crate::pve::admin::Call;
 use crate::pve::cluster::{self as pc, HaGroup, HaResourceSpec, HaRule, HA_STATES};
@@ -55,7 +56,7 @@ impl NodePick {
     fn ui(&mut self, ui: &mut egui::Ui, id: &str) {
         egui::Grid::new(id).num_columns(2).spacing([10.0, 2.0]).show(ui, |ui| {
             for (n, on, pr) in self.nodes.iter_mut() {
-                ui.checkbox(on, n.as_str());
+                crate::ui::theme::checkbox(ui, on, n.as_str());
                 ui.add_enabled(*on, DragValue::new(pr).range(0..=1000).prefix("priority "));
                 ui.end_row();
             }
@@ -154,7 +155,7 @@ pub fn render_pve_ha(ctx: &egui::Context, d: &mut PveHaDialog, state: &ClusterSt
             if let Some((q, calls)) = d.confirm.clone() {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(q).color(bad_col()));
-                    if ui.button(RichText::new("Confirm").strong()).clicked() {
+                    if ui.button(RichText::new("Confirm").bold()).clicked() {
                         out.extend(calls);
                         d.confirm = None;
                     }
@@ -242,7 +243,7 @@ fn resources_tab(ui: &mut egui::Ui, d: &mut PveHaDialog, state: &ClusterState, p
             }
             heads.push("Comment");
             for h in heads {
-                ui.label(RichText::new(h).strong());
+                ui.label(RichText::new(h).bold());
             }
             ui.end_row();
             for (vm, sid) in &guests {
@@ -253,7 +254,7 @@ fn resources_tab(ui: &mut egui::Ui, d: &mut PveHaDialog, state: &ClusterState, p
                 let Some(row) = d.rows.get_mut(sid) else { continue };
                 let changed = *row != before;
                 let name = format!("{} {} ({})", if vm.is_container() { "📦" } else { "💻" }, vm.name_label, sid);
-                ui.label(if changed { RichText::new(format!("✏ {}", name)).strong() } else { RichText::new(name) });
+                ui.label(if changed { RichText::new(format!("✏ {}", name)).bold() } else { RichText::new(name) });
                 let node = state.hosts.iter().find(|h| h.opaque_ref == vm.host_ref).map(|h| h.name_label.as_str()).unwrap_or("-");
                 ui.label(node);
                 let cur = state.pve.ha.iter().find(|h| &h.sid == sid).map(|h| if h.status.is_empty() { h.state.clone() } else { h.status.clone() });
@@ -266,7 +267,7 @@ fn resources_tab(ui: &mut egui::Ui, d: &mut PveHaDialog, state: &ClusterState, p
                         ui.label(RichText::new("—").color(grey()));
                     }
                 }
-                ui.checkbox(&mut row.managed, "");
+                crate::ui::theme::checkbox(ui, &mut row.managed, "");
                 ui.add_enabled_ui(row.managed, |ui| {
                     ComboBox::from_id_salt(("pve_ha_state", sid.as_str())).selected_text(row.spec.state.as_str()).width(90.0).show_ui(ui, |ui| {
                         for s in HA_STATES {
@@ -314,7 +315,7 @@ fn resources_tab(ui: &mut egui::Ui, d: &mut PveHaDialog, state: &ClusterState, p
     ui.horizontal(|ui| {
         let removes = calls.iter().filter(|c| c.method == crate::pve::admin::Method::Delete).count();
         let label = format!("💾 Apply {} change(s)", calls.len());
-        if ui.add_enabled(can_act && !calls.is_empty() && errors.is_empty(), egui::Button::new(RichText::new(label).strong())).clicked() {
+        if ui.add_enabled(can_act && !calls.is_empty() && errors.is_empty(), egui::Button::new(RichText::new(label).bold())).clicked() {
             d.error = None;
             if removes > 0 {
                 // Removing guests from HA is confirmed first; the other changes go with it
@@ -339,7 +340,7 @@ fn rules_tab(ui: &mut egui::Ui, d: &mut PveHaDialog, state: &ClusterState, can_a
     } else {
         egui::Grid::new("pve_ha_rules").num_columns(6).striped(true).spacing([12.0, 4.0]).show(ui, |ui| {
             for h in ["Rule", "Type", "Guests", "Nodes / affinity", "State", ""] {
-                ui.label(RichText::new(h).strong());
+                ui.label(RichText::new(h).bold());
             }
             ui.end_row();
             for r in rules {
@@ -367,7 +368,7 @@ fn rules_tab(ui: &mut egui::Ui, d: &mut PveHaDialog, state: &ClusterState, can_a
     if let Some((r, pick, new)) = d.rule_edit.as_mut() {
         ui.separator();
         ui.group(|ui| {
-            ui.label(RichText::new(if *new { "New rule" } else { "Edit rule" }).strong());
+            ui.label(RichText::new(if *new { "New rule" } else { "Edit rule" }).bold());
             egui::Grid::new("pve_ha_rule_edit").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
                 ui.label("Rule id");
                 ui.add_enabled(*new, TextEdit::singleline(&mut r.id).desired_width(180.0));
@@ -402,7 +403,7 @@ fn rules_tab(ui: &mut egui::Ui, d: &mut PveHaDialog, state: &ClusterState, can_a
                     pick.ui(ui, "pve_ha_rule_nodes");
                     ui.end_row();
                     ui.label("");
-                    ui.checkbox(&mut r.strict, "Strict: never run on other nodes");
+                    crate::ui::theme::checkbox(ui, &mut r.strict, "Strict: never run on other nodes");
                     ui.end_row();
                 } else {
                     ui.label("Affinity");
@@ -416,7 +417,7 @@ fn rules_tab(ui: &mut egui::Ui, d: &mut PveHaDialog, state: &ClusterState, can_a
                 ui.add(TextEdit::singleline(&mut r.comment).desired_width(260.0));
                 ui.end_row();
                 ui.label("");
-                ui.checkbox(&mut r.disabled, "Disabled");
+                crate::ui::theme::checkbox(ui, &mut r.disabled, "Disabled");
                 ui.end_row();
             });
             ui.horizontal(|ui| {
@@ -450,7 +451,7 @@ fn groups_tab(ui: &mut egui::Ui, d: &mut PveHaDialog, state: &ClusterState, can_
     } else {
         egui::Grid::new("pve_ha_groups").num_columns(5).striped(true).spacing([12.0, 4.0]).show(ui, |ui| {
             for h in ["Group", "Nodes (priority)", "Restricted", "No failback", ""] {
-                ui.label(RichText::new(h).strong());
+                ui.label(RichText::new(h).bold());
             }
             ui.end_row();
             for g in groups {
@@ -477,7 +478,7 @@ fn groups_tab(ui: &mut egui::Ui, d: &mut PveHaDialog, state: &ClusterState, can_
     if let Some((g, pick, new)) = d.group_edit.as_mut() {
         ui.separator();
         ui.group(|ui| {
-            ui.label(RichText::new(if *new { "New HA group" } else { "Edit HA group" }).strong());
+            ui.label(RichText::new(if *new { "New HA group" } else { "Edit HA group" }).bold());
             egui::Grid::new("pve_ha_group_edit").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
                 ui.label("Group");
                 ui.add_enabled(*new, TextEdit::singleline(&mut g.id).desired_width(180.0));
@@ -489,8 +490,8 @@ fn groups_tab(ui: &mut egui::Ui, d: &mut PveHaDialog, state: &ClusterState, can_
                 ui.add(TextEdit::singleline(&mut g.comment).desired_width(260.0));
                 ui.end_row();
             });
-            ui.checkbox(&mut g.restricted, "Restricted (run only on these nodes)");
-            ui.checkbox(&mut g.nofailback, "No failback (stay after the preferred node returns)");
+            crate::ui::theme::checkbox(ui, &mut g.restricted, "Restricted (run only on these nodes)");
+            crate::ui::theme::checkbox(ui, &mut g.nofailback, "No failback (stay after the preferred node returns)");
             ui.horizontal(|ui| {
                 if ui.add_enabled(can_act, egui::Button::new("💾 Save group")).clicked() {
                     g.nodes = pick.text();

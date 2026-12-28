@@ -1,5 +1,6 @@
+use crate::ui::theme::Bold as _;
 use crate::model::{ClusterState, SelectedItem, VmDragPayload, VmPowerState};
-use egui::{Color32, Margin, RichText, Rounding, ScrollArea, Stroke, Ui};
+use egui::{Color32, Margin, RichText, ScrollArea, Stroke, Ui};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum TreeAction {
@@ -447,21 +448,21 @@ fn render_pool(
                     dot_resp.on_hover_text(tip);
 
                     let mut label = RichText::new(format!("🌐 {}", pool_name))
-                        .strong()
+                        .bold()
                         .size(13.0)
-                        .color(if is_sel { crate::ui::theme::rgb(0, 102, 204) } else { crate::ui::theme::rgb(25, 30, 40) });
+                        .color(if is_sel { crate::ui::theme::active_text(0, 102, 204) } else { crate::ui::theme::rgb(25, 30, 40) });
 
                     if let Some((hint, fg, _)) = pool_hint {
-                        label = RichText::new(format!("🌐 {} [{}]", pool_name, hint)).strong().size(13.0).color(fg);
+                        label = RichText::new(format!("🌐 {} [{}]", pool_name, hint)).bold().size(13.0).color(fg);
                     }
 
                     let btn = if is_sel {
                         egui::Button::new(label)
-                            .fill(crate::ui::theme::rgb(204, 232, 255))
-                            .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(153, 204, 255)))
-                            .rounding(Rounding::same(2.0))
+                            .fill(crate::ui::theme::active_fill())
+                            .stroke(crate::ui::theme::active_stroke())
+                            .rounding(crate::ui::theme::radius(2.0))
                     } else if let Some((_, fg, bg)) = pool_hint {
-                        egui::Button::new(label).fill(bg).stroke(Stroke::new(1.5_f32, fg)).rounding(Rounding::same(3.0))
+                        egui::Button::new(label).fill(bg).stroke(Stroke::new(1.5_f32, fg)).rounding(crate::ui::theme::radius(3.0))
                     } else {
                         egui::Button::new(label).frame(false)
                     };
@@ -493,7 +494,7 @@ fn render_pool(
                     let p_ref = state.pool.opaque_ref.clone();
                     let p_name = state.pool.name_label.clone();
                     resp.context_menu(|ui| {
-                        ui.label(RichText::new(format!("Pool: {}", p_name)).strong().color(crate::ui::theme::rgb(0, 90, 180)));
+                        ui.label(RichText::new(format!("Pool: {}", p_name)).bold().color(crate::ui::theme::rgb(0, 90, 180)));
                         ui.separator();
                         if ui.add_enabled(!state.is_proxmox(), egui::Button::new("💻 New VM...")).on_disabled_hover_text(crate::ui::PVE_NA).clicked() {
                             action = TreeAction::NewVm;
@@ -558,23 +559,23 @@ fn render_pool(
                                 }
 
                                 let label = RichText::new(label_text)
-                                    .strong()
+                                    .bold()
                                     .size(12.5)
                                     .color(if let Some((_, fg, _)) = host_hint {
                                         fg
                                     } else if is_sel {
-                                        crate::ui::theme::rgb(0, 102, 204)
+                                        crate::ui::theme::active_text(0, 102, 204)
                                     } else {
                                         crate::ui::theme::rgb(30, 40, 50)
                                     });
 
                                 let btn = if is_sel {
                                     egui::Button::new(label)
-                                        .fill(crate::ui::theme::rgb(204, 232, 255))
-                                        .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(153, 204, 255)))
-                                        .rounding(Rounding::same(2.0))
+                                        .fill(crate::ui::theme::active_fill())
+                                        .stroke(crate::ui::theme::active_stroke())
+                                        .rounding(crate::ui::theme::radius(2.0))
                                 } else if let Some((_, fg, bg)) = host_hint {
-                                    egui::Button::new(label).fill(bg).stroke(Stroke::new(1.5_f32, fg)).rounding(Rounding::same(3.0))
+                                    egui::Button::new(label).fill(bg).stroke(Stroke::new(1.5_f32, fg)).rounding(crate::ui::theme::radius(3.0))
                                 } else {
                                     egui::Button::new(label).frame(false)
                                 };
@@ -621,7 +622,7 @@ fn render_pool(
                                 let h_ref = host.opaque_ref.clone();
                                 let h_name = host.name_label.clone();
                                 resp.context_menu(|ui| {
-                                    ui.label(RichText::new(format!("Server: {}", h_name)).strong().color(crate::ui::theme::rgb(0, 90, 180)));
+                                    ui.label(RichText::new(format!("Server: {}", h_name)).bold().color(crate::ui::theme::rgb(0, 90, 180)));
                                     ui.separator();
                                     if ui.add_enabled(!state.is_proxmox(), egui::Button::new("💻 New VM...")).on_disabled_hover_text(crate::ui::PVE_NA).clicked() {
                                         action = TreeAction::NewVm;
@@ -700,7 +701,7 @@ fn render_pool(
                             let tpl_folder_id = egui::Id::new(("tpl_folder", slot_id));
                             node_state(ui, tpl_folder_id, false, searching)
                                 .show_header(ui, |ui| {
-                                    let resp = ui.label(RichText::new(format!("📋 Templates ({})", tpls.len())).strong().size(12.5).color(crate::ui::theme::rgb(40, 50, 65)));
+                                    let resp = ui.label(RichText::new(format!("📋 Templates ({})", tpls.len())).bold().size(12.5).color(crate::ui::theme::rgb(40, 50, 65)));
                                     resp.context_menu(|ui| {
                                         if ui.button("🖥 New VM from Template...").clicked() {
                                             action = TreeAction::NewVm;
@@ -745,7 +746,7 @@ fn render_pool(
                     let sr_folder_id = egui::Id::new(("sr_folder", slot_id));
                     node_state(ui, sr_folder_id, false, searching)
                         .show_header(ui, |ui| {
-                            ui.label(RichText::new("📁 Storage Repositories").strong().size(12.5).color(crate::ui::theme::rgb(40, 50, 65)));
+                            ui.label(RichText::new("📁 Storage Repositories").bold().size(12.5).color(crate::ui::theme::rgb(40, 50, 65)));
                         })
                         .body(|ui| {
                             for sr in state.srs.iter().filter(|s| sr_shown(&s.opaque_ref)) {
@@ -759,13 +760,13 @@ fn render_pool(
                                     ui.add_space(6.0);
                                     let label = RichText::new(format!("💾 {} ({:.0}%)", sr.name_label, util_pct))
                                         .size(12.0)
-                                        .color(if is_sel { crate::ui::theme::rgb(0, 90, 190) } else { crate::ui::theme::rgb(45, 55, 70) });
+                                        .color(if is_sel { crate::ui::theme::active_text(0, 90, 190) } else { crate::ui::theme::rgb(45, 55, 70) });
 
                                     let resp = if is_sel {
                                         let btn = egui::Button::new(label)
-                                            .fill(crate::ui::theme::rgb(204, 232, 255))
-                                            .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(153, 204, 255)))
-                                            .rounding(Rounding::same(2.0));
+                                            .fill(crate::ui::theme::active_fill())
+                                            .stroke(crate::ui::theme::active_stroke())
+                                            .rounding(crate::ui::theme::radius(2.0));
                                         ui.add(btn)
                                     } else {
                                         ui.selectable_label(false, label)
@@ -775,7 +776,7 @@ fn render_pool(
                                     let s_ref = sr.opaque_ref.clone();
                                     let s_name = sr.name_label.clone();
                                     resp.context_menu(|ui| {
-                                        ui.label(RichText::new(format!("SR: {}", s_name)).strong().color(crate::ui::theme::rgb(0, 90, 180)));
+                                        ui.label(RichText::new(format!("SR: {}", s_name)).bold().color(crate::ui::theme::rgb(0, 90, 180)));
                                         ui.separator();
                                         if ui.add_enabled(!state.is_proxmox(), egui::Button::new("🔄 Rescan Storage Repository")).on_disabled_hover_text(crate::ui::PVE_NA).clicked() {
                                             action = TreeAction::RescanSr { sr_ref: s_ref.clone() };
@@ -817,7 +818,7 @@ fn render_pool(
                     let net_folder_id = egui::Id::new(("net_folder", slot_id));
                     node_state(ui, net_folder_id, false, searching)
                         .show_header(ui, |ui| {
-                            ui.label(RichText::new("📁 Networks").strong().size(12.5).color(crate::ui::theme::rgb(40, 50, 65)));
+                            ui.label(RichText::new("📁 Networks").bold().size(12.5).color(crate::ui::theme::rgb(40, 50, 65)));
                         })
                         .body(|ui| {
                             for net in state.networks.iter().filter(|n| net_shown(&n.opaque_ref)) {
@@ -826,13 +827,13 @@ fn render_pool(
                                     ui.add_space(6.0);
                                     let label = RichText::new(format!("🔌 {}", net.name_label))
                                         .size(12.0)
-                                        .color(if is_sel { crate::ui::theme::rgb(0, 90, 190) } else { crate::ui::theme::rgb(45, 55, 70) });
+                                        .color(if is_sel { crate::ui::theme::active_text(0, 90, 190) } else { crate::ui::theme::rgb(45, 55, 70) });
 
                                     let resp = if is_sel {
                                         let btn = egui::Button::new(label)
-                                            .fill(crate::ui::theme::rgb(204, 232, 255))
-                                            .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(153, 204, 255)))
-                                            .rounding(Rounding::same(2.0));
+                                            .fill(crate::ui::theme::active_fill())
+                                            .stroke(crate::ui::theme::active_stroke())
+                                            .rounding(crate::ui::theme::radius(2.0));
                                         ui.add(btn)
                                     } else {
                                         ui.selectable_label(false, label)
@@ -841,7 +842,7 @@ fn render_pool(
                                     // Right-click context menu on Network
                                     let n_name = net.name_label.clone();
                                     resp.context_menu(|ui| {
-                                        ui.label(RichText::new(format!("Network: {}", n_name)).strong().color(crate::ui::theme::rgb(0, 90, 180)));
+                                        ui.label(RichText::new(format!("Network: {}", n_name)).bold().color(crate::ui::theme::rgb(0, 90, 180)));
                                         ui.separator();
                                         if ui.add_enabled(!state.is_proxmox(), egui::Button::new("⚙ Properties...")).on_disabled_hover_text(crate::ui::PVE_NA).clicked() {
                                             action = TreeAction::OpenProperties(SelectedItem::Network(net.opaque_ref.clone()));
@@ -931,7 +932,7 @@ fn render_vm_row(
                                         let label = RichText::new(format!("{} {}", if vm.is_container() { "📦" } else { "💻" }, vm.name_label))
                                             .size(12.0)
                                             .color(if is_sel {
-                                                crate::ui::theme::rgb(0, 90, 190)
+                                                crate::ui::theme::active_text(0, 90, 190)
                                             } else if is_being_dragged {
                                                 crate::ui::theme::rgb(200, 120, 0)
                                             } else {
@@ -940,14 +941,14 @@ fn render_vm_row(
 
                                         let btn = if is_sel {
                                             egui::Button::new(label)
-                                                .fill(crate::ui::theme::rgb(204, 232, 255))
-                                                .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(153, 204, 255)))
-                                                .rounding(Rounding::same(2.0))
+                                                .fill(crate::ui::theme::active_fill())
+                                                .stroke(crate::ui::theme::active_stroke())
+                                                .rounding(crate::ui::theme::radius(2.0))
                                         } else if is_being_dragged {
                                             egui::Button::new(label)
                                                 .fill(crate::ui::theme::rgb(255, 245, 220))
                                                 .stroke(Stroke::new(1.5_f32, crate::ui::theme::rgb(243, 156, 18)))
-                                                .rounding(Rounding::same(3.0))
+                                                .rounding(crate::ui::theme::radius(3.0))
                                         } else {
                                             egui::Button::new(label).frame(false)
                                         };
@@ -1024,7 +1025,7 @@ fn render_vm_row(
                                         let bulk_here = bulk.clone().filter(|r| r.contains(&v_ref));
                                         resp.context_menu(|ui| {
                                             if let Some(refs) = &bulk_here {
-                                                ui.label(RichText::new(format!("{} VMs selected", refs.len())).strong().color(crate::ui::theme::rgb(0, 90, 180)));
+                                                ui.label(RichText::new(format!("{} VMs selected", refs.len())).bold().color(crate::ui::theme::rgb(0, 90, 180)));
                                                 ui.separator();
                                                 for (label, op) in BULK_OPS {
                                                     if ui.button(*label).clicked() {
@@ -1034,7 +1035,7 @@ fn render_vm_row(
                                                 }
                                                 return;
                                             }
-                                            ui.label(RichText::new(format!("VM: {}", v_name)).strong().color(crate::ui::theme::rgb(0, 90, 180)));
+                                            ui.label(RichText::new(format!("VM: {}", v_name)).bold().color(crate::ui::theme::rgb(0, 90, 180)));
                                             ui.label(RichText::new(badge.label_it()).small().color(badge.color()));
                                             ui.separator();
 
@@ -1173,13 +1174,13 @@ fn render_drag_preview(ui: &mut Ui, dragged_vm: &Option<VmDragPayload>) {
                     egui::Frame::popup(ui.style())
                         .fill(crate::ui::theme::rgb(245, 250, 255))
                         .stroke(Stroke::new(1.5_f32, crate::ui::theme::rgb(0, 120, 215)))
-                        .rounding(Rounding::same(6.0))
+                        .rounding(crate::ui::theme::radius(6.0))
                         .inner_margin(Margin::symmetric(10.0, 6.0))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 ui.label(RichText::new("🚚").size(16.0));
                                 ui.vertical(|ui| {
-                                    ui.label(RichText::new(&payload.vm_name).strong().color(crate::ui::theme::rgb(0, 90, 180)));
+                                    ui.label(RichText::new(&payload.vm_name).bold().color(crate::ui::theme::rgb(0, 90, 180)));
                                     ui.label(
                                         RichText::new("Drop on a host of the same pool to move it, on another pool or its hosts to copy it")
                                             .size(11.0)

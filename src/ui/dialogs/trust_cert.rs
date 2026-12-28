@@ -1,5 +1,6 @@
 //! First-connection certificate confirmation (TOFU with user check), like `ssh`.
 
+use crate::ui::theme::Bold as _;
 use egui::{RichText, Window};
 
 #[derive(Default)]
@@ -40,7 +41,7 @@ pub fn render_trust_dialog(ctx: &egui::Context, d: &mut TrustCertDialog) -> Trus
         .default_width(560.0)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
-            ui.label(RichText::new(format!("First connection to {}", d.key)).strong().size(15.0));
+            ui.label(RichText::new(format!("First connection to {}", d.key)).bold().size(15.0));
             ui.add_space(4.0);
             ui.label("The server uses a certificate this computer has never seen. Before trusting it, compare its fingerprint with the one on the host:");
             ui.add_space(6.0);
@@ -61,7 +62,7 @@ pub fn render_trust_dialog(ctx: &egui::Context, d: &mut TrustCertDialog) -> Trus
             );
             ui.separator();
             ui.horizontal(|ui| {
-                if ui.button(RichText::new("Fingerprints match — trust and connect").strong()).clicked() {
+                if ui.button(RichText::new("Fingerprints match — trust and connect").bold()).clicked() {
                     action = TrustAction::Trust { slot: d.slot, key: d.key.clone(), fingerprint: d.fingerprint.clone() };
                     d.is_open = false;
                 }

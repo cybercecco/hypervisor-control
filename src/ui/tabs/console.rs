@@ -1,5 +1,6 @@
+use crate::ui::theme::Bold as _;
 use std::sync::Arc;
-use egui::{Color32, FontId, Key, Pos2, Rect, RichText, Rounding, Stroke, Ui, Vec2};
+use egui::{Color32, FontId, Key, Pos2, Rect, RichText, Stroke, Ui, Vec2};
 use crate::model::{ClusterState, SelectedItem, VmPowerState, VmRecord};
 use crate::config::RdpLogin;
 use crate::rdp::{RdpSession, RdpTarget, RDP_PORT};
@@ -385,7 +386,7 @@ pub fn console_window(ctx: &egui::Context, state: &ClusterState, key: &str, cons
             egui::Window::new(&title).id(egui::Id::new(("console_window", key))).default_size([760.0, 560.0]).show(ctx, |ui| action = render_console(ui, state, &item, console_manager, true));
             return;
         }
-        let frame = egui::Frame::default().fill(if was { Color32::BLACK } else { crate::ui::theme::rgb(250, 251, 253) }).inner_margin(egui::Margin::same(if was { 0.0 } else { 6.0 }));
+        let frame = egui::Frame::default().fill(if was { Color32::BLACK } else { crate::ui::theme::page_solid() }).inner_margin(egui::Margin::same(if was { 0.0 } else { 6.0 }));
         egui::CentralPanel::default().frame(frame).show(ctx, |ui| action = render_console(ui, state, &item, console_manager, true));
         let now = full(console_manager);
         if now != was {
@@ -624,7 +625,7 @@ fn render_console(
                     )
                     .fill(crate::ui::theme::rgb(238, 241, 246))
                     .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(205, 212, 222)))
-                    .rounding(Rounding::same(3.0));
+                    .rounding(crate::ui::theme::radius(3.0));
 
                     if ui.add_enabled(session.selected_iso != "< empty >", btn_eject).clicked() {
                         session.selected_iso = "< empty >".to_string();
@@ -640,7 +641,7 @@ fn render_console(
                     )
                     .fill(crate::ui::theme::rgb(238, 241, 246))
                     .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(205, 212, 222)))
-                    .rounding(Rounding::same(3.0));
+                    .rounding(crate::ui::theme::radius(3.0));
 
                     // A container console is a text terminal: no Ctrl+Alt+Del
                     if ui.add_enabled(is_running && !vm.is_container(), btn_cad)
@@ -652,7 +653,7 @@ fn render_console(
                     }
 
                     // Scale Checkbox
-                    ui.checkbox(&mut session.scale, RichText::new("Scale").size(12.0).color(crate::ui::theme::rgb(40, 50, 65)));
+                    crate::ui::theme::checkbox(ui, &mut session.scale, RichText::new("Scale").size(12.0).color(crate::ui::theme::rgb(40, 50, 65)));
 
                     // Undock (Alt+Shift+U)
                     let btn_undock = egui::Button::new(
@@ -660,7 +661,7 @@ fn render_console(
                     )
                     .fill(crate::ui::theme::rgb(238, 241, 246))
                     .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(205, 212, 222)))
-                    .rounding(Rounding::same(3.0));
+                    .rounding(crate::ui::theme::radius(3.0));
 
                     if ui.add_enabled(is_running || session.undocked, btn_undock)
                         .on_hover_text(if session.undocked { "Back to the Console tab (closing this window does the same)" } else { "Show this console in a window of its own" })
@@ -678,7 +679,7 @@ fn render_console(
                         )
                         .fill(crate::ui::theme::rgb(238, 241, 246))
                         .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(205, 212, 222)))
-                        .rounding(Rounding::same(3.0));
+                        .rounding(crate::ui::theme::radius(3.0));
 
                         let can_rdp = is_running && rdp_target.is_some();
                         let resp = ui.add_enabled(session.rdp_mode || can_rdp, btn_rdp)
@@ -721,7 +722,7 @@ fn render_console(
                         )
                         .fill(crate::ui::theme::rgb(238, 241, 246))
                         .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(205, 212, 222)))
-                        .rounding(Rounding::same(3.0));
+                        .rounding(crate::ui::theme::radius(3.0));
 
                         let resp = ui.add_enabled(is_running && (has_ip || ssh_linked), btn_ssh)
                             .on_hover_text("SSH session in the Remote tab, with the login saved there");
@@ -749,7 +750,7 @@ fn render_console(
                     )
                     .fill(crate::ui::theme::rgb(238, 241, 246))
                     .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(205, 212, 222)))
-                    .rounding(Rounding::same(3.0));
+                    .rounding(crate::ui::theme::radius(3.0));
 
                     if ui.add_enabled(is_running, btn_full).clicked() {
                         session.fullscreen = !session.fullscreen;
@@ -766,7 +767,7 @@ fn render_console(
                             let st = session.rdp_session.as_ref().map(|r| r.status.lock().map(|s| s.clone()).unwrap_or(VncStatus::Disconnected { error: None }));
                             match st {
                                 Some(VncStatus::Connected { width, height, .. }) => {
-                                    ui.label(RichText::new(format!("⏺ Remote Desktop ({}x{})", width, height)).size(11.5).color(crate::ui::theme::rgb(30, 150, 60)).strong());
+                                    ui.label(RichText::new(format!("⏺ Remote Desktop ({}x{})", width, height)).size(11.5).color(crate::ui::theme::rgb(30, 150, 60)).bold());
                                     ui.separator();
                                     keyboard_mode_badge(ui, true, session.is_focused);
                                 }
@@ -774,7 +775,7 @@ fn render_console(
                                     ui.label(RichText::new("🔴 Remote Desktop not connected").size(11.5).color(crate::ui::theme::rgb(210, 40, 40)));
                                 }
                                 _ => {
-                                    ui.label(RichText::new("⏺ Connecting Remote Desktop...").size(11.5).color(crate::ui::theme::rgb(200, 140, 20)).strong());
+                                    ui.label(RichText::new("⏺ Connecting Remote Desktop...").size(11.5).color(crate::ui::theme::rgb(200, 140, 20)).bold());
                                 }
                             }
                         } else if is_running {
@@ -783,12 +784,12 @@ fn render_console(
                                 match st {
                                     VncStatus::Connected { width, height, .. } => {
                                         let status_text = format!("⏺ VGA Live ({}x{} RFB)", width, height);
-                                        ui.label(RichText::new(status_text).size(11.5).color(crate::ui::theme::rgb(30, 150, 60)).strong());
+                                        ui.label(RichText::new(status_text).size(11.5).color(crate::ui::theme::rgb(30, 150, 60)).bold());
                                         ui.separator();
                                         keyboard_mode_badge(ui, vnc.supports_scancodes(), session.is_focused);
                                     }
                                     VncStatus::Connecting { .. } => {
-                                        ui.label(RichText::new("⏺ Connecting RFB...").size(11.5).color(crate::ui::theme::rgb(200, 140, 20)).strong());
+                                        ui.label(RichText::new("⏺ Connecting RFB...").size(11.5).color(crate::ui::theme::rgb(200, 140, 20)).bold());
                                     }
                                     VncStatus::Disconnected { error } => {
                                         let err_desc = match error.as_deref() {
@@ -810,10 +811,10 @@ fn render_console(
                                 } else {
                                     crate::ui::theme::rgb(30, 150, 60)
                                 };
-                                ui.label(RichText::new(status_text).size(11.5).color(col).strong());
+                                ui.label(RichText::new(status_text).size(11.5).color(col).bold());
                             }
                         } else if let Some(op) = state.power_pending(&vm.opaque_ref) {
-                            ui.label(RichText::new(format!("{}...", op.verb())).size(11.5).color(crate::ui::theme::rgb(190, 130, 0)).strong());
+                            ui.label(RichText::new(format!("{}...", op.verb())).size(11.5).color(crate::ui::theme::rgb(190, 130, 0)).bold());
                         } else {
                             ui.label(RichText::new(format!("🔴 Disconnected ({})", vm.power_state)).size(11.5).color(crate::ui::theme::rgb(210, 40, 40)));
                         }
@@ -882,7 +883,7 @@ fn render_console(
                     );
 
                     let btn_rect = Rect::from_center_size(Pos2::new(center.x, center.y + 70.0), Vec2::new(150.0, 32.0));
-                    if ui.put(btn_rect, egui::Button::new(RichText::new("▶ Power On VM").size(13.0).color(crate::ui::theme::map(Color32::WHITE))).fill(crate::ui::theme::rgb(0, 120, 215))).clicked() {
+                    if ui.put(btn_rect, egui::Button::new(RichText::new("▶ Power On VM").size(13.0).color(crate::ui::theme::on_primary())).fill(crate::ui::theme::primary(0, 120, 215))).clicked() {
                         action = ConsoleAction::StartVm(vm.opaque_ref.clone());
                     }
                     return action;
@@ -908,7 +909,7 @@ fn render_console(
                             .show(ui.ctx(), |ui| {
                                 let fr = egui::Frame::popup(ui.style()).inner_margin(egui::Margin::symmetric(10.0, 6.0)).show(ui, |ui| {
                                     ui.horizontal(|ui| {
-                                        ui.label(RichText::new(&vm.name_label).strong());
+                                        ui.label(RichText::new(&vm.name_label).bold());
                                         ui.separator();
                                         if ui.button("Exit fullscreen (Ctrl+Enter)").clicked() {
                                             session.fullscreen = false;
@@ -979,7 +980,7 @@ fn render_console(
                             .show(ui.ctx(), |ui| {
                                 egui::Frame::popup(ui.style()).inner_margin(egui::Margin::same(14.0)).show(ui, |ui| {
                                     ui.set_width(370.0);
-                                    ui.label(RichText::new(format!("🖥 Remote Desktop to {}", host)).strong().size(14.0));
+                                    ui.label(RichText::new(format!("🖥 Remote Desktop to {}", host)).bold().size(14.0));
                                     ui.label(RichText::new(&vm.name_label).size(12.0).color(crate::ui::theme::rgb(100, 110, 125)));
                                     if let Some(e) = &p.error {
                                         ui.add_space(4.0);
@@ -1000,7 +1001,7 @@ fn render_console(
                                         ui.add(egui::TextEdit::singleline(&mut p.domain).hint_text("optional").desired_width(240.0));
                                         ui.end_row();
                                     });
-                                    ui.checkbox(&mut p.remember, "Remember on this PC (encrypted)");
+                                    crate::ui::theme::checkbox(ui, &mut p.remember, "Remember on this PC (encrypted)");
                                     ui.add_space(6.0);
                                     ui.horizontal(|ui| {
                                         if ui.add_enabled(!p.username.trim().is_empty(), egui::Button::new("Connect")).clicked() {
@@ -1176,7 +1177,7 @@ fn render_console(
                                 tex.id(),
                                 image_rect,
                                 Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0)),
-                                crate::ui::theme::map(Color32::WHITE),
+                                Color32::WHITE,
                             );
                         }
                     } else if let VncStatus::Connecting { message } = st {
@@ -1221,7 +1222,7 @@ fn render_console(
                         );
                         if let Some((key, fingerprint)) = untrusted {
                             let trust_btn = Rect::from_center_size(Pos2::new(center.x, center.y + 70.0), Vec2::new(220.0, 32.0));
-                            if ui.put(trust_btn, egui::Button::new(RichText::new("🔐 Verify certificate...").size(13.0).color(crate::ui::theme::map(Color32::WHITE))).fill(crate::ui::theme::rgb(0, 120, 215))).clicked() {
+                            if ui.put(trust_btn, egui::Button::new(RichText::new("🔐 Verify certificate...").size(13.0).color(crate::ui::theme::on_primary())).fill(crate::ui::theme::primary(0, 120, 215))).clicked() {
                                 action = ConsoleAction::TrustCert { key, fingerprint };
                             }
                             return action;
@@ -1229,7 +1230,7 @@ fn render_console(
 
                         if vnc.is_rdp() {
                             let y = center.y + 80.0;
-                            let btn = |label: &str| egui::Button::new(RichText::new(label).size(13.0).color(crate::ui::theme::map(Color32::WHITE))).fill(crate::ui::theme::rgb(0, 120, 215));
+                            let btn = |label: &str| egui::Button::new(RichText::new(label).size(13.0).color(crate::ui::theme::on_primary())).fill(crate::ui::theme::primary(0, 120, 215));
                             if ui.put(Rect::from_center_size(Pos2::new(center.x - 190.0, y), Vec2::new(170.0, 32.0)), btn("↻ Reconnect")).clicked() {
                                 session.rdp_session = None;
                             }
@@ -1253,7 +1254,7 @@ fn render_console(
                             );
                         }
                         let reconn_btn = Rect::from_center_size(Pos2::new(center.x, center.y + 70.0), Vec2::new(180.0, 32.0));
-                        if ui.put(reconn_btn, egui::Button::new(RichText::new("↻ Reconnect Console").size(13.0).color(crate::ui::theme::map(Color32::WHITE))).fill(crate::ui::theme::rgb(0, 120, 215))).clicked() {
+                        if ui.put(reconn_btn, egui::Button::new(RichText::new("↻ Reconnect Console").size(13.0).color(crate::ui::theme::on_primary())).fill(crate::ui::theme::primary(0, 120, 215))).clicked() {
                             session.vnc_session = None;
                             session.reconnect_at = None;
                             session.reconnect_tries = 0;
@@ -1357,7 +1358,7 @@ pub(crate) fn keyboard_mode_badge(ui: &mut Ui, scancodes: bool, captured: bool) 
     };
     let mut rt = RichText::new(text).size(11.5).color(color);
     if captured {
-        rt = rt.strong();
+        rt = rt.bold();
     }
     ui.label(rt).on_hover_text(tip);
 }

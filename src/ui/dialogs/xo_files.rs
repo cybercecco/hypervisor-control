@@ -1,6 +1,7 @@
 //! File-level restore window: pick disk / partition, browse folders,
 //! select files and folders, download them as an archive.
 
+use crate::ui::theme::Bold as _;
 use crate::xo::{FileEntry, Partition, RestorePoint};
 use egui::{ComboBox, RichText, ScrollArea, Window};
 use std::collections::BTreeSet;
@@ -182,7 +183,7 @@ pub fn render_xo_files(ctx: &egui::Context, d: &mut XoFilesDialog) -> XoFilesAct
                         let full = join(&d.path, &e.name);
                         ui.horizontal(|ui| {
                             let mut checked = d.selected.contains(&full);
-                            if ui.checkbox(&mut checked, "").changed() {
+                            if crate::ui::theme::checkbox(ui, &mut checked, "").changed() {
                                 if checked {
                                     d.selected.insert(full.clone());
                                 } else {
@@ -211,7 +212,7 @@ pub fn render_xo_files(ctx: &egui::Context, d: &mut XoFilesDialog) -> XoFilesAct
                 });
             });
             if ui
-                .add_enabled(!d.selected.is_empty() && !d.dest_dir.trim().is_empty(), egui::Button::new(RichText::new("⬇ Download selected").strong()))
+                .add_enabled(!d.selected.is_empty() && !d.dest_dir.trim().is_empty(), egui::Button::new(RichText::new("⬇ Download selected").bold()))
                 .clicked()
             {
                 action = XoFilesAction::Download {

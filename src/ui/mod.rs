@@ -55,9 +55,13 @@ mod glyph_tests {
         }
         let mut files = Vec::new();
         walk(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
-        let ctx = egui::Context::default();
-        let _ = ctx.run(Default::default(), |_| {});
-        let font = egui::FontId::proportional(13.0);
+        let contexts = [true, false].map(|legacy| {
+            let ctx = egui::Context::default();
+            ctx.set_fonts(super::theme::fonts(legacy));
+            let _ = ctx.run(Default::default(), |_| {});
+            ctx
+        });
+        let families = [egui::FontFamily::Proportional, super::theme::semibold()].map(|f| egui::FontId::new(13.0, f));
         let mut missing = Vec::new();
         for f in files {
             let text = std::fs::read_to_string(&f).unwrap();
@@ -70,7 +74,7 @@ mod glyph_tests {
                     continue;
                 }
                 for c in line.chars().filter(|c| !c.is_ascii() && *c != '\u{fe0f}') {
-                    if !ctx.fonts(|fonts| fonts.has_glyph(&font, c)) {
+                    if !contexts.iter().all(|ctx| ctx.fonts(|fonts| families.iter().all(|f| fonts.has_glyph(f, c)))) {
                         missing.push(format!("{}:{} {:?} U+{:04X}", f.display(), n + 1, c, c as u32));
                     }
                 }

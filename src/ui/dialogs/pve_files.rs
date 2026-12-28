@@ -1,5 +1,6 @@
 //! File-level restore from a Proxmox Backup Server backup: browse and download.
 
+use crate::ui::theme::Bold as _;
 use crate::pve::extra::{FileEntry, Volume};
 use egui::{Color32, RichText, ScrollArea, Window};
 use std::collections::BTreeMap;
@@ -169,7 +170,7 @@ pub fn render_pve_files(ctx: &egui::Context, d: &mut PveFilesDialog) -> PveFiles
         });
         ui.horizontal(|ui| {
             if ui
-                .add_enabled(!d.selected.is_empty() && !d.dest_dir.trim().is_empty(), egui::Button::new(RichText::new("⬇ Download selected").strong()))
+                .add_enabled(!d.selected.is_empty() && !d.dest_dir.trim().is_empty(), egui::Button::new(RichText::new("⬇ Download selected").bold()))
                 .clicked()
             {
                 let items = d.selected.iter().map(|(fp, (n, dir))| (fp.clone(), n.clone(), *dir)).collect();

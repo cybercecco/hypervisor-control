@@ -3,6 +3,7 @@
 //! Hardware, cloud-init, guest agent, disks and remote migration are in
 //! `pve_guest_ext`.
 
+use crate::ui::theme::Bold as _;
 use super::pve_admin::PveDataCache;
 use super::pve_guest_ext::{self as ext, GuestExt};
 use super::pve_create::{node_names, storages};
@@ -166,7 +167,7 @@ pub fn render_pve_guest(ctx: &egui::Context, d: &mut PveGuestDialog, state: &Clu
             ui.separator();
 
             if let Some((question, call)) = d.confirm.clone() {
-                ui.label(RichText::new(question).color(crate::ui::theme::rgb(190, 90, 0)).strong());
+                ui.label(RichText::new(question).color(crate::ui::theme::rgb(190, 90, 0)).bold());
                 ui.horizontal(|ui| {
                     if ui.button("Yes, continue").clicked() {
                         out.push(XenCommand::PveCall(call));
@@ -252,7 +253,7 @@ fn options(ui: &mut egui::Ui, d: &mut PveGuestDialog, cache: &mut PveDataCache, 
     let mut reload = false;
     egui::Grid::new("pve_guest_opts").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
         ui.label("Start at boot");
-        ui.checkbox(&mut o.onboot, "start this guest when its node boots");
+        crate::ui::theme::checkbox(ui, &mut o.onboot, "start this guest when its node boots");
         ui.end_row();
         ui.label("Start order");
         ui.horizontal(|ui| {
@@ -265,7 +266,7 @@ fn options(ui: &mut egui::Ui, d: &mut PveGuestDialog, cache: &mut PveDataCache, 
         });
         ui.end_row();
         ui.label("Protection");
-        ui.checkbox(&mut o.protection, "block deletion of the guest and its disks");
+        crate::ui::theme::checkbox(ui, &mut o.protection, "block deletion of the guest and its disks");
         ui.end_row();
         ui.label("Tags");
         ui.add(egui::TextEdit::singleline(&mut d.tags_text).desired_width(320.0).hint_text("prod web (separated by spaces)"));
@@ -403,7 +404,7 @@ fn move_section(ui: &mut egui::Ui, d: &mut PveGuestDialog, state: &ClusterState,
         });
         ui.end_row();
         ui.label("");
-        ui.checkbox(&mut d.move_delete, "delete the source copy afterwards (otherwise it stays as an unused disk)");
+        crate::ui::theme::checkbox(ui, &mut d.move_delete, "delete the source copy afterwards (otherwise it stays as an unused disk)");
         ui.end_row();
     });
     ui.add_space(8.0);
@@ -436,13 +437,13 @@ fn firewall(ui: &mut egui::Ui, d: &mut PveGuestDialog, cache: &PveDataCache, out
     ScrollArea::vertical().max_height(200.0).show(ui, |ui| {
         egui::Grid::new("pve_fw_rules").num_columns(8).striped(true).spacing([10.0, 4.0]).show(ui, |ui| {
             for h in ["#", "On", "Dir", "Action", "Proto / macro", "Source", "Dest : port", ""] {
-                ui.label(RichText::new(h).strong());
+                ui.label(RichText::new(h).bold());
             }
             ui.end_row();
             for r in &rules {
                 ui.label(r.pos.to_string());
                 let mut on = r.enable;
-                if ui.checkbox(&mut on, "").changed() {
+                if crate::ui::theme::checkbox(ui, &mut on, "").changed() {
                     out.push(XenCommand::PveCall(admin::fw_rule_toggle(&base, r.pos, on).then(rules_q.clone())));
                 }
                 ui.label(&r.dir);
@@ -462,7 +463,7 @@ fn firewall(ui: &mut egui::Ui, d: &mut PveGuestDialog, cache: &PveDataCache, out
         }
     });
     ui.separator();
-    ui.label(RichText::new("New rule").strong());
+    ui.label(RichText::new("New rule").bold());
     ui.horizontal_wrapped(|ui| {
         ComboBox::from_id_salt("fw_dir").selected_text(d.rule.dir.clone()).width(50.0).show_ui(ui, |ui| {
             for x in ["in", "out"] {

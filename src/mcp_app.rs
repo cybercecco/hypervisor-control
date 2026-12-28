@@ -1,6 +1,7 @@
 //! App side of the MCP server: answers the AI's reads from the open pools,
 //! queues its changes for the user's approval, and the settings window.
 
+use crate::ui::theme::Bold as _;
 use crate::mcp::{self, McpRequest};
 use crate::model::{ClusterState, SelectedItem, VmPowerState, VmRecord};
 use crate::xenapi::XenCommand;
@@ -676,10 +677,10 @@ impl XcpCenterApp {
                 for p in &self.mcp.pending {
                     ui.group(|ui| {
                         let col = if p.danger { crate::ui::theme::rgb(190, 50, 30) } else { crate::ui::theme::rgb(30, 40, 55) };
-                        ui.label(RichText::new(&p.summary).strong().color(col));
+                        ui.label(RichText::new(&p.summary).bold().color(col));
                         ui.label(RichText::new(format!("Pool: {} · asked {} s ago", p.pool, p.at.elapsed().as_secs())).small().color(crate::ui::theme::map(Color32::GRAY)));
                         ui.horizontal(|ui| {
-                            if ui.button(RichText::new("✔ Approve").strong()).clicked() {
+                            if ui.button(RichText::new("✔ Approve").bold()).clicked() {
                                 approve.push(p.id);
                             }
                             if ui.button("✖ Deny").clicked() {
@@ -723,7 +724,7 @@ impl XcpCenterApp {
             ui.label("Lets an AI client (Claude Desktop, Claude Code, other MCP clients) on this PC read the open pools, VMs, hosts, storage and backups, and ask for operations. Every change waits for your approval in this window; credentials are never given out.");
             ui.add_space(6.0);
             let mut en = self.app_config.mcp.enabled;
-            if ui.checkbox(&mut en, "Enable the MCP server (this PC only, 127.0.0.1)").changed() {
+            if crate::ui::theme::checkbox(ui, &mut en, "Enable the MCP server (this PC only, 127.0.0.1)").changed() {
                 if en && token.is_none() {
                     if let Ok(t) = crate::config::vault::encrypt(TOKEN_VAULT_ID, &mcp::new_token()) {
                         self.app_config.mcp.token = t;
@@ -762,7 +763,7 @@ impl XcpCenterApp {
                         ui.monospace(shown);
                     });
                     ui.horizontal(|ui| {
-                        ui.checkbox(&mut self.mcp.show_token, "Show");
+                        crate::ui::theme::checkbox(ui, &mut self.mcp.show_token, "Show");
                         if ui.button("📋 Copy token").clicked() {
                             ui.output_mut(|o| o.copied_text = t.clone());
                             self.mcp.copied = Some(Instant::now());
@@ -776,10 +777,10 @@ impl XcpCenterApp {
                         }
                     });
                     ui.add_space(4.0);
-                    ui.label(RichText::new("Claude Code:").strong());
+                    ui.label(RichText::new("Claude Code:").bold());
                     let cmd = format!("claude mcp add --transport http hypervisor {} --header \"Authorization: Bearer {}\"", url, if self.mcp.show_token { t.as_str() } else { "<token>" });
                     ui.add(egui::TextEdit::multiline(&mut cmd.clone()).desired_rows(2).desired_width(f32::INFINITY).font(egui::TextStyle::Monospace));
-                    ui.label(RichText::new("Other clients (JSON configuration):").strong());
+                    ui.label(RichText::new("Other clients (JSON configuration):").bold());
                     let cfg = format!(
                         "{{\n  \"mcpServers\": {{\n    \"hypervisor\": {{\n      \"type\": \"http\",\n      \"url\": \"{}\",\n      \"headers\": {{ \"Authorization\": \"Bearer {}\" }}\n    }}\n  }}\n}}",
                         url,

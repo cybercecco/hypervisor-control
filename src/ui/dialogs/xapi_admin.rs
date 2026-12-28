@@ -4,6 +4,7 @@
 //! and USB passthrough live in `xapi_admin_vm`. Plus the cache of the answers
 //! to `XapiQuery`.
 
+use crate::ui::theme::Bold as _;
 use super::xapi_admin_vm::{self as vmui, VmUi};
 use crate::model::{ClusterState, VmPowerState};
 use crate::xenapi::admin::{self, Call, Query};
@@ -242,7 +243,7 @@ pub fn render_xapi_admin(ctx: &egui::Context, d: &mut XapiAdminDialog, state: &C
         .show(ctx, |ui| {
             for (group, list) in [("Pool", &POOL_SECTIONS[..]), ("Host", &HOST_SECTIONS[..]), ("VM", &VM_SECTIONS[..])] {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new(format!("{}:", group)).strong().color(crate::ui::theme::map(Color32::GRAY)));
+                    ui.label(RichText::new(format!("{}:", group)).bold().color(crate::ui::theme::map(Color32::GRAY)));
                     for (s, label) in list {
                         if ui.selectable_label(d.section == *s, *label).clicked() {
                             d.section = *s;
@@ -285,7 +286,7 @@ pub fn render_xapi_admin(ctx: &egui::Context, d: &mut XapiAdminDialog, state: &C
             }
 
             if let Some((question, call)) = d.confirm.clone() {
-                ui.label(orange(question).strong());
+                ui.label(orange(question).bold());
                 ui.horizontal(|ui| {
                     if ui.button("Yes, continue").clicked() {
                         out.push(XenCommand::XapiCall(call));
@@ -388,7 +389,7 @@ fn alerts(ui: &mut egui::Ui, d: &mut XapiAdminDialog, state: &ClusterState, cach
     ScrollArea::vertical().id_salt("xapi_alerts").max_height(400.0).show(ui, |ui| {
         egui::Grid::new("xapi_alerts_grid").num_columns(5).striped(true).spacing([12.0, 3.0]).show(ui, |ui| {
             for h in ["Severity", "Time", "Alert", "Object", ""] {
-                ui.label(RichText::new(h).strong());
+                ui.label(RichText::new(h).bold());
             }
             ui.end_row();
             for m in shown.iter().take(500) {
@@ -424,7 +425,7 @@ fn maintenance(ui: &mut egui::Ui, d: &mut XapiAdminDialog, state: &ClusterState,
     };
     let running: Vec<&crate::model::VmRecord> = state.vms.iter().filter(|v| v.host_ref == host.opaque_ref && v.power_state == VmPowerState::Running && !v.is_template).collect();
     ui.horizontal(|ui| {
-        ui.label(RichText::new(&host.name_label).strong());
+        ui.label(RichText::new(&host.name_label).bold());
         if host.is_master {
             ui.label(orange("pool master"));
         }
@@ -437,7 +438,7 @@ fn maintenance(ui: &mut egui::Ui, d: &mut XapiAdminDialog, state: &ClusterState,
     });
     ui.add_space(4.0);
     let key = admin::q_evac_blockers(&host.opaque_ref).key;
-    ui.label(RichText::new("Evacuation check").strong());
+    ui.label(RichText::new("Evacuation check").bold());
     if !pending(ui, cache, &key) {
         let blockers = admin::evac_blockers(cache.ok(&key).unwrap_or(&Value::Null));
         if blockers.is_empty() {
@@ -524,7 +525,7 @@ fn updates(ui: &mut egui::Ui, d: &mut XapiAdminDialog, state: &ClusterState, cac
                 ScrollArea::vertical().id_salt("xapi_updates").max_height(380.0).show(ui, |ui| {
                     egui::Grid::new("xapi_updates_grid").num_columns(3).striped(true).spacing([14.0, 3.0]).show(ui, |ui| {
                         for h in ["Package", "Version", "Description"] {
-                            ui.label(RichText::new(h).strong());
+                            ui.label(RichText::new(h).bold());
                         }
                         ui.end_row();
                         for u in &list {
@@ -570,7 +571,7 @@ fn access(ui: &mut egui::Ui, d: &mut XapiAdminDialog, state: &ClusterState, cach
     }
     let auth_type = cache.ok(&admin::q_auth_type(&master).key).and_then(|v| v.as_str()).unwrap_or("").to_string();
     let domain = cache.ok(&admin::q_auth_domain(&master).key).and_then(|v| v.as_str()).unwrap_or("").to_string();
-    ui.label(RichText::new("Active Directory").strong());
+    ui.label(RichText::new("Active Directory").bold());
     if pending(ui, cache, &admin::q_auth_type(&master).key) {
         return;
     }
@@ -618,7 +619,7 @@ fn access(ui: &mut egui::Ui, d: &mut XapiAdminDialog, state: &ClusterState, cach
         });
     }
     ui.separator();
-    ui.label(RichText::new("Users and roles (RBAC)").strong());
+    ui.label(RichText::new("Users and roles (RBAC)").bold());
     let skey = admin::q_subjects().key;
     let rkey = admin::q_roles().key;
     if pending(ui, cache, &skey) || pending(ui, cache, &rkey) {
@@ -681,7 +682,7 @@ fn certificates(ui: &mut egui::Ui, state: &ClusterState, cache: &XapiDataCache) 
     let now = now_unix();
     egui::Grid::new("xapi_certs").num_columns(5).striped(true).spacing([14.0, 3.0]).show(ui, |ui| {
         for h in ["Type", "Host / name", "Valid from", "Expires", "Days left"] {
-            ui.label(RichText::new(h).strong());
+            ui.label(RichText::new(h).bold());
         }
         ui.end_row();
         for c in &certs {
@@ -728,7 +729,7 @@ fn hardware(ui: &mut egui::Ui, d: &mut XapiAdminDialog, state: &ClusterState, ca
     ScrollArea::vertical().id_salt("xapi_hw").max_height(400.0).show(ui, |ui| {
         egui::Grid::new(("xapi_hw_grid", i)).num_columns(fields.len()).striped(true).spacing([14.0, 3.0]).show(ui, |ui| {
             for f in fields {
-                ui.label(RichText::new(*f).strong());
+                ui.label(RichText::new(*f).bold());
             }
             ui.end_row();
             for r in &rows {
