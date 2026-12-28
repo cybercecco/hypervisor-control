@@ -8,6 +8,7 @@ pub mod admin;
 pub mod ha;
 pub mod rrd;
 pub mod transfer;
+pub mod vm_settings;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct JsonRpcRequest {

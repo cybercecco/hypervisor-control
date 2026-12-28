@@ -738,9 +738,11 @@ fn handle_op(ctx: &Ctx, cmd: XenCommand) {
         }
         XenCommand::VmUpdateProperties { vm_ref, name, description, vcpus, host_affinity: _ } => {
             let r = ctx.guest(&vm_ref).and_then(|g| {
-                let cores = vcpus.max(1).to_string();
+                let cores = new_cores(&ctx.config(&g)?, vcpus)?.map(|c| c.to_string());
                 let name_key = if g.kind == "lxc" { "hostname" } else { "name" };
-                ctx.set_config(&g, &[(name_key, name.as_str()), ("description", description.as_str()), ("cores", cores.as_str())]).map(ok)
+                let mut params = vec![(name_key, name.as_str()), ("description", description.as_str())];
+                params.extend(cores.as_deref().map(|c| ("cores", c)));
+                ctx.set_config(&g, &params).map(ok)
             });
             ctx.done(format!("Properties of {}", vm_ref.trim_start_matches("pve:")), r);
         }
@@ -1350,5 +1352,36 @@ mod tests {
     fn names() {
         assert_eq!(command_name(&XenCommand::HaDisable), "HaDisable");
         assert_eq!(command_name(&XenCommand::VmDestroy { vm_ref: "x".into() }), "VmDestroy");
+    }
+}
+
+/// Cores per socket that give `vcpus` in total; None when `vcpus` is 0 (not changed by the user).
+fn new_cores(cfg: &Value, vcpus: u32) -> Result<Option<u32>, String> {
+    if vcpus == 0 {
+        return Ok(None);
+    }
+    if cfg.get("vcpus").is_some() {
+        return Err("this guest has its own limit of active vCPUs: change its CPUs in Proxmox".into());
+    }
+    let sockets = cfg.get("sockets").and_then(|v| v.as_u64().or_else(|| v.as_str()?.parse().ok())).unwrap_or(1).max(1) as u32;
+    if vcpus % sockets != 0 {
+        return Err(format!("{} vCPUs cannot be split over {} sockets: change the sockets in Guest Options", vcpus, sockets));
+    }
+    Ok(Some(vcpus / sockets))
+}
+
+#[cfg(test)]
+mod cores_tests {
+    use super::new_cores;
+    use serde_json::json;
+
+    #[test]
+    fn sockets_are_not_multiplied() {
+        let two = json!({"sockets": 2, "cores": 4});
+        assert_eq!(new_cores(&two, 0), Ok(None), "a rename leaves the CPUs alone");
+        assert_eq!(new_cores(&two, 4), Ok(Some(2)));
+        assert!(new_cores(&two, 5).is_err());
+        assert!(new_cores(&json!({"sockets": 1, "cores": 4, "vcpus": 2}), 4).is_err());
+        assert_eq!(new_cores(&json!({"cores": 2}), 4), Ok(Some(4)));
     }
 }

@@ -31,6 +31,10 @@ impl XapiDataCache {
     pub fn put(&mut self, key: String, data: Result<Value, String>) {
         self.data.insert(key, data);
     }
+    /// The next `get` waits for a new answer
+    pub fn forget(&mut self, key: &str) {
+        self.data.remove(key);
+    }
     /// None = still loading
     pub fn get(&self, key: &str) -> Option<&Result<Value, String>> {
         self.data.get(key)

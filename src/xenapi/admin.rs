@@ -44,6 +44,8 @@ pub struct Call {
     pub label: String,
     pub steps: Vec<Step>,
     pub best_effort: bool,
+    /// Run, ignoring their errors, when a step fails: they undo the steps before it
+    pub undo: Vec<Step>,
     /// Re-read after the call (also after a failure), so the window shows the new state
     pub requery: Vec<Query>,
 }
@@ -66,7 +68,7 @@ pub const NULL_REF: &str = "OpaqueRef:NULL";
 
 impl Call {
     pub fn new(label: impl Into<String>) -> Self {
-        Call { label: label.into(), steps: Vec::new(), best_effort: false, requery: Vec::new() }
+        Call { label: label.into(), steps: Vec::new(), best_effort: false, undo: Vec::new(), requery: Vec::new() }
     }
     pub fn step(mut self, method: &str, params: Vec<Value>) -> Self {
         self.steps.push(Step { method: method.to_string(), params, ignore_error: false });
@@ -77,16 +79,21 @@ impl Call {
         self.steps.push(Step { method: method.to_string(), params, ignore_error: true });
         self
     }
+    /// A step that runs only if the call fails
+    pub fn on_failure(mut self, method: &str, params: Vec<Value>) -> Self {
+        self.undo.push(Step { method: method.to_string(), params, ignore_error: true });
+        self
+    }
     pub fn then(mut self, q: Query) -> Self {
         self.requery.push(q);
         self
     }
-    fn best_effort(mut self) -> Self {
+    pub(super) fn best_effort(mut self) -> Self {
         self.best_effort = true;
         self
     }
     #[cfg(test)]
-    fn methods(&self) -> Vec<&str> {
+    pub(crate) fn methods(&self) -> Vec<&str> {
         self.steps.iter().map(|s| s.method.as_str()).collect()
     }
 }
@@ -122,6 +129,11 @@ pub fn run_call(call: &Call, sess: &str, exec: &mut dyn FnMut(&str, Vec<Value>) 
                 if call.best_effort {
                     failed.push(format!("{}: {}", st.method, e));
                     continue;
+                }
+                for u in &call.undo {
+                    let mut params = vec![Value::String(sess.to_string())];
+                    params.extend(u.params.iter().cloned());
+                    let _ = exec(&u.method, params);
                 }
                 return Err(format!("{} failed: {}", st.method, e));
             }
@@ -216,6 +228,30 @@ pub fn enter_maintenance(host: &str, name: &str) -> Call {
         .step("host.disable", vec![s(host)])
         .step("host.evacuate", vec![s(host)])
         .then(q_evac_blockers(host))
+}
+
+/// What happens to the running VMs before their host goes down.
+#[derive(Clone, Debug, PartialEq)]
+pub enum VmsFirst {
+    /// Live-migrate them to the other hosts (`host.evacuate`)
+    Migrate,
+    /// Clean shutdown of these VMs
+    ShutDown(Vec<String>),
+}
+
+/// Reboot or shut down a host. XAPI accepts it only on a disabled host without running VMs:
+/// no new VMs, then the VMs leave, then the host goes down. If a step fails the host is
+/// enabled again (when it was before).
+pub fn host_power(host: &str, name: &str, reboot: bool, was_enabled: bool, vms: VmsFirst) -> Call {
+    let mut c = Call::new(format!("{} host {}", if reboot { "Reboot" } else { "Shut down" }, name));
+    if was_enabled {
+        c = c.step("host.disable", vec![s(host)]).on_failure("host.enable", vec![s(host)]);
+    }
+    c = match vms {
+        VmsFirst::Migrate => c.step("host.evacuate", vec![s(host)]),
+        VmsFirst::ShutDown(refs) => refs.iter().fold(c, |c, vm| c.step("VM.clean_shutdown", vec![s(vm)])),
+    };
+    c.step(if reboot { "host.reboot" } else { "host.shutdown" }, vec![s(host)])
 }
 
 pub fn exit_maintenance(host: &str, name: &str) -> Call {
@@ -1029,6 +1065,27 @@ mod tests {
         let (r, seen) = run(&c, vec![Err("HOST_IS_LIVE".into())]);
         assert_eq!(seen.len(), 1);
         assert!(r.unwrap_err().starts_with("host.disable failed"));
+    }
+
+    #[test]
+    fn host_power_empties_the_host_first() {
+        let c = host_power("OpaqueRef:h", "xcp1", true, true, VmsFirst::Migrate);
+        assert_eq!(c.methods(), ["host.disable", "host.evacuate", "host.reboot"]);
+        let (r, seen) = run(&c, vec![]);
+        assert!(r.is_ok());
+        assert_eq!(seen.len(), 3, "nothing to undo");
+        // a VM that does not shut down: the host stays up and takes VMs again
+        let c = host_power("OpaqueRef:h", "xcp1", false, true, VmsFirst::ShutDown(vec!["OpaqueRef:a".into(), "OpaqueRef:b".into()]));
+        assert_eq!(c.methods(), ["host.disable", "VM.clean_shutdown", "VM.clean_shutdown", "host.shutdown"]);
+        let (r, seen) = run(&c, vec![Ok(Value::Null), Err("VM_MISSING_PV_DRIVERS".into())]);
+        assert!(r.unwrap_err().contains("VM_MISSING_PV_DRIVERS"));
+        assert_eq!(seen.iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["host.disable", "VM.clean_shutdown", "host.enable"]);
+        assert_eq!(seen[2].1, vec![json!("S"), json!("OpaqueRef:h")]);
+        // already in maintenance: it stays there after a failure
+        let c = host_power("OpaqueRef:h", "xcp1", true, false, VmsFirst::ShutDown(vec![]));
+        assert_eq!(c.methods(), ["host.reboot"]);
+        let (_, seen) = run(&c, vec![Err("HOST_IN_USE".into())]);
+        assert_eq!(seen.len(), 1);
     }
 
     #[test]

@@ -24,6 +24,8 @@ pub enum TreeAction {
     OpenConsole { vm_ref: String },
     RebootHost { host_ref: String },
     ShutdownHost { host_ref: String },
+    /// Restart xapi on an XCP-ng host; the VMs keep running
+    RestartToolstack { host_ref: String },
     EnterMaintenance { host_ref: String },
     ExitMaintenance { host_ref: String },
     TakeSnapshot { vm_ref: String, name: String },
@@ -633,12 +635,21 @@ fn render_pool(
                                         ui.close_menu();
                                     }
                                     ui.separator();
-                                    if ui.button("🔄 Reboot Host").clicked() {
+                                    if ui.button("🔄 Reboot Host...").clicked() {
                                         action = TreeAction::RebootHost { host_ref: h_ref.clone() };
                                         ui.close_menu();
                                     }
-                                    if ui.button("⏹ Shut Down Host").clicked() {
+                                    if ui.button("⏹ Shut Down Host...").clicked() {
                                         action = TreeAction::ShutdownHost { host_ref: h_ref.clone() };
+                                        ui.close_menu();
+                                    }
+                                    if ui
+                                        .add_enabled(!state.is_proxmox(), egui::Button::new("🔄 Restart Toolstack (xapi)"))
+                                        .on_hover_text("Restarts the management service only: the VMs keep running")
+                                        .on_disabled_hover_text(crate::ui::PVE_NA)
+                                        .clicked()
+                                    {
+                                        action = TreeAction::RestartToolstack { host_ref: h_ref.clone() };
                                         ui.close_menu();
                                     }
                                     if let Some(node) = crate::pve::map::parse_host_ref(&h_ref) {
@@ -1228,6 +1239,54 @@ mod tests {
         s.connection_address = "Connection failed".into();
         assert_eq!(pool_status(&s).0, crate::ui::theme::rgb(210, 50, 50));
         assert!(pool_status(&ClusterState::mock_cluster()).1.contains("Demo"));
+    }
+
+    /// Right-click on a host, then a click on the entry: the action names that host.
+    #[test]
+    fn restart_toolstack_from_the_host_menu() {
+        fn find(shape: &egui::Shape, text: &str) -> Option<egui::Pos2> {
+            match shape {
+                egui::Shape::Text(t) if t.galley.text().contains(text) => Some(t.pos + t.galley.size() / 2.0),
+                egui::Shape::Vec(v) => v.iter().find_map(|s| find(s, text)),
+                _ => None,
+            }
+        }
+        let state = ClusterState::mock_cluster();
+        let host = state.hosts[0].clone();
+        let ctx = egui::Context::default();
+        let (mut selected, mut dragged) = (SelectedItem::Host(String::new()), None);
+        let mut frame = |events: Vec<egui::Event>| {
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 1400.0))), events, focused: true, ..Default::default() };
+            let mut action = TreeAction::None;
+            let out = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let pools = [TreePool { slot_id: 0, state: &state, active: true, backups: None }];
+                    action = render_tree_multi(ui, &pools, &mut selected, &mut String::new(), &mut dragged, &mut VmMultiSelect::default()).1;
+                });
+            });
+            (action, out.shapes)
+        };
+        let click = |pos, button| {
+            let b = |pressed| egui::Event::PointerButton { pos, button, pressed, modifiers: Default::default() };
+            [vec![egui::Event::PointerMoved(pos)], vec![b(true)], vec![b(false)]]
+        };
+        let at = |shapes: &[egui::epaint::ClippedShape], text: &str| shapes.iter().find_map(|c| find(&c.shape, text)).unwrap_or_else(|| panic!("{text} not drawn"));
+
+        frame(vec![]);
+        let pos = at(&frame(vec![]).1, &host.name_label);
+        for ev in click(pos, egui::PointerButton::Secondary) {
+            frame(ev);
+        }
+        frame(vec![]);
+        let pos = at(&frame(vec![]).1, "Restart Toolstack");
+        let mut got = TreeAction::None;
+        for ev in click(pos, egui::PointerButton::Primary) {
+            let a = frame(ev).0;
+            if a != TreeAction::None {
+                got = a;
+            }
+        }
+        assert_eq!(got, TreeAction::RestartToolstack { host_ref: host.opaque_ref });
     }
 
     fn payload(slot: u64, host: &str, pve: bool) -> VmDragPayload {

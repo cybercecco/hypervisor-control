@@ -1,6 +1,9 @@
 use crate::ui::theme::Bold as _;
 use egui::{Color32, RichText, ScrollArea, Stroke, Ui};
 use crate::model::{ClusterState, SelectedItem, VmPowerState};
+use crate::xenapi::admin::Call;
+use crate::xenapi::vm_settings::{self, VmContext, VmSettings};
+use serde_json::Value;
 
 #[derive(Debug, Clone)]
 pub struct PropertiesDialog {
@@ -11,26 +14,16 @@ pub struct PropertiesDialog {
     // General Fields
     pub name_label: String,
     pub name_description: String,
-    pub tags: String,
-    pub folder: String,
 
-    // VM Specific: CPU & Topology
+    // Proxmox guest: vCPUs
     pub vcpus: u32,
-    pub max_vcpus: u32,
-    pub cpu_weight: u32,
 
-    // VM Specific: Boot & Startup
-    pub boot_dvd_first: bool,
-    pub boot_params: String,
-    pub auto_power_on: bool,
-    pub start_delay_secs: u32,
-
-    // VM Specific: Home Server / Placement
-    pub home_server_ref: Option<String>,
-
-    // VM Specific: Advanced Options
-    pub viridian_enabled: bool,
-    pub shadow_multiplier: f32,
+    /// XCP-ng VM: settings as read from the server when the window opened
+    loaded: Option<VmSettings>,
+    /// The same, with the user's changes
+    edit: VmSettings,
+    /// The VM record has been asked for
+    asked: bool,
 
     // Pool Specific: Default SR
     pub pool_default_sr_ref: String,
@@ -44,24 +37,27 @@ impl Default for PropertiesDialog {
             selected_category: "General".into(),
             name_label: String::new(),
             name_description: String::new(),
-            tags: String::new(),
-            folder: String::new(),
             vcpus: 2,
-            max_vcpus: 4,
-            cpu_weight: 256,
-            boot_dvd_first: true,
-            boot_params: String::new(),
-            auto_power_on: false,
-            start_delay_secs: 0,
-            home_server_ref: None,
-            viridian_enabled: true,
-            shadow_multiplier: 1.0,
+            loaded: None,
+            edit: VmSettings::default(),
+            asked: false,
             pool_default_sr_ref: String::new(),
         }
     }
 }
 
 impl PropertiesDialog {
+    /// The XCP-ng VM whose record must be read now (once per opening).
+    pub fn vm_to_read(&mut self, state: &ClusterState) -> Option<String> {
+        match &self.target {
+            SelectedItem::Vm(vm) if self.is_open && !self.asked && !state.is_proxmox() => {
+                self.asked = true;
+                Some(vm.clone())
+            }
+            _ => None,
+        }
+    }
+
     pub fn open_for(&mut self, state: &ClusterState, target: SelectedItem) {
         self.open_for_category(state, target, "General");
     }
@@ -70,6 +66,9 @@ impl PropertiesDialog {
         self.is_open = true;
         self.target = target.clone();
         self.selected_category = category.into();
+        self.loaded = None;
+        self.edit = VmSettings::default();
+        self.asked = false;
 
         match &target {
             SelectedItem::Vm(vm_ref) => {
@@ -77,43 +76,29 @@ impl PropertiesDialog {
                     self.name_label = vm.name_label.clone();
                     self.name_description = vm.name_description.clone();
                     self.vcpus = vm.vcpus.max(1);
-                    self.max_vcpus = (vm.vcpus * 2).max(self.vcpus);
-                    self.home_server_ref = if vm.host_ref.is_empty() { None } else { Some(vm.host_ref.clone()) };
-                    self.tags = "production, critical, daily-backup".into();
-                    self.folder = "Infrastructure / Core Services".into();
-                    self.viridian_enabled = vm.os_name.to_lowercase().contains("windows");
-                    self.boot_dvd_first = true;
                 }
             }
             SelectedItem::Host(host_ref) => {
                 if let Some(host) = state.hosts.iter().find(|h| &h.opaque_ref == host_ref) {
                     self.name_label = host.name_label.clone();
                     self.name_description = host.name_description.clone();
-                    self.tags = "hypervisor, node, xeon".into();
-                    self.folder = "Hosts / Production Cluster".into();
                 }
             }
             SelectedItem::Pool(_) | SelectedItem::None => {
                 self.name_label = state.pool.name_label.clone();
                 self.name_description = state.pool.name_description.clone();
                 self.pool_default_sr_ref = state.pool.default_sr_ref.clone();
-                self.tags = "pool, enterprise, xcp-ng".into();
-                self.folder = "Root Infrastructure".into();
             }
             SelectedItem::Sr(sr_ref) => {
                 if let Some(sr) = state.srs.iter().find(|s| &s.opaque_ref == sr_ref) {
                     self.name_label = sr.name_label.clone();
                     self.name_description = sr.name_description.clone();
-                    self.tags = format!("storage, {}, {}", sr.sr_type, if sr.shared { "shared" } else { "local" });
-                    self.folder = "Storage Repositories".into();
                 }
             }
             SelectedItem::Network(net_ref) => {
                 if let Some(net) = state.networks.iter().find(|n| &n.opaque_ref == net_ref) {
                     self.name_label = net.name_label.clone();
                     self.name_description = net.name_description.clone();
-                    self.tags = "network, vlan".into();
-                    self.folder = "Virtual Networks".into();
                 }
             }
         }
@@ -123,13 +108,14 @@ impl PropertiesDialog {
 pub enum PropertiesAction {
     None,
     Cancel,
+    /// XCP-ng: the changed settings
+    Save(Call),
+    /// Proxmox guest
     SaveVm {
         vm_ref: String,
         name: String,
         description: String,
         vcpus: u32,
-        host_affinity: Option<String>,
-        auto_power_on: bool,
     },
     SaveHost {
         host_ref: String,
@@ -148,9 +134,23 @@ pub fn render_properties_dialog(
     ctx: &egui::Context,
     dialog: &mut PropertiesDialog,
     state: &ClusterState,
+    record: Option<&Result<Value, String>>,
 ) -> PropertiesAction {
     if !dialog.is_open {
         return PropertiesAction::None;
+    }
+
+    // the pool was closed, or another one became active
+    let xcp_vm = match &dialog.target {
+        SelectedItem::Vm(r) => {
+            let Some(vm) = state.vms.iter().find(|v| &v.opaque_ref == r) else { return PropertiesAction::Cancel };
+            (!state.is_proxmox()).then_some(vm)
+        }
+        _ => None,
+    };
+    if let (Some(_), None, Some(Ok(rec))) = (xcp_vm, &dialog.loaded, record) {
+        dialog.edit = VmSettings::parse(rec);
+        dialog.loaded = Some(dialog.edit.clone());
     }
 
     let mut action = PropertiesAction::None;
@@ -209,13 +209,13 @@ pub fn render_properties_dialog(
                             ui.set_height(380.0);
                             ScrollArea::vertical().show(ui, |ui| {
                                 let categories: Vec<(&str, &str)> = match &dialog.target {
+                                    SelectedItem::Vm(_) if xcp_vm.is_none() => vec![("General", "📋 General"), ("CPU", "⚡ CPU (vCPUs)")],
                                     SelectedItem::Vm(_) => vec![
                                         ("General", "📋 General"),
-                                        ("CustomFields", "🏷 Custom Fields"),
-                                        ("CPU", "⚡ CPU (vCPUs)"),
+                                        ("CPU", "⚡ CPU & Topology"),
                                         ("BootOptions", "💾 Boot Options"),
-                                        ("HomeServer", "🏠 Home Server"),
-                                        ("StartOptions", "🚀 Start Options"),
+                                        ("StartOptions", "🚀 Start & HA"),
+                                        ("Protection", "🔒 Protection"),
                                         ("Advanced", "⚙ Advanced Options"),
                                     ],
                                     SelectedItem::Host(_) => vec![
@@ -259,14 +259,23 @@ pub fn render_properties_dialog(
                 // RIGHT CONTENT: Property Pages
                 ui.vertical(|ui| {
                     ScrollArea::vertical().show(ui, |ui| {
+                        if let Some(vm) = xcp_vm {
+                            if dialog.loaded.is_some() {
+                                render_vm_page(ui, &dialog.selected_category, &mut dialog.edit, state, vm.power_state.clone());
+                            } else if let Some(Err(e)) = record {
+                                ui.label(RichText::new(format!("The settings of this VM could not be read: {}", e)).color(crate::ui::theme::rgb(190, 40, 40)));
+                            } else {
+                                ui.horizontal(|ui| {
+                                    ui.spinner();
+                                    ui.label("Reading the settings from the server...");
+                                });
+                            }
+                            return;
+                        }
                         match dialog.selected_category.as_str() {
                             "General" => render_page_general(ui, dialog),
                             "CustomFields" => render_page_custom_fields(ui, dialog),
-                            "CPU" => render_page_cpu(ui, dialog, state),
-                            "BootOptions" => render_page_boot_options(ui, dialog),
-                            "HomeServer" => render_page_home_server(ui, dialog, state),
-                            "StartOptions" => render_page_start_options(ui, dialog),
-                            "Advanced" => render_page_advanced(ui, dialog),
+                            "CPU" => render_page_cpu(ui, dialog),
                             "Power" => render_page_power(ui, dialog),
                             "Alerts" => render_page_alerts(ui, dialog),
                             "StorageDefaults" => render_page_storage_defaults(ui, dialog, state),
@@ -294,16 +303,31 @@ pub fn render_properties_dialog(
                     .fill(crate::ui::theme::primary(0, 120, 215))
                     .rounding(crate::ui::theme::radius(3.0));
 
-                    if ui.add(ok_btn).clicked() {
+                    let problem = if xcp_vm.is_none() { None } else if dialog.loaded.is_none() { Some("The settings are not loaded yet.") } else { dialog.edit.problem() };
+                    let ok = ui.add_enabled(problem.is_none(), ok_btn).clicked();
+                    if let (Some(p), true) = (problem, dialog.loaded.is_some()) {
+                        ui.label(RichText::new(p).color(crate::ui::theme::rgb(190, 40, 40)));
+                    }
+                    if ok {
                         match &dialog.target {
+                            SelectedItem::Vm(vm_ref) if xcp_vm.is_some() => {
+                                let host = xcp_vm.and_then(|v| state.hosts.iter().find(|h| h.opaque_ref == v.host_ref)).or(state.hosts.first());
+                                let ctx = VmContext {
+                                    vm: vm_ref,
+                                    pool: &state.pool.opaque_ref,
+                                    running: xcp_vm.is_some_and(|v| v.power_state == VmPowerState::Running),
+                                    host_version: host.map(|h| h.version.as_str()).unwrap_or(""),
+                                };
+                                let call = dialog.loaded.as_ref().and_then(|old| vm_settings::save(&ctx, old, &dialog.edit));
+                                action = call.map_or(PropertiesAction::Cancel, PropertiesAction::Save);
+                            }
                             SelectedItem::Vm(vm_ref) => {
                                 action = PropertiesAction::SaveVm {
                                     vm_ref: vm_ref.clone(),
                                     name: dialog.name_label.trim().to_string(),
                                     description: dialog.name_description.trim().to_string(),
-                                    vcpus: dialog.vcpus,
-                                    host_affinity: dialog.home_server_ref.clone(),
-                                    auto_power_on: dialog.auto_power_on,
+                                    // 0 = not changed: the CPUs of the guest are left alone
+                                    vcpus: if state.vms.iter().any(|v| &v.opaque_ref == vm_ref && v.vcpus.max(1) == dialog.vcpus) { 0 } else { dialog.vcpus },
                                 };
                             }
                             SelectedItem::Host(host_ref) => {
@@ -321,9 +345,9 @@ pub fn render_properties_dialog(
                                     default_sr_ref: if dialog.pool_default_sr_ref.is_empty() { None } else { Some(dialog.pool_default_sr_ref.clone()) },
                                 };
                             }
-                            _ => {
-                                action = PropertiesAction::Cancel;
-                            }
+                            SelectedItem::Sr(r) => action = rename("SR", r, dialog),
+                            SelectedItem::Network(r) => action = rename("network", r, dialog),
+                            SelectedItem::None => action = PropertiesAction::Cancel,
                         }
                     }
                 });
@@ -345,7 +369,7 @@ fn render_page_general(ui: &mut Ui, dialog: &mut PropertiesDialog) {
     ui.label(RichText::new("General").bold().size(14.0).color(crate::ui::theme::rgb(20, 30, 45)));
     ui.add_space(4.0);
     ui.label(
-        RichText::new("inXpire Hypervisor Control provides several methods for labelling and organizing your resources. By using features such as folders and tags you can quickly group and manage resources across your connected servers.")
+        RichText::new("Name and description of this object. Tags are edited in its General tab.")
             .size(11.5)
             .color(crate::ui::theme::rgb(90, 100, 115)),
     );
@@ -362,14 +386,6 @@ fn render_page_general(ui: &mut Ui, dialog: &mut PropertiesDialog) {
             ui.label(RichText::new("Description:").bold());
             ui.add(egui::TextEdit::multiline(&mut dialog.name_description).desired_width(320.0).desired_rows(3));
             ui.end_row();
-
-            ui.label(RichText::new("Folder:").bold());
-            ui.add(egui::TextEdit::singleline(&mut dialog.folder).desired_width(320.0));
-            ui.end_row();
-
-            ui.label(RichText::new("Tags:").bold());
-            ui.add(egui::TextEdit::singleline(&mut dialog.tags).desired_width(320.0));
-            ui.end_row();
         });
 }
 
@@ -383,187 +399,204 @@ fn render_page_custom_fields(ui: &mut Ui, _dialog: &mut PropertiesDialog) {
 }
 
 // ---------------------------------------------------------------------------
-// Page 3: CPU (vCPUs) - Matching picture-5.png
+// Proxmox guest: vCPUs (the rest is in Guest Options)
 // ---------------------------------------------------------------------------
-fn render_page_cpu(ui: &mut Ui, dialog: &mut PropertiesDialog, state: &ClusterState) {
-    ui.label(RichText::new("CPU Configuration (vCPUs)").bold().size(14.0));
-    ui.add_space(4.0);
-    ui.label(
-        RichText::new("Specify the number of virtual CPUs (vCPUs) assigned to this virtual machine and its execution priority on host physical cores.")
-            .size(11.5)
-            .color(crate::ui::theme::rgb(90, 100, 115)),
-    );
-    ui.add_space(10.0);
-
-    let is_running = if let SelectedItem::Vm(vm_ref) = &dialog.target {
-        state.vms.iter().find(|v| &v.opaque_ref == vm_ref).map(|v| v.power_state == VmPowerState::Running).unwrap_or(false)
-    } else {
-        false
-    };
-
-    if is_running {
-        ui.label(RichText::new("ℹ Virtual Machine is currently running. Changing vCPUs will apply live via XenTools dynamic hotplugging.").color(crate::ui::theme::rgb(0, 120, 215)).size(11.0));
-        ui.add_space(6.0);
-    }
-
-    egui::Grid::new("prop_cpu_grid")
-        .num_columns(2)
-        .spacing([20.0, 12.0])
-        .show(ui, |ui| {
-            ui.label(RichText::new("Number of vCPUs:").bold());
-            ui.horizontal(|ui| {
-                egui::ComboBox::from_id_salt("prop_vcpus_combo")
-                    .selected_text(format!("{} vCPU(s)", dialog.vcpus))
-                    .show_ui(ui, |ui| {
-                        for v in [1, 2, 4, 6, 8, 12, 16, 24, 32, 64] {
-                            ui.selectable_value(&mut dialog.vcpus, v, format!("{} vCPU(s)", v));
-                        }
-                    });
-                ui.label(format!("(Startup allocation: {} vCPUs)", dialog.vcpus));
-            });
-            ui.end_row();
-
-            ui.label(RichText::new("Maximum vCPUs limit:").bold());
-            ui.horizontal(|ui| {
-                if dialog.max_vcpus < dialog.vcpus {
-                    dialog.max_vcpus = dialog.vcpus;
-                }
-                egui::ComboBox::from_id_salt("prop_max_vcpus_combo")
-                    .selected_text(format!("{} vCPU(s)", dialog.max_vcpus))
-                    .show_ui(ui, |ui| {
-                        for v in [1, 2, 4, 6, 8, 12, 16, 24, 32, 64] {
-                            if v >= dialog.vcpus {
-                                ui.selectable_value(&mut dialog.max_vcpus, v, format!("{} vCPU(s)", v));
-                            }
-                        }
-                    });
-                ui.label(RichText::new("Ceiling limit for hot-add").color(crate::ui::theme::map(Color32::GRAY)).size(11.0));
-            });
-            ui.end_row();
-
-            ui.label(RichText::new("CPU Scheduling Priority:").bold());
-            ui.horizontal(|ui| {
-                let prio = if dialog.cpu_weight >= 512 { "High" } else if dialog.cpu_weight <= 128 { "Low" } else { "Normal" };
-                egui::ComboBox::from_id_salt("prop_cpu_prio_combo")
-                    .selected_text(prio)
-                    .show_ui(ui, |ui| {
-                        if ui.selectable_label(prio == "Normal", "Normal (Weight: 256)").clicked() {
-                            dialog.cpu_weight = 256;
-                        }
-                        if ui.selectable_label(prio == "High", "High (Weight: 512)").clicked() {
-                            dialog.cpu_weight = 512;
-                        }
-                        if ui.selectable_label(prio == "Low", "Low (Weight: 128)").clicked() {
-                            dialog.cpu_weight = 128;
-                        }
-                    });
-            });
-            ui.end_row();
-        });
-}
-
-// ---------------------------------------------------------------------------
-// Page 4: Boot Options
-// ---------------------------------------------------------------------------
-fn render_page_boot_options(ui: &mut Ui, dialog: &mut PropertiesDialog) {
-    ui.label(RichText::new("Boot Options").bold().size(14.0));
-    ui.add_space(4.0);
-    ui.label("Configure device boot order and operating system kernel parameters.");
-    ui.add_space(10.0);
-
-    ui.group(|ui| {
-        ui.label(RichText::new("Boot Device Order:").bold());
-        ui.add_space(4.0);
-        ui.radio_value(&mut dialog.boot_dvd_first, true, "1. DVD-Drive, 2. Hard Disk, 3. Network (PXE)");
-        ui.radio_value(&mut dialog.boot_dvd_first, false, "1. Hard Disk, 2. DVD-Drive, 3. Network (PXE)");
+fn render_page_cpu(ui: &mut Ui, dialog: &mut PropertiesDialog) {
+    title(ui, "CPU Configuration (vCPUs)", "Total vCPUs of the guest. CPU type and sockets are in Guest Options.");
+    row(ui, "Number of vCPUs", |ui| {
+        ui.add(egui::DragValue::new(&mut dialog.vcpus).range(1..=512));
     });
+}
 
+fn title(ui: &mut Ui, text: &str, about: &str) {
+    ui.label(RichText::new(text).bold().size(14.0));
+    ui.add_space(4.0);
+    ui.label(RichText::new(about).size(11.5).color(crate::ui::theme::rgb(90, 100, 115)));
     ui.add_space(10.0);
-    ui.label(RichText::new("OS Boot Parameters (Kernel commandline):").bold());
-    ui.add(egui::TextEdit::singleline(&mut dialog.boot_params).desired_width(360.0).hint_text("e.g. console=hvc0 quiet splash"));
+}
+
+fn row(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui)) {
+    ui.horizontal(|ui| {
+        ui.allocate_ui_with_layout(egui::vec2(170.0, 22.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            ui.set_min_width(170.0);
+            ui.label(RichText::new(label).bold());
+        });
+        add(ui);
+    });
+    ui.add_space(6.0);
+}
+
+fn hint(ui: &mut Ui, text: &str) {
+    ui.label(RichText::new(text).size(11.0).color(crate::ui::theme::rgb(90, 100, 115)));
+}
+
+/// Combo box over (value, label) pairs.
+fn choice<T: PartialEq + Clone>(ui: &mut Ui, id: &str, value: &mut T, options: &[(T, String)]) {
+    let current = options.iter().find(|(v, _)| v == value).map(|(_, l)| l.clone()).unwrap_or_else(|| "(other)".into());
+    egui::ComboBox::from_id_salt(id).width(230.0).selected_text(current).show_ui(ui, |ui| {
+        for (v, l) in options {
+            ui.selectable_value(value, v.clone(), l);
+        }
+    });
+}
+
+/// New name and description of a storage repository or network.
+fn rename(class: &str, obj: &str, dialog: &PropertiesDialog) -> PropertiesAction {
+    let name = dialog.name_label.trim();
+    if name.is_empty() || obj.starts_with("pve:") {
+        return PropertiesAction::Cancel;
+    }
+    PropertiesAction::Save(
+        Call::new(format!("Settings of {}", name))
+            .step(&format!("{}.set_name_label", class), vec![obj.into(), name.into()])
+            .step(&format!("{}.set_name_description", class), vec![obj.into(), dialog.name_description.trim().into()]),
+    )
 }
 
 // ---------------------------------------------------------------------------
-// Page 5: Home Server
+// XCP-ng VM pages: every field is read from the VM record and saved to it
 // ---------------------------------------------------------------------------
-fn render_page_home_server(ui: &mut Ui, dialog: &mut PropertiesDialog, state: &ClusterState) {
-    ui.label(RichText::new("Home Server & Node Affinity").bold().size(14.0));
-    ui.add_space(4.0);
-    ui.label("Choose a preferred physical host on which this virtual machine should start.");
-    ui.add_space(10.0);
-
-    let mut no_home = dialog.home_server_ref.is_none();
-    if ui.radio_value(&mut no_home, true, "Don't assign a home server (Automatic pool placement)").clicked() {
-        dialog.home_server_ref = None;
-    }
-
-    let mut assign_home = dialog.home_server_ref.is_some();
-    if ui.radio_value(&mut assign_home, true, "Assign a home server:").clicked()
-        && dialog.home_server_ref.is_none() && !state.hosts.is_empty() {
-            dialog.home_server_ref = Some(state.hosts[0].opaque_ref.clone());
+fn render_vm_page(ui: &mut Ui, page: &str, e: &mut VmSettings, state: &ClusterState, power: VmPowerState) {
+    let halted = power == VmPowerState::Halted;
+    let hvm = e.domain_type == "hvm";
+    let halted_only = |ui: &mut Ui| {
+        if !halted {
+            ui.label(RichText::new("ℹ The greyed settings can only be changed while the VM is shut down.").size(11.5).color(crate::ui::theme::rgb(0, 120, 215)));
+            ui.add_space(6.0);
         }
-
-    if dialog.home_server_ref.is_some() {
-        ui.indent("home_server_indent", |ui| {
-            let current_name = dialog.home_server_ref.as_ref().and_then(|r| {
-                state.hosts.iter().find(|h| &h.opaque_ref == r).map(|h| h.name_label.as_str())
-            }).unwrap_or("Select host");
-
-            egui::ComboBox::from_id_salt("prop_home_server_combo")
-                .selected_text(current_name)
-                .show_ui(ui, |ui| {
-                    for h in &state.hosts {
-                        let is_sel = dialog.home_server_ref.as_deref() == Some(&h.opaque_ref);
-                        if ui.selectable_label(is_sel, &h.name_label).clicked() {
-                            dialog.home_server_ref = Some(h.opaque_ref.clone());
-                        }
+    };
+    match page {
+        "CPU" => {
+            title(ui, "CPU & Topology", "Sockets and cores the guest sees, and its share of the physical CPUs.");
+            halted_only(ui);
+            let (mut sockets, mut cores) = (e.sockets(), e.cores_per_socket);
+            ui.add_enabled_ui(halted, |ui| {
+                row(ui, "Sockets", |ui| {
+                    ui.add(egui::DragValue::new(&mut sockets).range(1..=64).clamp_existing_to_range(false));
+                });
+                row(ui, "Cores per socket", |ui| {
+                    ui.add(egui::DragValue::new(&mut cores).range(1..=128).clamp_existing_to_range(false));
+                });
+            });
+            if (sockets, cores) != (e.sockets(), e.cores_per_socket) {
+                e.set_topology(sockets, cores);
+            }
+            row(ui, "Maximum vCPUs", |ui| {
+                ui.label(format!("{}  ({} × {})", e.vcpus_max, e.sockets(), e.cores_per_socket));
+            });
+            if e.vcpus_max % e.cores_per_socket != 0 {
+                hint(ui, "The maximum is not a multiple of the cores per socket: choose the topology again.");
+            }
+            ui.add_enabled_ui(halted || power == VmPowerState::Running, |ui| {
+                row(ui, "Active vCPUs", |ui| {
+                    ui.add(egui::DragValue::new(&mut e.vcpus).range(1..=e.vcpus_max).clamp_existing_to_range(false));
+                    hint(ui, "on a running VM: at once, if server and guest allow it");
+                });
+            });
+            ui.separator();
+            ui.add_space(6.0);
+            row(ui, "CPU weight", |ui| {
+                ui.add(egui::DragValue::new(&mut e.weight).range(1..=65535).clamp_existing_to_range(false));
+                for (l, w) in [("Low", 128), ("Normal", 256), ("High", 512)] {
+                    ui.selectable_value(&mut e.weight, w, l);
+                }
+            });
+            row(ui, "CPU cap", |ui| {
+                ui.add(egui::DragValue::new(&mut e.cap).range(0..=12800).clamp_existing_to_range(false).suffix(" %"));
+                hint(ui, "0 = no limit, 100 = one physical CPU");
+            });
+            row(ui, "CPU mask", |ui| {
+                ui.add(egui::TextEdit::singleline(&mut e.mask).desired_width(150.0).hint_text("any CPU"));
+                hint(ui, "physical CPUs, for example 0,1,4-7");
+            });
+            hint(ui, "Weight, cap and mask apply from the next start of the VM.");
+        }
+        "BootOptions" => {
+            title(ui, "Boot Options", "Firmware and boot devices.");
+            halted_only(ui);
+            if hvm {
+                ui.add_enabled_ui(halted, |ui| {
+                    row(ui, "Boot firmware", |ui| choice(ui, "prop_fw", &mut e.uefi, &[(false, "BIOS".into()), (true, "UEFI".into())]));
+                    if e.uefi {
+                        let options = [("", "Not set"), ("false", "Off"), ("true", "On"), ("auto", "Automatic (on if the pool has the certificates)")];
+                        row(ui, "Secure Boot", |ui| choice(ui, "prop_sb", &mut e.secureboot, &options.map(|(v, l)| (v.to_string(), l.to_string()))));
                     }
                 });
-        });
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Page 6: Start Options
-// ---------------------------------------------------------------------------
-fn render_page_start_options(ui: &mut Ui, dialog: &mut PropertiesDialog) {
-    ui.label(RichText::new("Start Options & High Availability").bold().size(14.0));
-    ui.add_space(4.0);
-    ui.label("Configure startup behavior when the server boots.");
-    ui.add_space(10.0);
-
-    crate::ui::theme::checkbox(ui, &mut dialog.auto_power_on, "Auto-power on this VM when the host server starts");
-    ui.add_space(8.0);
-
-    ui.horizontal(|ui| {
-        ui.label("Startup order delay:");
-        ui.add(egui::DragValue::new(&mut dialog.start_delay_secs).speed(1.0).range(0..=600));
-        ui.label("seconds");
-    });
-}
-
-// ---------------------------------------------------------------------------
-// Page 7: Advanced Options
-// ---------------------------------------------------------------------------
-fn render_page_advanced(ui: &mut Ui, dialog: &mut PropertiesDialog) {
-    ui.label(RichText::new("Advanced Virtualization Options").bold().size(14.0));
-    ui.add_space(4.0);
-    ui.label("Low-level hypervisor enlightenments and tuning.");
-    ui.add_space(10.0);
-
-    crate::ui::theme::checkbox(ui, &mut dialog.viridian_enabled, "Enable Viridian enlightenments (recommended for Windows guests)");
-    ui.add_space(8.0);
-
-    ui.horizontal(|ui| {
-        ui.label("Shadow memory multiplier:");
-        egui::ComboBox::from_id_salt("prop_shadow_combo")
-            .selected_text(format!("{:.1}x", dialog.shadow_multiplier))
-            .show_ui(ui, |ui| {
-                ui.selectable_value(&mut dialog.shadow_multiplier, 1.0, "1.0x (Standard)");
-                ui.selectable_value(&mut dialog.shadow_multiplier, 2.0, "2.0x (Enhanced 3D)");
-                ui.selectable_value(&mut dialog.shadow_multiplier, 4.0, "4.0x (VDI Workstations)");
+                hint(ui, "An installed system usually does not start after a change of firmware.");
+                ui.add_space(6.0);
+                row(ui, "Boot order", |ui| {
+                    ui.add(egui::TextEdit::singleline(&mut e.boot_order).desired_width(60.0));
+                    hint(ui, "c = disk, d = DVD, n = network");
+                });
+            } else {
+                row(ui, "Kernel arguments", |ui| {
+                    ui.add(egui::TextEdit::singleline(&mut e.pv_args).desired_width(280.0));
+                });
+            }
+        }
+        "StartOptions" => {
+            title(ui, "Start & High Availability", "When and where the VM starts.");
+            crate::ui::theme::checkbox(ui, &mut e.auto_poweron, "Auto power-on: start the VM with its server");
+            ui.add_space(8.0);
+            row(ui, "Start delay", |ui| {
+                ui.add(egui::DragValue::new(&mut e.start_delay).range(0..=3600).clamp_existing_to_range(false).suffix(" s"));
             });
-    });
+            let options = [("", "Do not restart"), ("restart", "Restart"), ("best-effort", "Restart if possible (best effort)")];
+            row(ui, "HA", |ui| choice(ui, "prop_ha", &mut e.ha_priority, &options.map(|(v, l)| (v.to_string(), l.to_string()))));
+            let mut hosts = vec![(String::new(), "None (automatic placement)".to_string())];
+            hosts.extend(state.hosts.iter().map(|h| (h.opaque_ref.clone(), h.name_label.clone())));
+            row(ui, "Home server (affinity)", |ui| choice(ui, "prop_home", &mut e.affinity, &hosts));
+        }
+        "Protection" => {
+            title(ui, "Protection", "The server refuses these operations, from any client, until the protection is removed.");
+            crate::ui::theme::checkbox(ui, &mut e.block_delete, "Protect from accidental deletion");
+            ui.add_space(6.0);
+            crate::ui::theme::checkbox(ui, &mut e.block_shutdown, "Protect from accidental shutdown");
+            hint(ui, "Also blocks reboot, pause and suspend.");
+            ui.add_space(6.0);
+            crate::ui::theme::checkbox(ui, &mut e.block_migrate, "Prevent migration");
+            hint(ui, "A host with this VM running cannot be evacuated.");
+        }
+        "Advanced" => {
+            title(ui, "Advanced Options", "Virtual hardware. Changes apply from the next start of the VM.");
+            halted_only(ui);
+            row(ui, "Virtualization mode", |ui| {
+                ui.label(e.domain_type.to_uppercase());
+            });
+            if hvm {
+                row(ui, "NIC type", |ui| choice(ui, "prop_nic", &mut e.nic_type, &[(String::new(), "Realtek RTL8139".into()), ("e1000".into(), "Intel e1000".into())]));
+                row(ui, "VGA", |ui| choice(ui, "prop_vga", &mut e.vga_std, &[(true, "Standard VGA".into()), (false, "Cirrus".into())]));
+                if e.vga_std {
+                    let mut sizes = vec![(0, "Default".to_string())];
+                    sizes.extend([1, 2, 4, 8, 16].map(|m| (m, format!("{} MiB", m))));
+                    row(ui, "Video RAM", |ui| choice(ui, "prop_vram", &mut e.videoram, &sizes));
+                }
+                ui.add_enabled_ui(halted, |ui| {
+                    row(ui, "Shadow memory", |ui| {
+                        ui.add(egui::DragValue::new(&mut e.shadow).range(1.0..=16.0).clamp_existing_to_range(false).speed(0.1).fixed_decimals(1).suffix(" ×"));
+                    });
+                    crate::ui::theme::checkbox(ui, &mut e.nested, "Nested virtualization");
+                    ui.add_space(6.0);
+                    crate::ui::theme::checkbox(ui, &mut e.vendor_device, "Manage Citrix PV drivers via Windows Update");
+                });
+                ui.add_space(6.0);
+                crate::ui::theme::checkbox(ui, &mut e.viridian, "Viridian enlightenments (recommended for Windows)");
+                ui.add_space(8.0);
+            }
+            let mut srs = vec![(String::new(), "Pool default".to_string())];
+            srs.extend(state.srs.iter().filter(|s| !s.sr_type.eq_ignore_ascii_case("iso")).map(|s| (s.opaque_ref.clone(), s.name_label.clone())));
+            row(ui, "Suspend SR", |ui| choice(ui, "prop_susp", &mut e.suspend_sr, &srs));
+        }
+        _ => {
+            title(ui, "General", "Name and description. Tags are edited in the General tab of the VM.");
+            row(ui, "Name", |ui| {
+                ui.add(egui::TextEdit::singleline(&mut e.name).desired_width(300.0));
+            });
+            row(ui, "Description", |ui| {
+                ui.add(egui::TextEdit::multiline(&mut e.description).desired_width(300.0).desired_rows(3));
+            });
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -648,6 +681,54 @@ mod tests {
         dialog.open_for_category(&state, SelectedItem::Vm(vm_ref), "CPU");
         assert!(dialog.is_open);
         assert_eq!(dialog.selected_category, "CPU");
+    }
+
+    #[test]
+    fn ok_saves_only_what_the_user_changed() {
+        let state = ClusterState::mock_cluster();
+        let mut d = PropertiesDialog::default();
+        let vm_ref = state.vms[0].opaque_ref.clone();
+        d.open_for(&state, SelectedItem::Vm(vm_ref.clone()));
+        assert_eq!(d.vm_to_read(&state), Some(vm_ref));
+        assert_eq!(d.vm_to_read(&state), None, "asked once per opening");
+        let record = Ok(vm_settings::sample_record());
+        let ctx = egui::Context::default();
+        // every page is drawn, and drawing changes nothing
+        for page in ["General", "CPU", "BootOptions", "StartOptions", "Protection", "Advanced"] {
+            d.selected_category = page.into();
+            for _ in 0..2 {
+                let _ = ctx.run(Default::default(), |ctx| {
+                    assert!(matches!(render_properties_dialog(ctx, &mut d, &state, Some(&record)), PropertiesAction::None));
+                });
+            }
+            assert!(d.loaded.is_some());
+            assert_eq!(Some(&d.edit), d.loaded.as_ref(), "{page}");
+        }
+        // values outside the ranges of the fields are shown, not corrected
+        let mut odd = vm_settings::sample_record();
+        odd["VCPUs_max"] = "96".into();
+        odd["VCPUs_at_startup"] = "96".into();
+        odd["platform"] = serde_json::json!({});
+        odd["start_delay"] = "7200".into();
+        odd["HVM_shadow_multiplier"] = 32.0.into();
+        odd["VCPUs_params"] = serde_json::json!({"weight": "0", "cap": "20000"});
+        let odd = Ok(odd);
+        d.open_for(&state, d.target.clone());
+        for page in ["CPU", "StartOptions", "Advanced"] {
+            d.selected_category = page.into();
+            for _ in 0..2 {
+                let _ = ctx.run(Default::default(), |ctx| {
+                    render_properties_dialog(ctx, &mut d, &state, Some(&odd));
+                });
+            }
+            assert_eq!(Some(&d.edit), d.loaded.as_ref(), "{page}");
+        }
+        assert_eq!(d.edit.vcpus_max, 96);
+        // the VM is gone (other pool): the window closes
+        let other = ClusterState::empty("192.0.2.1");
+        let _ = ctx.run(Default::default(), |ctx| {
+            assert!(matches!(render_properties_dialog(ctx, &mut d, &other, None), PropertiesAction::Cancel));
+        });
     }
 
     #[test]

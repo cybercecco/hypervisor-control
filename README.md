@@ -123,8 +123,9 @@ Drag a VM from the tree and drop it:
   - *Pool*: alerts (filter by priority, dismiss), networks (VLAN, bond, SR-IOV where supported), access (roles, Active Directory subjects, external authentication), certificates, hardware (PCI / GPU / USB).
   - *Server*: maintenance (checks which VMs block the evacuation, then evacuates and disables the host), updates (check and install with `updater.py`; the host restart stays manual), host log, USB passthrough.
   - *VM*: VM options (vTPM on XCP-ng 8.3 with UEFI VMs, appliance membership), move a disk to another SR, snapshot schedules (VMSS), vApps.
-- *Server → Restart Toolstack* runs `host.restart_agent`; *Add VLAN* creates the network and the VLAN on the chosen NIC.
-- Every destructive action asks for confirmation.
+- **VM Properties**: sockets and cores per socket, active vCPUs, CPU weight / cap / mask, firmware, Secure Boot, boot order, auto power-on, start delay, HA priority, home server, protection from deletion / shutdown / migration, NIC type, VGA and video RAM, nested virtualization, Viridian, Windows Update drivers, shadow memory, suspend SR. Only the changed settings are sent.
+- *Restart Toolstack* (*Server* menu, or right-click a host) runs `host.restart_agent`; *Add VLAN* creates the network and the VLAN on the chosen NIC.
+- Every destructive action asks for confirmation. Rebooting or shutting down a host lists the VMs running on it; on XCP-ng the host enters maintenance mode, the VMs are migrated or shut down (your choice), then it goes down. If a step fails, the host stays on and the reason is shown.
 
 #### Proxmox VE administration
 
@@ -327,8 +328,9 @@ Trascinare una VM dall'albero e rilasciarla:
   - *Pool*: alert (filtro per priorità, archiviazione), reti (VLAN, bond, SR-IOV dove supportato), accessi (ruoli, utenti e gruppi Active Directory, autenticazione esterna), certificati, hardware (PCI / GPU / USB).
   - *Server*: manutenzione (controlla quali VM bloccano l'evacuazione, poi evacua e disabilita l'host), aggiornamenti (verifica e installazione con `updater.py`; il riavvio dell'host resta manuale), log dell'host, passthrough USB.
   - *VM*: opzioni della VM (vTPM su XCP-ng 8.3 con VM UEFI, appartenenza a una vApp), spostamento di un disco su un altro SR, pianificazione degli snapshot (VMSS), vApp.
-- *Server → Restart Toolstack* esegue `host.restart_agent`; *Add VLAN* crea la rete e la VLAN sulla scheda scelta.
-- Ogni azione distruttiva chiede conferma.
+- **Properties della VM**: socket e core per socket, vCPU attive, peso / limite / maschera CPU, firmware, Secure Boot, ordine di boot, avvio automatico, ritardo di avvio, priorità HA, home server, protezione da eliminazione / spegnimento / migrazione, tipo di NIC, VGA e memoria video, virtualizzazione annidata, Viridian, driver da Windows Update, shadow memory, SR di sospensione. Vengono inviate solo le impostazioni cambiate.
+- *Restart Toolstack* (menu *Server*, o tasto destro su un host) esegue `host.restart_agent`; *Add VLAN* crea la rete e la VLAN sulla scheda scelta.
+- Ogni azione distruttiva chiede conferma. Riavvio e spegnimento di un host elencano le VM accese su di esso; su XCP-ng l'host entra in manutenzione, le VM vengono migrate o spente (a scelta), poi si riavvia o si spegne. Se un passaggio fallisce, l'host resta acceso e il motivo viene mostrato.
 
 #### Amministrazione Proxmox VE
 
@@ -418,13 +420,13 @@ BSD-2-Clause — vedi [LICENSE](LICENSE). © 2026 inXpire S.r.l.
 
 ---
 
-### ⬇ Download — version 0.9.55
+### ⬇ Download — version 0.9.58
 
 | Platform / Piattaforma | Direct link / Link diretto |
 |---|---|
-| Debian / Ubuntu (amd64) | [inxpire-xcp-control_0.9.55_amd64.deb](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.55/inxpire-xcp-control_0.9.55_amd64.deb) |
-| macOS (Apple Silicon + Intel) | [inXpire-Hypervisor-Control-0.9.55.dmg](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.55/inXpire-Hypervisor-Control-0.9.55.dmg) |
-| Windows (x64) | [inxpire-xcp-control.exe](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.55/inxpire-xcp-control.exe) |
-| Checksums | [SHA256SUMS.txt](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.55/SHA256SUMS.txt) |
+| Debian / Ubuntu (amd64) | [inxpire-xcp-control_0.9.58_amd64.deb](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.58/inxpire-xcp-control_0.9.58_amd64.deb) |
+| macOS (Apple Silicon + Intel) | [inXpire-Hypervisor-Control-0.9.58.dmg](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.58/inXpire-Hypervisor-Control-0.9.58.dmg) |
+| Windows (x64) | [inxpire-xcp-control.exe](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.58/inxpire-xcp-control.exe) |
+| Checksums | [SHA256SUMS.txt](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.58/SHA256SUMS.txt) |
 
 All versions / Tutte le versioni: [Releases](https://github.com/cybercecco/hypervisor-control/releases)

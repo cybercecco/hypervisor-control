@@ -194,6 +194,19 @@ fn main() {
             _ => SelectedItem::Vm(app.state.vms[0].opaque_ref.clone()),
         };
     }
+    // Debug screenshot runs: a page of the VM properties (IHC_PROPS_DEMO=CPU|Advanced|...), with IHC_TAB_DEMO=vm
+    #[cfg(debug_assertions)]
+    if let (true, Ok(page)) = (app.screenshot_path.is_some(), std::env::var("IHC_PROPS_DEMO")) {
+        let vm = app.state.vms.iter().find(|v| std::env::var("IHC_PROPS_HALTED").is_err() || v.power_state == VmPowerState::Halted).map(|v| v.opaque_ref.clone()).unwrap_or_default();
+        app.properties_dialog.open_for_category(&app.state, SelectedItem::Vm(vm.clone()), &page);
+        app.xapi_data.use_slot(app.active_slot_id);
+        app.xapi_data.put(xenapi::admin::q_vm(&vm).key, Ok(xenapi::vm_settings::sample_record()));
+    }
+    // Debug screenshot runs: the host power question (IHC_HOST_POWER_DEMO=reboot|shutdown), with IHC_TAB_DEMO
+    #[cfg(debug_assertions)]
+    if let (true, Ok(what)) = (app.screenshot_path.is_some(), std::env::var("IHC_HOST_POWER_DEMO")) {
+        app.ask_host_power(app.state.hosts[0].opaque_ref.clone(), what == "reboot");
+    }
     // Debug screenshot runs: a pool just disconnected (IHC_OFFLINE_DEMO=1)
     #[cfg(debug_assertions)]
     if app.screenshot_path.is_some() && std::env::var("IHC_OFFLINE_DEMO").is_ok() {
@@ -402,6 +415,10 @@ struct XcpCenterApp {
     multi_vms: ui::tree::VmMultiSelect,
     /// Power action on several VMs, waiting for confirmation
     bulk_power: Option<BulkPowerConfirm>,
+    /// Host reboot or shutdown, waiting for confirmation
+    host_power: Option<HostPowerRequest>,
+    /// Why the last host reboot / shutdown or settings change failed
+    command_error: Option<(String, String)>,
     properties_dialog: PropertiesDialog,
     networking_state: ui::tabs::networking::NetworkingTabState,
     storage_state: ui::tabs::storage::StorageTabState,
@@ -497,6 +514,8 @@ impl XcpCenterApp {
             move_confirm: None,
             multi_vms: Default::default(),
             bulk_power: None,
+            host_power: None,
+            command_error: None,
             properties_dialog,
             networking_state: ui::tabs::networking::NetworkingTabState::default(),
             storage_state: ui::tabs::storage::StorageTabState::default(),
@@ -1235,10 +1254,15 @@ impl XcpCenterApp {
         }
     }
 
-    /// Toolbar power button: the whole multi-selection (after asking) or the selected VM.
+    /// Toolbar power button: the whole multi-selection or the selected host (after asking), or the selected VM.
     fn power_selection(&mut self, op: &'static str) {
         if let Some(refs) = self.multi_vms.many(self.active_slot_id).map(|r| r.to_vec()) {
             self.bulk_power = Some(BulkPowerConfirm::new(&self.state, &refs, op));
+        } else if matches!(self.selected, SelectedItem::Host(_)) {
+            // never fall through to handle_vm_power: it would pick a VM
+            if matches!(op, "reboot" | "shutdown") {
+                self.handle_host_action(op);
+            }
         } else {
             self.handle_vm_power(op);
         }
@@ -1376,6 +1400,11 @@ impl XcpCenterApp {
 
     /// Side effects of a XenAPI event that concern the whole app (dialogs, saved profiles).
     fn on_pool_event(&mut self, slot: u64, server_id: Option<String>, event: &XenEvent) {
+        if let XenEvent::TaskCompleted { task_name, success: false, message } = event {
+            if HostPowerInfo::is_power_task(task_name) || task_name.starts_with("Settings of ") {
+                self.command_error = Some((task_name.clone(), message.clone()));
+            }
+        }
         match event {
             XenEvent::Connected { .. } => {
                 self.add_server_dialog.is_open = false;
@@ -1781,7 +1810,7 @@ impl eframe::App for XcpCenterApp {
                             }
                         }
                         if ui.add_enabled(!self.state.is_proxmox(), egui::Button::new("💾 Storage Defaults...")).on_disabled_hover_text(crate::ui::PVE_NA).clicked() {
-                            self.properties_dialog.open_for_category(&self.state, SelectedItem::Pool(self.state.pool.opaque_ref.clone()), "Storage");
+                            self.properties_dialog.open_for_category(&self.state, SelectedItem::Pool(self.state.pool.opaque_ref.clone()), "StorageDefaults");
                             ui.close_menu();
                         }
                         if ui.add_enabled(!self.state.is_proxmox(), egui::Button::new("📊 Pool Memory Distribution...")).on_disabled_hover_text(crate::ui::PVE_NA).clicked() {
@@ -2630,23 +2659,11 @@ impl eframe::App for XcpCenterApp {
                 self.selected = SelectedItem::Vm(vm_ref);
                 self.active_tab = DetailTab::Console;
             }
-            TreeAction::RebootHost { host_ref } => {
-                self.state.events.insert(0, SystemEvent {
-                    timestamp: chrono_now_string(),
-                    level: "INFO",
-                    source: "Host.reboot".into(),
-                    description: format!("Initiated reboot of host {}", host_ref),
-                });
-                self.xen_client.send(XenCommand::HostReboot { host_ref });
-            }
-            TreeAction::ShutdownHost { host_ref } => {
-                self.state.events.insert(0, SystemEvent {
-                    timestamp: chrono_now_string(),
-                    level: "WARN",
-                    source: "Host.shutdown".into(),
-                    description: format!("Initiated shutdown of host {}", host_ref),
-                });
-                self.xen_client.send(XenCommand::HostShutdown { host_ref });
+            TreeAction::RebootHost { host_ref } => self.ask_host_power(host_ref, true),
+            TreeAction::ShutdownHost { host_ref } => self.ask_host_power(host_ref, false),
+            TreeAction::RestartToolstack { host_ref } => {
+                self.selected = SelectedItem::Host(host_ref);
+                self.handle_host_action("restart_toolstack");
             }
             TreeAction::EnterMaintenance { host_ref } => {
                 self.state.events.insert(0, SystemEvent {
@@ -4153,6 +4170,78 @@ impl eframe::App for XcpCenterApp {
             }
         }
 
+        // 6a-bis. CONFIRM HOST REBOOT / SHUTDOWN
+        if let Some(req) = self.host_power.clone() {
+            // Read again at every frame: the running VMs may change while the question is open
+            match self.slot_state(req.slot).and_then(|st| HostPowerInfo::new(st, &req)) {
+                None => self.host_power = None, // the host or its pool is gone
+                Some(info) => {
+                    let mut decision: Option<bool> = None;
+                    let mut migrate = req.migrate && info.can_migrate;
+                    let verb = if req.reboot { "Reboot" } else { "Shut down" };
+                    egui::Window::new(format!("{} host", verb))
+                        .collapsible(false)
+                        .resizable(false)
+                        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                        .show(ctx, |ui| {
+                            ui.set_max_width(420.0);
+                            ui.label(RichText::new(format!("{} host '{}'?", verb, info.name)).bold());
+                            ui.label(RichText::new(format!("Pool: {}", info.pool)).size(11.5).color(crate::ui::theme::rgb(80, 90, 100)));
+                            ui.add_space(4.0);
+                            if info.running.is_empty() {
+                                ui.label("No VM is running on this host.");
+                            } else {
+                                ui.label(RichText::new(format!("{} running on this host:", if info.running.len() == 1 { "1 VM is".to_string() } else { format!("{} VMs are", info.running.len()) })).color(crate::ui::theme::rgb(190, 40, 40)).bold());
+                                egui::ScrollArea::vertical().max_height(180.0).show(ui, |ui| {
+                                    for (_, n) in &info.running {
+                                        ui.label(format!("• {}", n));
+                                    }
+                                });
+                                if !info.proxmox {
+                                    ui.add_space(4.0);
+                                    ui.label("Before that:");
+                                    ui.add_enabled_ui(info.can_migrate, |ui| ui.radio_value(&mut migrate, true, "Live-migrate them to the other hosts")).response.on_disabled_hover_text("No other enabled host in this pool");
+                                    ui.radio_value(&mut migrate, false, "Shut them down (clean shutdown)");
+                                }
+                            }
+                            if let Some(note) = info.note() {
+                                ui.add_space(4.0);
+                                ui.label(RichText::new(note).size(11.5).color(crate::ui::theme::rgb(80, 90, 100)));
+                            }
+                            ui.add_space(8.0);
+                            ui.horizontal(|ui| {
+                                if ui.button(RichText::new(format!("{} host", verb)).bold().color(crate::ui::theme::rgb(190, 40, 40))).clicked() {
+                                    decision = Some(true);
+                                }
+                                if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                                    decision = Some(false);
+                                }
+                            });
+                        });
+                    if let Some(r) = &mut self.host_power {
+                        r.migrate = migrate;
+                    }
+                    if let Some(go) = decision {
+                        self.answer_host_power(go);
+                    }
+                }
+            }
+        }
+
+        if let Some((what, why)) = self.command_error.clone() {
+            let mut close = false;
+            egui::Window::new(if HostPowerInfo::is_power_task(&what) { "Host not restarted or shut down" } else { "Some settings were not saved" }).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+                ui.set_max_width(460.0);
+                ui.label(RichText::new(format!("{}: failed", what)).bold().color(crate::ui::theme::rgb(190, 40, 40)));
+                ui.label(why);
+                ui.add_space(8.0);
+                close = ui.button("Close").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape));
+            });
+            if close {
+                self.command_error = None;
+            }
+        }
+
         // 6b. CONFIRM MOVE (VM dropped on another host of its pool)
         if let Some(mv) = self.move_confirm.clone() {
             let mut decision: Option<bool> = None;
@@ -4262,33 +4351,27 @@ impl eframe::App for XcpCenterApp {
         }
 
         // 8. PROPERTIES MODAL DIALOG
-        let prop_act = render_properties_dialog(ctx, &mut self.properties_dialog, &self.state);
+        if let Some(vm) = self.properties_dialog.vm_to_read(&self.state) {
+            let q = xenapi::admin::q_vm(&vm);
+            if !self.state.is_demo {
+                self.xapi_data.forget(&q.key);
+                self.xen_client.send(XenCommand::XapiQuery(q));
+            }
+        }
+        let record_key = match &self.properties_dialog.target {
+            SelectedItem::Vm(vm) => xenapi::admin::q_vm(vm).key,
+            _ => String::new(),
+        };
+        let prop_act = render_properties_dialog(ctx, &mut self.properties_dialog, &self.state, self.xapi_data.get(&record_key));
         match prop_act {
-            PropertiesAction::SaveVm { vm_ref, name, description, vcpus, host_affinity, auto_power_on } => {
-                if let Some(vm) = self.state.vms.iter_mut().find(|v| v.opaque_ref == vm_ref) {
-                    vm.name_label = name.clone();
-                    vm.name_description = description.clone();
-                    vm.vcpus = vcpus;
-                    if let Some(ref h_ref) = host_affinity {
-                        vm.host_ref = h_ref.clone();
-                    }
-                }
-                self.state.events.insert(0, SystemEvent {
-                    timestamp: chrono_now_string(),
-                    level: "INFO",
-                    source: "VM.set_properties".into(),
-                    description: format!(
-                        "Updated properties for VM '{}' ({} vCPUs, Host Affinity: {:?}, Auto-power on: {})",
-                        name, vcpus, host_affinity, auto_power_on
-                    ),
-                });
-                self.xen_client.send(XenCommand::VmUpdateProperties {
-                    vm_ref,
-                    name,
-                    description,
-                    vcpus,
-                    host_affinity,
-                });
+            PropertiesAction::Save(call) => {
+                self.state.push_event(&chrono_now_string(), "INFO", "xapi", format!("{}...", call.label));
+                self.xen_client.send(XenCommand::XapiCall(call));
+                self.properties_dialog.is_open = false;
+            }
+            PropertiesAction::SaveVm { vm_ref, name, description, vcpus } => {
+                self.state.push_event(&chrono_now_string(), "INFO", "VM.set_properties", format!("Updating '{}'", name));
+                self.xen_client.send(XenCommand::VmUpdateProperties { vm_ref, name, description, vcpus, host_affinity: None });
                 self.properties_dialog.is_open = false;
             }
             PropertiesAction::SaveHost { host_ref, name, description } => {
@@ -4580,29 +4663,34 @@ impl XcpCenterApp {
         }
     }
 
+    /// Host reboot and shutdown are only sent after a confirmation.
+    fn ask_host_power(&mut self, host_ref: String, reboot: bool) {
+        let mut req = HostPowerRequest { slot: self.active_slot_id, host_ref, reboot, migrate: false };
+        req.migrate = HostPowerInfo::new(&self.state, &req).is_some_and(|i| i.can_migrate);
+        self.host_power = Some(req);
+    }
+
+    /// The user's answer to the host power confirmation. The command goes to the pool the
+    /// question was about, even if another pool became active in the meantime.
+    fn answer_host_power(&mut self, go: bool) {
+        let Some(req) = self.host_power.take() else { return };
+        if !go {
+            return;
+        }
+        let Some(info) = self.slot_state(req.slot).and_then(|st| HostPowerInfo::new(st, &req)) else { return };
+        self.activate_slot(req.slot);
+        let (source, what) = if req.reboot { ("host.reboot", "reboot") } else { ("host.shutdown", "shutdown") };
+        self.state.push_event(&chrono_now_string(), "WARN", source, format!("Dispatched {} command to host '{}'", what, info.name));
+        self.xen_client.send(info.command(&req));
+    }
+
     fn handle_host_action(&mut self, action: &str) {
         if let Some(h_ref) = self.get_target_host_ref() {
             if let Some(host) = self.state.hosts.iter().find(|h| h.opaque_ref == h_ref) {
                 let h_name = host.name_label.clone();
                 match action {
-                    "reboot" => {
-                        self.xen_client.send(XenCommand::HostReboot { host_ref: h_ref.clone() });
-                        self.state.events.insert(0, SystemEvent {
-                            timestamp: chrono_now_string(),
-                            level: "WARN",
-                            source: "host.reboot".into(),
-                            description: format!("Dispatched reboot command to host '{}'", h_name),
-                        });
-                    }
-                    "shutdown" => {
-                        self.xen_client.send(XenCommand::HostShutdown { host_ref: h_ref.clone() });
-                        self.state.events.insert(0, SystemEvent {
-                            timestamp: chrono_now_string(),
-                            level: "WARN",
-                            source: "host.shutdown".into(),
-                            description: format!("Dispatched shutdown command to host '{}'", h_name),
-                        });
-                    }
+                    "reboot" => self.ask_host_power(h_ref, true),
+                    "shutdown" => self.ask_host_power(h_ref, false),
                     "disable" => {
                         self.xen_client.send(XenCommand::HostDisable { host_ref: h_ref.clone() });
                         self.state.events.insert(0, SystemEvent {
@@ -5059,6 +5147,67 @@ impl BulkPowerConfirm {
     }
 }
 
+/// A host reboot or shutdown waiting for the user's confirmation.
+#[derive(Clone, Debug, PartialEq)]
+struct HostPowerRequest {
+    /// Connection slot of the host's pool
+    slot: u64,
+    host_ref: String,
+    reboot: bool,
+    /// XCP-ng: migrate the running VMs away first (otherwise they are shut down)
+    migrate: bool,
+}
+
+/// What the confirmation shows about the host.
+struct HostPowerInfo {
+    name: String,
+    pool: String,
+    /// VMs running (or paused) on it: reference and name
+    running: Vec<(String, String)>,
+    /// Another enabled host of the pool can take them
+    can_migrate: bool,
+    enabled: bool,
+    proxmox: bool,
+}
+
+impl HostPowerInfo {
+    fn new(state: &ClusterState, req: &HostPowerRequest) -> Option<Self> {
+        let host = state.hosts.iter().find(|h| h.opaque_ref == req.host_ref)?;
+        Some(Self {
+            name: host.name_label.clone(),
+            pool: state.pool.name_label.clone(),
+            running: state.vms.iter().filter(|v| v.host_ref == host.opaque_ref && !v.is_template && matches!(v.power_state, VmPowerState::Running | VmPowerState::Paused)).map(|v| (v.opaque_ref.clone(), v.name_label.clone())).collect(),
+            can_migrate: !state.is_proxmox() && state.hosts.iter().any(|h| h.enabled && h.opaque_ref != host.opaque_ref),
+            enabled: host.enabled,
+            proxmox: state.is_proxmox(),
+        })
+    }
+
+    fn command(&self, req: &HostPowerRequest) -> XenCommand {
+        let host_ref = req.host_ref.clone();
+        if self.proxmox {
+            return if req.reboot { XenCommand::HostReboot { host_ref } } else { XenCommand::HostShutdown { host_ref } };
+        }
+        let vms = if req.migrate && self.can_migrate && !self.running.is_empty() { xenapi::admin::VmsFirst::Migrate } else { xenapi::admin::VmsFirst::ShutDown(self.running.iter().map(|(r, _)| r.clone()).collect()) };
+        XenCommand::XapiCall(xenapi::admin::host_power(&host_ref, &self.name, req.reboot, self.enabled, vms))
+    }
+
+    /// Task name of a host power command, on XCP-ng or Proxmox
+    fn is_power_task(task: &str) -> bool {
+        ["Reboot host ", "Shut down host ", "Reboot of node ", "Shutdown of node "].iter().any(|p| task.starts_with(p))
+    }
+
+    fn note(&self) -> Option<&'static str> {
+        if self.proxmox {
+            (!self.running.is_empty()).then_some("The node stops its guests, or migrates them if HA is set up to do so.")
+        } else if self.enabled {
+            Some("The host enters maintenance mode first. If something fails, it leaves it again and stays on.")
+        } else {
+            None
+        }
+    }
+}
+
 /// A VM move waiting for the user's confirmation.
 #[derive(Clone, Debug)]
 struct MoveConfirm {
@@ -5110,6 +5259,56 @@ mod screenshot_tests {
 
         let pool_sr = app.get_target_sr_ref();
         assert!(pool_sr.is_some(), "Must fall back to first SR when pool is selected");
+    }
+
+    #[test]
+    fn host_power_waits_for_the_confirmation() {
+        let mut app = XcpCenterApp::new(None, DetailTab::General, None, false);
+        app.state = ClusterState::mock_cluster();
+        let host = app.state.hosts[0].clone();
+        app.selected = SelectedItem::Host(host.opaque_ref.clone());
+        let sent = |app: &XcpCenterApp, source: &str| app.state.events.iter().filter(|e| e.source == source).count();
+        for (action, source, reboot) in [("reboot", "host.reboot", true), ("shutdown", "host.shutdown", false)] {
+            let before = sent(&app, source);
+            app.handle_host_action(action);
+            assert_eq!(app.host_power, Some(HostPowerRequest { slot: app.active_slot_id, host_ref: host.opaque_ref.clone(), reboot, migrate: true }));
+            assert_eq!(sent(&app, source), before, "nothing is sent before the answer");
+            app.answer_host_power(false);
+            assert_eq!((app.host_power.clone(), sent(&app, source)), (None, before));
+            app.handle_host_action(action);
+            app.answer_host_power(true);
+            assert_eq!((app.host_power.clone(), sent(&app, source)), (None, before + 1));
+        }
+        let mut req = HostPowerRequest { slot: app.active_slot_id, host_ref: host.opaque_ref.clone(), reboot: true, migrate: true };
+        let running = app.state.vms.iter().filter(|v| v.host_ref == host.opaque_ref && v.power_state == VmPowerState::Running).count();
+        assert_eq!(HostPowerInfo::new(&app.state, &req).unwrap().running.len(), running);
+        // the toolbar buttons act on the selected host, never on a VM
+        for (op, reboot) in [("reboot", true), ("shutdown", false)] {
+            app.power_selection(op);
+            assert_eq!(app.host_power.take().map(|r| (r.host_ref, r.reboot)), Some((host.opaque_ref.clone(), reboot)));
+        }
+        app.power_selection("start");
+        assert!(app.host_power.is_none() && app.state.vms.iter().all(|v| app.state.power_pending(&v.opaque_ref).is_none()));
+        let methods = |app: &XcpCenterApp, req: &HostPowerRequest| match HostPowerInfo::new(&app.state, req).unwrap().command(req) {
+            XenCommand::XapiCall(c) => c.methods().iter().map(|m| m.to_string()).collect::<Vec<_>>(),
+            _ => panic!("not an XCP-ng call"),
+        };
+        assert!(running > 0 && host.enabled);
+        assert_eq!(methods(&app, &req), ["host.disable", "host.evacuate", "host.reboot"]);
+        // no other host to take the VMs: they are shut down
+        app.state.hosts.truncate(1);
+        assert_eq!(methods(&app, &req).iter().filter(|m| *m == "VM.clean_shutdown").count(), running);
+        // a refusal is shown, not only logged
+        let failed = XenEvent::TaskCompleted { task_name: "Reboot host xcp1".into(), success: false, message: "HOST_IN_USE".into() };
+        app.on_pool_event(app.active_slot_id, None, &failed);
+        assert_eq!(app.command_error, Some(("Reboot host xcp1".to_string(), "HOST_IN_USE".to_string())));
+        // a host that is gone: no question, no command
+        req.host_ref = "OpaqueRef:gone".into();
+        assert!(HostPowerInfo::new(&app.state, &req).is_none());
+        let before = sent(&app, "host.reboot");
+        app.host_power = Some(req);
+        app.answer_host_power(true);
+        assert_eq!(sent(&app, "host.reboot"), before);
     }
 
     #[test]

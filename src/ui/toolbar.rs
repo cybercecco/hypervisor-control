@@ -162,6 +162,11 @@ pub fn render_toolbar(
                     (false, false, false, false, false)
                 }
             }
+            // a physical host: asks first, then empties it and shuts it down
+            SelectedItem::Host(h) => {
+                let known = !offline && state.hosts.iter().any(|x| &x.opaque_ref == h);
+                (false, known, known, false, false)
+            }
             _ => (false, false, false, false, false),
         } };
         let count = multi.map(|r| format!(" ({})", r.len())).unwrap_or_default();
