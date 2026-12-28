@@ -209,6 +209,14 @@ fn main() {
         app.state.hosts[2].enabled = false;
         app.state.hosts[2].live = false;
     }
+    // Debug screenshot runs: several running tasks (IHC_TASKS_DEMO=1), with IHC_TAB_DEMO
+    #[cfg(debug_assertions)]
+    if app.screenshot_path.is_some() && std::env::var("IHC_TASKS_DEMO").is_ok() {
+        app.app_config.hide_idle_tasks = std::env::var("IHC_TASKS_DEMO").as_deref() == Ok("hide");
+        for (i, (name, about, p)) in [("Connection to VM console", "", 0.0), ("[XO] VM export", "web-frontend-01", 0.63), ("Async.VM.pool_migrate", "win-dc-01 to host-03", 0.21), ("SR.scan", "", 0.9)].into_iter().enumerate() {
+            app.state.tasks.push(model::TaskRecord { opaque_ref: format!("OpaqueRef:demo_task_{i}"), name_label: name.into(), name_description: about.into(), status: model::TaskStatus::Pending, progress: p, created: String::new(), eta_seconds: 0 });
+        }
+    }
     // Debug screenshot runs: the host power question (IHC_HOST_POWER_DEMO=reboot|shutdown), with IHC_TAB_DEMO
     #[cfg(debug_assertions)]
     if let (true, Ok(what)) = (app.screenshot_path.is_some(), std::env::var("IHC_HOST_POWER_DEMO")) {
@@ -2440,7 +2448,18 @@ impl eframe::App for XcpCenterApp {
         egui::TopBottomPanel::bottom("status_bar_panel")
             .frame(egui::Frame::default().fill(crate::ui::theme::bar(235, 238, 242)).inner_margin(Margin::symmetric(10.0, 4.0)))
             .show(ctx, |ui| {
-                ui::status_bar::render_status_bar(ui, &self.state);
+                let others: Vec<&ClusterState> = self.other_slots.iter().map(|s| &s.state).collect();
+                let mut hide = self.app_config.hide_idle_tasks;
+                ui::status_bar::render_status_bar(ui, &self.state, &others, &mut hide);
+                if hide != self.app_config.hide_idle_tasks {
+                    self.app_config.hide_idle_tasks = hide;
+                    let _ = self.app_config.save();
+                }
+                // Debug screenshot runs: the task list, open (IHC_TASKS_DEMO=1), with IHC_TAB_DEMO
+                #[cfg(debug_assertions)]
+                if self.screenshot_path.is_some() && std::env::var("IHC_TASKS_DEMO").is_ok() {
+                    ui.memory_mut(|m| m.open_popup(ui::status_bar::task_list_id()));
+                }
             });
 
         // 4. LEFT INFRASTRUCTURE TREE
@@ -3766,7 +3785,12 @@ impl eframe::App for XcpCenterApp {
                         }
                     }
                     DetailTab::Tasks => {
-                        let task_act = ui::tabs::tasks::render_tasks_tab(ui, &self.state);
+                        let mut hide = self.app_config.hide_idle_tasks;
+                        let task_act = ui::tabs::tasks::render_tasks_tab(ui, &self.state, &mut hide);
+                        if hide != self.app_config.hide_idle_tasks {
+                            self.app_config.hide_idle_tasks = hide;
+                            let _ = self.app_config.save();
+                        }
                         if let ui::tabs::tasks::TasksAction::CancelTask(task_ref) = task_act {
                             self.state.events.insert(0, SystemEvent {
                                 timestamp: chrono_now_string(),

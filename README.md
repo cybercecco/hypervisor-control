@@ -54,6 +54,7 @@ Screenshots taken with sample data (no real infrastructure).
   - next to a VM, the power state;
   - the 🛡 shield, the last backup.
 - **Right-click** any item for its actions.
+- **Click the task in the status bar** to list the running tasks of every connected pool, with their progress. Click a title to sort, here and in the *Tasks* tab; *Hide tasks at 0%* leaves out those that have not advanced (not on Proxmox, which does not tell the progress).
 - **Ctrl+F** filters the tree by name.
 
 #### Starting and stopping VMs
@@ -259,6 +260,7 @@ Screenshot realizzati con dati di esempio (nessuna infrastruttura reale).
   - accanto alla VM, lo stato di accensione;
   - lo scudo 🛡, l'ultimo backup.
 - **Tasto destro** su qualunque elemento per le sue azioni.
+- **Clic sul task nella barra di stato**: elenca i task in corso di tutti i pool collegati, con l'avanzamento. Clic su un titolo per ordinare, anche nella scheda *Tasks*; *Hide tasks at 0%* toglie quelli fermi a zero (non su Proxmox, che non comunica l'avanzamento).
 - **Ctrl+F** filtra l'albero per nome.
 
 #### Accendere e spegnere le VM
@@ -420,13 +422,13 @@ BSD-2-Clause — vedi [LICENSE](LICENSE). © 2026 inXpire S.r.l.
 
 ---
 
-### ⬇ Download — version 0.9.59
+### ⬇ Download — version 0.9.61
 
 | Platform / Piattaforma | Direct link / Link diretto |
 |---|---|
-| Debian / Ubuntu (amd64) | [inxpire-xcp-control_0.9.59_amd64.deb](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.59/inxpire-xcp-control_0.9.59_amd64.deb) |
-| macOS (Apple Silicon + Intel) | [inXpire-Hypervisor-Control-0.9.59.dmg](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.59/inXpire-Hypervisor-Control-0.9.59.dmg) |
-| Windows (x64) | [inxpire-xcp-control.exe](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.59/inxpire-xcp-control.exe) |
-| Checksums | [SHA256SUMS.txt](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.59/SHA256SUMS.txt) |
+| Debian / Ubuntu (amd64) | [inxpire-xcp-control_0.9.61_amd64.deb](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.61/inxpire-xcp-control_0.9.61_amd64.deb) |
+| macOS (Apple Silicon + Intel) | [inXpire-Hypervisor-Control-0.9.61.dmg](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.61/inXpire-Hypervisor-Control-0.9.61.dmg) |
+| Windows (x64) | [inxpire-xcp-control.exe](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.61/inxpire-xcp-control.exe) |
+| Checksums | [SHA256SUMS.txt](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.61/SHA256SUMS.txt) |
 
 All versions / Tutte le versioni: [Releases](https://github.com/cybercecco/hypervisor-control/releases)

@@ -86,6 +86,9 @@ pub struct AppConfig {
     /// Translucent panels over the globe, on unless turned off (this PC only)
     #[serde(default = "default_true")]
     pub glass: bool,
+    /// Task lists: leave out the running tasks still at 0% (this PC only)
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hide_idle_tasks: bool,
     /// MCP server for AI clients (this PC only)
     #[serde(default)]
     pub mcp: McpConfig,
@@ -370,6 +373,7 @@ impl Default for AppConfig {
             remote_creds: Vec::new(),
             dark_theme: false,
             palette: String::new(),
+            hide_idle_tasks: false,
             glass: true,
             mcp: McpConfig::default(),
         }
@@ -889,7 +893,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("inxpire_remote_test_{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         *TEST_CONFIG_FILE.lock().unwrap() = Some(dir.join("connections.json"));
-        let mut cfg = AppConfig { palette: "teal".into(), glass: false, dark_theme: true, ..Default::default() };
+        let mut cfg = AppConfig { hide_idle_tasks: true, palette: "teal".into(), glass: false, dark_theme: true, ..Default::default() };
         cfg.remotes.push(RemoteConnection {
             id: "r1".into(),
             host: "srv01".into(),
@@ -904,6 +908,7 @@ mod tests {
         let on_disk = std::fs::read_to_string(AppConfig::config_file_path()).unwrap();
         assert!(!on_disk.contains("Pw-remote") && !on_disk.contains("KEYDATA"));
         let back = AppConfig::load();
+        assert!(back.hide_idle_tasks);
         assert_eq!((back.palette.as_str(), back.glass, back.dark_theme), ("teal", false, true));
         assert_eq!(back.remotes[0].password, "Pw-remote");
         assert_eq!(back.remotes[0].path(), vec!["ACME", "Site A", "DB"]);
@@ -994,6 +999,7 @@ mod tests {
             remote_creds: Vec::new(),
             dark_theme: false,
             palette: String::new(),
+            hide_idle_tasks: false,
             glass: false,
             mcp: McpConfig::default(),
         };
