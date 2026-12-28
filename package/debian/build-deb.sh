@@ -22,9 +22,46 @@ echo "=== Building inXpire Hypervisor Control Debian Package (${DEB_NAME}) ==="
 
 # 1. Compile release binary (always: cargo is incremental, and a stale binary
 #    would ship with an old version number)
-BINARY_SOURCE="${APP_ROOT}/target/release/inxpire-xcp-control"
-echo "Compiling release binary..."
-(cd "${APP_ROOT}" && cargo build --release --bin inxpire-xcp-control)
+#    A program runs only where glibc is as new as the one it was linked with, so
+#    it is built in a container with an old one (see Dockerfile). Without Docker,
+#    or with IHC_HOST_BUILD=1, it is built here and needs this system or newer.
+if [[ -z "${IHC_HOST_BUILD:-}" ]] && docker info >/dev/null 2>&1; then
+    IMAGE="ihc-deb-build:ubuntu22.04"
+    CARGO_DIR="${CARGO_HOME:-${HOME}/.cargo}"
+    RUSTUP_DIR="${RUSTUP_HOME:-${HOME}/.rustup}"
+    OAUTH_ENV="${IHC_OAUTH_ENV:-${HOME}/.config/ihc/oauth-clients.env}"
+    TARGET="${APP_ROOT}/target/deb-build"
+    BINARY_SOURCE="${TARGET}/release/inxpire-xcp-control"
+    echo "Compiling release binary in ${IMAGE}..."
+    docker build -q -t "${IMAGE}" - < "${SCRIPT_DIR}/Dockerfile" >/dev/null
+    mkdir -p "${TARGET}" "${CARGO_DIR}/registry" "${CARGO_DIR}/git"
+    OAUTH=()
+    if [[ -f "${OAUTH_ENV}" ]]; then
+        OAUTH=(-v "${OAUTH_ENV}:/run/ihc-oauth.env:ro" -e IHC_OAUTH_ENV=/run/ihc-oauth.env)
+    fi
+    docker run --rm --user "$(id -u):$(id -g)" \
+        -v "${APP_ROOT}:${APP_ROOT}:ro" -v "${TARGET}:${TARGET}" -w "${APP_ROOT}" \
+        -v "${CARGO_DIR}/bin:${CARGO_DIR}/bin:ro" -v "${RUSTUP_DIR}:${RUSTUP_DIR}:ro" \
+        -v "${CARGO_DIR}/registry:${CARGO_DIR}/registry" -v "${CARGO_DIR}/git:${CARGO_DIR}/git" \
+        -e HOME=/tmp -e CARGO_HOME="${CARGO_DIR}" -e RUSTUP_HOME="${RUSTUP_DIR}" -e CARGO_TARGET_DIR="${TARGET}" \
+        -e PATH="${CARGO_DIR}/bin:/usr/bin:/bin" "${OAUTH[@]}" \
+        "${IMAGE}" cargo build --release --locked --bin inxpire-xcp-control
+else
+    BINARY_SOURCE="${APP_ROOT}/target/release/inxpire-xcp-control"
+    echo "Compiling release binary on this system (glibc $(ldd --version | sed -n '1s/.* //p'))..."
+    (cd "${APP_ROOT}" && cargo build --release --bin inxpire-xcp-control)
+fi
+
+# glibc the binary really needs (weak symbols are optional): goes in Depends, so
+# the package is refused, instead of not starting, where glibc is older
+GLIBC="$(objdump -T "${BINARY_SOURCE}" | grep '\*UND\*' | grep -v ' w ' | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -Vu | tail -1)"
+[[ -n "${GLIBC}" ]] || { echo "Cannot read the glibc version from ${BINARY_SOURCE}"; exit 1; }
+echo "Needs glibc ${GLIBC} or newer"
+if [[ -z "${IHC_HOST_BUILD:-}" && "$(printf '%s\n' "${GLIBC}" 2.35 | sort -V | tail -1)" != 2.35 ]]; then
+    echo "The binary needs glibc ${GLIBC}, newer than 2.35: it would not start on Ubuntu 22.04 / 24.04."
+    echo "Install Docker, or set IHC_HOST_BUILD=1 for a package for this system only."
+    exit 1
+fi
 
 # 2. Prepare staging tree
 echo "Preparing package staging directory..."
@@ -36,7 +73,7 @@ mkdir -p "${STAGING_DIR}/usr/share/pixmaps"
 mkdir -p "${STAGING_DIR}/usr/share/doc/${PACKAGE_NAME}"
 
 # 3. Copy control files
-sed "s/^Version:.*/Version: ${VERSION}/" "${SCRIPT_DIR}/control" > "${STAGING_DIR}/DEBIAN/control"
+sed -e "s/^Version:.*/Version: ${VERSION}/" -e "s/libc6 (>= [0-9.]*)/libc6 (>= ${GLIBC})/" "${SCRIPT_DIR}/control" > "${STAGING_DIR}/DEBIAN/control"
 if [[ -f "${SCRIPT_DIR}/postinst" ]]; then
     cp "${SCRIPT_DIR}/postinst" "${STAGING_DIR}/DEBIAN/postinst"
     chmod 755 "${STAGING_DIR}/DEBIAN/postinst"

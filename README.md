@@ -173,7 +173,7 @@ Ready-made packages are on the **[Releases](../../releases)** page:
 
 | Platform | File | Notes |
 |---|---|---|
-| Debian / Ubuntu (amd64) | `inxpire-xcp-control_<version>_amd64.deb` | `sudo apt install ./inxpire-xcp-control_<version>_amd64.deb` |
+| Debian 12+ / Ubuntu 22.04+ (amd64) | `inxpire-xcp-control_<version>_amd64.deb` | `sudo apt install ./inxpire-xcp-control_<version>_amd64.deb` |
 | macOS (Apple Silicon + Intel) | `inXpire-Hypervisor-Control-<version>.dmg` | Ad-hoc signed, not notarized: the first time, right-click the app → *Open*. |
 | Windows (x64) | `inxpire-xcp-control.exe` | Not code-signed: SmartScreen asks for confirmation (*More info → Run anyway*). Cross-compiled; less tested than Linux and macOS. |
 
@@ -186,7 +186,7 @@ Requirements: Rust (stable). On Linux also `build-essential pkg-config libx11-de
 ```bash
 cargo build --release             # binary in target/release/
 cargo test                        # unit tests
-bash package/debian/build-deb.sh  # .deb (Linux)
+bash package/debian/build-deb.sh  # .deb (Linux; uses Docker to stay compatible with Ubuntu 22.04)
 bash package/macos/build-macos.sh # universal .app / .dmg (on macOS)
 ```
 
@@ -377,7 +377,7 @@ I pacchetti pronti sono nella pagina **[Releases](../../releases)**:
 
 | Piattaforma | File | Note |
 |---|---|---|
-| Debian / Ubuntu (amd64) | `inxpire-xcp-control_<versione>_amd64.deb` | `sudo apt install ./inxpire-xcp-control_<versione>_amd64.deb` |
+| Debian 12+ / Ubuntu 22.04+ (amd64) | `inxpire-xcp-control_<versione>_amd64.deb` | `sudo apt install ./inxpire-xcp-control_<versione>_amd64.deb` |
 | macOS (Apple Silicon + Intel) | `inXpire-Hypervisor-Control-<versione>.dmg` | Firma ad-hoc, non notarizzata: la prima volta clic destro sull'app → *Apri*. |
 | Windows (x64) | `inxpire-xcp-control.exe` | Senza firma: SmartScreen chiede conferma (*Ulteriori informazioni → Esegui comunque*). Compilato da Linux, meno collaudato di Linux e macOS. |
 
@@ -390,7 +390,7 @@ Serve Rust (stable). Su Linux servono anche `build-essential pkg-config libx11-d
 ```bash
 cargo build --release             # eseguibile in target/release/
 cargo test                        # test unitari
-bash package/debian/build-deb.sh  # pacchetto .deb (Linux)
+bash package/debian/build-deb.sh  # pacchetto .deb (Linux; usa Docker per restare compatibile con Ubuntu 22.04)
 bash package/macos/build-macos.sh # .app / .dmg universale (su macOS)
 ```
 
@@ -418,13 +418,13 @@ BSD-2-Clause — vedi [LICENSE](LICENSE). © 2026 inXpire S.r.l.
 
 ---
 
-### ⬇ Download — version 0.9.54
+### ⬇ Download — version 0.9.55
 
 | Platform / Piattaforma | Direct link / Link diretto |
 |---|---|
-| Debian / Ubuntu (amd64) | [inxpire-xcp-control_0.9.54_amd64.deb](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.54/inxpire-xcp-control_0.9.54_amd64.deb) |
-| macOS (Apple Silicon + Intel) | [inXpire-Hypervisor-Control-0.9.54.dmg](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.54/inXpire-Hypervisor-Control-0.9.54.dmg) |
-| Windows (x64) | [inxpire-xcp-control.exe](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.54/inxpire-xcp-control.exe) |
-| Checksums | [SHA256SUMS.txt](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.54/SHA256SUMS.txt) |
+| Debian / Ubuntu (amd64) | [inxpire-xcp-control_0.9.55_amd64.deb](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.55/inxpire-xcp-control_0.9.55_amd64.deb) |
+| macOS (Apple Silicon + Intel) | [inXpire-Hypervisor-Control-0.9.55.dmg](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.55/inXpire-Hypervisor-Control-0.9.55.dmg) |
+| Windows (x64) | [inxpire-xcp-control.exe](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.55/inxpire-xcp-control.exe) |
+| Checksums | [SHA256SUMS.txt](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.55/SHA256SUMS.txt) |
 
 All versions / Tutte le versioni: [Releases](https://github.com/cybercecco/hypervisor-control/releases)
