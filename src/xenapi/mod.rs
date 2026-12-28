@@ -2398,12 +2398,14 @@ fn try_fetch_and_dispatch(
 
     // 2. HOST METRICS
     *req_counter += 1;
-    let mut host_metrics_map: std::collections::HashMap<String, (u64, u64)> = std::collections::HashMap::new();
+    let mut host_metrics_map: std::collections::HashMap<String, (u64, u64, bool)> = std::collections::HashMap::new();
     if let Ok(serde_json::Value::Object(map)) = execute_call(base_url, "host_metrics.get_all_records", vec![sess_val.clone()], *req_counter) {
         for (m_ref, m_val) in map {
             let total = parse_u64(m_val.get("memory_total"), 16 * 1024 * 1024 * 1024);
             let free = parse_u64(m_val.get("memory_free"), 8 * 1024 * 1024 * 1024);
-            host_metrics_map.insert(m_ref, (total, free));
+            // the master's view: false when the host is off or stopped answering
+            let live = m_val.get("live").and_then(|v| v.as_bool()).unwrap_or(true);
+            host_metrics_map.insert(m_ref, (total, free, live));
         }
     }
 
@@ -2450,7 +2452,7 @@ fn try_fetch_and_dispatch(
             };
 
             let metrics_ref = parse_str(h_val.get("metrics"), "");
-            let (mem_total, mem_free) = host_metrics_map.get(&metrics_ref).copied().unwrap_or((0, 0));
+            let (mem_total, mem_free, live) = host_metrics_map.get(&metrics_ref).copied().unwrap_or((0, 0, true));
             let cpu_load = host_cpu_load
                 .get(&h_ref)
                 .map(|(sum, n)| if *n > 0 { (*sum / *n as f64 * 100.0) as f32 } else { 0.0 })
@@ -2466,6 +2468,7 @@ fn try_fetch_and_dispatch(
                 version,
                 is_master,
                 enabled,
+                live,
                 cpu_count,
                 cpu_model,
                 cpu_speed_mhz: cpu_speed,

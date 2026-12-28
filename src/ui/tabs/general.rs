@@ -146,7 +146,7 @@ pub fn render_general_tab(ui: &mut Ui, state: &ClusterState, selected: &Selected
                                 let total_gb = host.memory_total_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
                                 let free_gb = host.memory_free_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
                                 prop_row(ui, "Physical Memory (RAM):", &format!("{:.1} GB Total ({:.1} GB Free)", total_gb, free_gb));
-                                prop_row(ui, "Host Status:", if host.enabled { "Enabled / Online" } else { "Maintenance Mode" });
+                                prop_row(ui, "Host Status:", &crate::ui::tree::host_status(state, host).1);
                                 prop_row(ui, "Virtualization Acceleration:", "Intel VT-x / AMD-V Active, Nested Virtualization Enabled");
                             });
                     });

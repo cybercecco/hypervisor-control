@@ -202,6 +202,13 @@ fn main() {
         app.xapi_data.use_slot(app.active_slot_id);
         app.xapi_data.put(xenapi::admin::q_vm(&vm).key, Ok(xenapi::vm_settings::sample_record()));
     }
+    // Debug screenshot runs: one host in maintenance, one off (IHC_HOSTS_DEMO=1), with IHC_TAB_DEMO
+    #[cfg(debug_assertions)]
+    if app.screenshot_path.is_some() && std::env::var("IHC_HOSTS_DEMO").is_ok() {
+        app.state.hosts[1].enabled = false;
+        app.state.hosts[2].enabled = false;
+        app.state.hosts[2].live = false;
+    }
     // Debug screenshot runs: the host power question (IHC_HOST_POWER_DEMO=reboot|shutdown), with IHC_TAB_DEMO
     #[cfg(debug_assertions)]
     if let (true, Ok(what)) = (app.screenshot_path.is_some(), std::env::var("IHC_HOST_POWER_DEMO")) {
@@ -5177,7 +5184,7 @@ impl HostPowerInfo {
             name: host.name_label.clone(),
             pool: state.pool.name_label.clone(),
             running: state.vms.iter().filter(|v| v.host_ref == host.opaque_ref && !v.is_template && matches!(v.power_state, VmPowerState::Running | VmPowerState::Paused)).map(|v| (v.opaque_ref.clone(), v.name_label.clone())).collect(),
-            can_migrate: !state.is_proxmox() && state.hosts.iter().any(|h| h.enabled && h.opaque_ref != host.opaque_ref),
+            can_migrate: !state.is_proxmox() && state.hosts.iter().any(|h| h.enabled && h.live && h.opaque_ref != host.opaque_ref),
             enabled: host.enabled,
             proxmox: state.is_proxmox(),
         })

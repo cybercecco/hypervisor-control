@@ -285,6 +285,7 @@ pub fn build(inp: &Inputs) -> Records {
             version: inp.versions.get(&name).map(|v| format!("Proxmox VE {}", v)).unwrap_or_else(|| "Proxmox VE".into()),
             is_master: name == local_node,
             enabled: s(n, "status") == "online",
+            live: s(n, "status") == "online",
             cpu_count: u(n, "maxcpu") as u32,
             cpu_model: cpuinfo.map(|c| s(c, "model")).unwrap_or_default(),
             cpu_speed_mhz: cpuinfo.map(|c| f(c, "mhz") as u32).unwrap_or(0),

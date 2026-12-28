@@ -96,6 +96,10 @@ impl VmRecord {
     }
 }
 
+fn on() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HostRecord {
     pub opaque_ref: String,
@@ -108,7 +112,11 @@ pub struct HostRecord {
     pub address: String,
     pub version: String,
     pub is_master: bool,
+    /// False in maintenance mode (and while it is off)
     pub enabled: bool,
+    /// Powered on and answering, as far as the pool master / cluster knows
+    #[serde(default = "on")]
+    pub live: bool,
     pub cpu_count: u32,
     pub cpu_model: String,
     pub cpu_speed_mhz: u32,
@@ -625,6 +633,7 @@ impl ClusterState {
 
         let hosts = vec![
             HostRecord {
+                live: true,
                 opaque_ref: "OpaqueRef:host_1".into(),
                 uuid: "11111111-2222-3333-4444-555555555555".into(),
                 name_label: "host-01".into(),
@@ -644,6 +653,7 @@ impl ClusterState {
                 dom0_console_url: String::new(),
             },
             HostRecord {
+                live: true,
                 opaque_ref: "OpaqueRef:host_2".into(),
                 uuid: "22222222-3333-4444-5555-666666666666".into(),
                 name_label: "host-02".into(),
@@ -663,6 +673,7 @@ impl ClusterState {
                 dom0_console_url: String::new(),
             },
             HostRecord {
+                live: true,
                 opaque_ref: "OpaqueRef:host_3".into(),
                 uuid: "33333333-4444-5555-6666-777777777777".into(),
                 name_label: "host-03".into(),

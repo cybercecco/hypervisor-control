@@ -582,6 +582,8 @@ fn render_pool(
                                     egui::Button::new(label).frame(false)
                                 };
 
+                                let (dot, status) = host_status(state, host);
+                                status_dot(ui, dot).on_hover_text(status);
                                 let resp = ui.add(btn);
 
                                 // HOST DROP ZONE: same pool = move (asks first), other pool = copy (asks first)
@@ -920,18 +922,12 @@ fn render_vm_row(
                                         ui.add_space(4.0);
 
                                         // 1. Crisp vector circle status badge ("bollino")
-                                        let (dot_rect, dot_resp) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
                                         let power = state.power_ops.get(&vm.opaque_ref);
                                         let dot = match power {
                                             Some(op) if op.is_pending() => crate::ui::theme::pending_blink(ui),
                                             _ => badge.color(),
                                         };
-                                        ui.painter().circle_filled(dot_rect.center(), 4.5, dot);
-                                        ui.painter().circle_stroke(
-                                            dot_rect.center(),
-                                            4.5,
-                                            Stroke::new(1.0_f32, Color32::from_rgba_premultiplied(0, 0, 0, 50)),
-                                        );
+                                        let dot_resp = status_dot(ui, dot);
                                         match power {
                                             Some(op) => dot_resp.on_hover_text(op.describe()),
                                             None => dot_resp.on_hover_text(badge.label_it()),
@@ -1003,11 +999,11 @@ fn render_vm_row(
                                         {
                                             use crate::ui::dialogs::guest_agent::{problem, Problem as P};
                                             let mark = problem(vm, state.is_proxmox()).map(|p| match p {
-                                                P::Absent(t) => (crate::ui::theme::rgb(200, 40, 40), format!("{}\nInstall it from the General tab", t)),
-                                                P::Outdated(t) => (crate::ui::theme::rgb(230, 140, 0), format!("{}\nUpdate it from the General tab", t)),
+                                                P::Absent(t) => (AGENT_ABSENT, format!("{}\nInstall it from the General tab", t)),
+                                                P::Outdated(t) => (AGENT_OLD, format!("{}\nUpdate it from the General tab", t)),
                                             });
-                                            if let Some((col, tip)) = mark {
-                                                ui.label(RichText::new("🔧").size(11.0).color(col)).on_hover_text(tip);
+                                            if let Some((colors, tip)) = mark {
+                                                wrench_badge(ui, colors).on_hover_text(tip);
                                             }
                                         }
 
@@ -1206,6 +1202,40 @@ fn render_drag_preview(ui: &mut Ui, dragged_vm: &Option<VmDragPayload>) {
 
 }
 
+/// Colour and description of a physical host: on, in maintenance, off (as the VM dots).
+pub fn host_status(state: &ClusterState, host: &crate::model::HostRecord) -> (Color32, &'static str) {
+    use crate::model::VmBadgeStatus as B;
+    if state.link_lost.is_some() || state.login_refused.is_some() {
+        (crate::ui::theme::rgb(150, 155, 165), "Unknown: the pool does not answer")
+    } else if !host.live {
+        (B::Halted.color(), "Off or not reachable")
+    } else if !host.enabled {
+        (B::Transitioning.color(), "On, in maintenance mode")
+    } else {
+        (B::OkRunning.color(), "On")
+    }
+}
+
+/// Guest agent marks: (badge, wrench). Fixed colours, not adapted to the theme: the
+/// adapted red and orange look alike on dark backgrounds. They differ in lightness too.
+const AGENT_ABSENT: (Color32, Color32) = (Color32::from_rgb(214, 30, 40), Color32::WHITE);
+const AGENT_OLD: (Color32, Color32) = (Color32::from_rgb(255, 205, 0), Color32::BLACK);
+
+fn wrench_badge(ui: &mut Ui, (fill, wrench): (Color32, Color32)) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(17.0, 15.0), egui::Sense::hover());
+    ui.painter().rect(rect, 4.0, fill, Stroke::new(1.0_f32, Color32::from_rgba_premultiplied(0, 0, 0, 60)));
+    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "🔧", egui::FontId::proportional(10.5), wrench);
+    resp
+}
+
+/// Status dot in front of a VM or a host.
+fn status_dot(ui: &mut Ui, color: Color32) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
+    ui.painter().circle_filled(rect.center(), 4.5, color);
+    ui.painter().circle_stroke(rect.center(), 4.5, Stroke::new(1.0_f32, Color32::from_rgba_premultiplied(0, 0, 0, 50)));
+    resp
+}
+
 /// Colour and tooltip of a pool's connection indicator.
 pub fn pool_status(state: &ClusterState) -> (Color32, String) {
     if state.is_demo {
@@ -1227,6 +1257,20 @@ pub fn pool_status(state: &ClusterState) -> (Color32, String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn host_dot_colours() {
+        use crate::model::VmBadgeStatus as B;
+        let mut s = ClusterState::mock_cluster();
+        let mut h = s.hosts[0].clone();
+        assert_eq!(host_status(&s, &h).0, B::OkRunning.color());
+        h.enabled = false;
+        assert_eq!(host_status(&s, &h).0, B::Transitioning.color());
+        h.live = false;
+        assert_eq!(host_status(&s, &h).0, B::Halted.color());
+        s.link_lost = Some("timeout".into());
+        assert!(host_status(&s, &h).1.starts_with("Unknown"));
+    }
 
     #[test]
     fn test_pool_status_colours() {
