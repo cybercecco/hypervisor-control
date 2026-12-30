@@ -209,6 +209,33 @@ fn main() {
         app.state.hosts[2].enabled = false;
         app.state.hosts[2].live = false;
     }
+    // Debug screenshot runs: the question before removing an interface (IHC_VIF_DEMO=1), with IHC_TAB_DEMO=vm
+    #[cfg(debug_assertions)]
+    if app.screenshot_path.is_some() && std::env::var("IHC_VIF_DEMO").is_ok() {
+        let v = app.state.vifs[0].clone();
+        app.selected = SelectedItem::Vm(v.vm_ref);
+        app.networking_state.confirm_remove_vif = Some(v.opaque_ref);
+    }
+    // The same for detaching a disk (IHC_VBD_DEMO=1)
+    #[cfg(debug_assertions)]
+    if app.screenshot_path.is_some() && std::env::var("IHC_VBD_DEMO").is_ok() {
+        let v = app.state.vbds[0].clone();
+        app.selected = SelectedItem::Vm(v.vm_ref);
+        app.storage_state.confirm_detach_vbd = Some(v.opaque_ref);
+    }
+    // Deleting a disk from its storage (IHC_VDI_DEMO=1), with IHC_TAB_DEMO=sr
+    #[cfg(debug_assertions)]
+    if app.screenshot_path.is_some() && std::env::var("IHC_VDI_DEMO").is_ok() {
+        let vdi = app.state.vbds[0].vdi_ref.clone();
+        if let Some(v) = app.state.vdis.iter().find(|v| v.opaque_ref == vdi) {
+            app.selected = SelectedItem::Sr(v.sr_ref.clone());
+        }
+        app.storage_state.confirm_destroy_vdi = Some(vdi);
+        if let (Ok(d), SelectedItem::Sr(sr)) = (std::env::var("IHC_SR_DEMO"), &app.selected) {
+            app.storage_state.confirm_destroy_vdi = None;
+            app.storage_state.confirm_remove_sr = Some((sr.clone(), d == "destroy"));
+        }
+    }
     // Debug screenshot runs: several running tasks (IHC_TASKS_DEMO=1), with IHC_TAB_DEMO
     #[cfg(debug_assertions)]
     if app.screenshot_path.is_some() && std::env::var("IHC_TASKS_DEMO").is_ok() {
@@ -237,9 +264,22 @@ fn main() {
         if std::env::var("IHC_REMOTE_DEMO").is_ok() {
             app.left_mode = LeftMode::Remote;
             app.app_config.remote_folders.clear();
-            app.app_config.remotes = vec![config::RemoteConnection { id: "demo".into(), name: "DEMO-DC01".into(), host: "127.0.0.1".into(), port: 9, customer: "ACME".into(), ..Default::default() }];
+            app.app_config.remotes = [("demo", "DEMO-DC01", "prod,windows"), ("demo2", "DEMO-SQL01", "prod,sql,windows,backup"), ("demo3", "DEMO-NAS", "storage")]
+                .map(|(id, name, tags)| config::RemoteConnection { id: id.into(), name: name.into(), host: "127.0.0.1".into(), port: 9, customer: "ACME".into(), tags: tags.split(',').map(String::from).collect(), ..Default::default() })
+                .to_vec();
+            if let Ok(t) = std::env::var("IHC_REMOTE_TAG") {
+                app.remote.tag_filter = vec![t];
+                app.remote.selected = Some("demo".into());
+            }
             app.remote.filter = text;
             app.remote.connect(&app.app_config.remotes[0].clone());
+            if std::env::var("IHC_REMOTE_TAG").is_ok() {
+                app.remote.close("demo"); // the details instead of the session
+                app.add_server_dialog.is_open = false;
+                if std::env::var("IHC_REMOTE_EDIT").is_ok() {
+                    app.remote.editor = Some(ui::remote::Editor::for_vm(app.app_config.remotes[1].clone(), false));
+                }
+            }
             if std::env::var("IHC_DETACH_DEMO").is_ok() {
                 app.remote.detach("demo");
             }
@@ -1421,6 +1461,13 @@ impl XcpCenterApp {
         }
     }
 
+    /// Ask before a storage is forgotten or destroyed, on its Storage tab where the outcome is shown.
+    fn ask_remove_sr(&mut self, sr_ref: String, destroy: bool) {
+        self.selected = SelectedItem::Sr(sr_ref.clone());
+        self.active_tab = DetailTab::Storage;
+        self.storage_state.confirm_remove_sr = Some((sr_ref, destroy));
+    }
+
     /// Side effects of a XenAPI event that concern the whole app (dialogs, saved profiles).
     fn on_pool_event(&mut self, slot: u64, server_id: Option<String>, event: &XenEvent) {
         if let XenEvent::TaskCompleted { task_name, success: false, message } = event {
@@ -2189,20 +2236,13 @@ impl eframe::App for XcpCenterApp {
                         }
                         if ui.add_enabled(!self.state.is_proxmox(), egui::Button::new("🗑 Forget Storage Repository...")).on_disabled_hover_text(crate::ui::PVE_NA).clicked() {
                             if let Some(s) = &target_sr {
-                                self.xen_client.send(XenCommand::SrForget { sr_ref: s.clone() });
+                                self.ask_remove_sr(s.clone(), false);
                             }
                             ui.close_menu();
                         }
                         if ui.add_enabled(!self.state.is_proxmox(), egui::Button::new(RichText::new("⚠ Destroy Storage Repository...").color(crate::ui::theme::rgb(200, 30, 30)))).on_disabled_hover_text(crate::ui::PVE_NA).clicked() {
                             if let Some(s) = &target_sr {
-                                if let Some(sr) = self.state.srs.iter().find(|sr| &sr.opaque_ref == s) {
-                                    self.confirm_delete_dialog = ConfirmDeleteDialog {
-                                        is_open: true,
-                                        kind: DeleteTargetKind::Sr,
-                                        target_ref: s.clone(),
-                                        target_name: sr.name_label.clone(),
-                                    };
-                                }
+                                self.ask_remove_sr(s.clone(), true);
                             }
                             ui.close_menu();
                         }
@@ -2674,14 +2714,7 @@ impl eframe::App for XcpCenterApp {
                     target_name: name,
                 };
             }
-            TreeAction::ConfirmForgetSr { opaque_ref, name } => {
-                self.confirm_delete_dialog = ConfirmDeleteDialog {
-                    is_open: true,
-                    kind: DeleteTargetKind::Sr,
-                    target_ref: opaque_ref,
-                    target_name: name,
-                };
-            }
+            TreeAction::ConfirmForgetSr { opaque_ref } => self.ask_remove_sr(opaque_ref, false),
             TreeAction::BulkPower { vm_refs, op } => {
                 self.bulk_power = Some(BulkPowerConfirm::new(&self.state, &vm_refs, op));
             }
@@ -2989,7 +3022,10 @@ impl eframe::App for XcpCenterApp {
                                 SA::EditVbdAndVdi { vdi_ref, new_size_gb: Some(gb), .. } | SA::ResizeVdi { vdi_ref, new_size_gb: gb } => {
                                     Some(XenCommand::VdiResize { vdi_ref, new_size_bytes: gb as u64 * 1024 * 1024 * 1024 })
                                 }
-                                SA::DetachVbd { vbd_ref, .. } => Some(XenCommand::VbdDestroy { vbd_ref }),
+                                SA::DetachVbd { vbd_ref } => {
+                                    self.storage_state.wait_outcome(&self.state, ui::tabs::storage::DISK_DETACH, "Detaching the disk...");
+                                    Some(XenCommand::VbdDestroy { vbd_ref })
+                                }
                                 SA::EjectCdIso { vbd_ref } => Some(XenCommand::VbdEject { vbd_ref }),
                                 _ => {
                                     self.state.push_event(&chrono_now_string(), "INFO", "proxmox", crate::ui::PVE_NA.into());
@@ -3146,33 +3182,12 @@ impl eframe::App for XcpCenterApp {
                                 self.storage_state.status_message = Some((format!("Updated storage repository '{}' properties", name), false));
                             }
                             ui::tabs::storage::StorageAction::ForgetSr { sr_ref } => {
-                                self.state.srs.retain(|s| s.opaque_ref != sr_ref);
-                                self.state.pbds.retain(|p| p.sr_ref != sr_ref);
-
-                                self.state.events.insert(0, SystemEvent {
-                                    timestamp: chrono_now_string(),
-                                    level: "INFO",
-                                    source: "SR.forget".into(),
-                                    description: format!("Forgotten storage repository {}", sr_ref),
-                                });
-
-                                self.xen_client.send(XenCommand::SrForget { sr_ref: sr_ref.clone() });
-                                self.storage_state.status_message = Some(("Storage repository forgotten without data loss".into(), false));
+                                self.storage_state.wait_outcome(&self.state, ui::tabs::storage::SR_FORGET, "Forgetting the storage...");
+                                self.xen_client.send(XenCommand::SrForget { sr_ref });
                             }
                             ui::tabs::storage::StorageAction::DestroySr { sr_ref } => {
-                                self.state.srs.retain(|s| s.opaque_ref != sr_ref);
-                                self.state.pbds.retain(|p| p.sr_ref != sr_ref);
-                                self.state.vdis.retain(|v| v.sr_ref != sr_ref);
-
-                                self.state.events.insert(0, SystemEvent {
-                                    timestamp: chrono_now_string(),
-                                    level: "INFO",
-                                    source: "SR.destroy".into(),
-                                    description: format!("Permanently destroyed storage repository {}", sr_ref),
-                                });
-
-                                self.xen_client.send(XenCommand::SrDestroy { sr_ref: sr_ref.clone() });
-                                self.storage_state.status_message = Some(("Storage repository destroyed".into(), false));
+                                self.storage_state.wait_outcome(&self.state, ui::tabs::storage::SR_DESTROY, "Destroying the storage...");
+                                self.xen_client.send(XenCommand::SrDestroy { sr_ref });
                             }
                             ui::tabs::storage::StorageAction::PlugPbd { pbd_ref } => {
                                 if let Some(pbd) = self.state.pbds.iter_mut().find(|p| p.opaque_ref == pbd_ref) {
@@ -3258,8 +3273,7 @@ impl eframe::App for XcpCenterApp {
                                     bootable,
                                     mode,
                                 });
-                                self.storage_state.status_message = Some((format!("Creating virtual disk '{}'...", name), false));
-                                self.storage_state.pending_disk_base = Some(ui::tabs::storage::disk_event_count(&self.state));
+                                self.storage_state.wait_outcome(&self.state, ui::tabs::storage::DISK_CREATE, &format!("Creating virtual disk '{}'...", name));
                             }
                             ui::tabs::storage::StorageAction::AttachExistingVdi { vm_ref, vdi_ref, userdevice, bootable, mode } => {
                                 let new_vbd_ref = format!("OpaqueRef:vbd_{}_{}", vm_ref.replace("OpaqueRef:", ""), userdevice);
@@ -3351,52 +3365,18 @@ impl eframe::App for XcpCenterApp {
 
                                 self.storage_state.status_message = Some((format!("Updated virtual disk '{}'", name), false));
                             }
+                            // The table changes when the pool says so, and the outcome is shown when it arrives
                             ui::tabs::storage::StorageAction::PlugVbd { vbd_ref } => {
-                                if let Some(vbd) = self.state.vbds.iter_mut().find(|v| v.opaque_ref == vbd_ref) {
-                                    vbd.currently_attached = true;
-                                }
-
-                                self.state.events.insert(0, SystemEvent {
-                                    timestamp: chrono_now_string(),
-                                    level: "INFO",
-                                    source: "VBD.plug".into(),
-                                    description: format!("Plugged/Activated virtual disk {}", vbd_ref),
-                                });
-
+                                self.storage_state.wait_outcome(&self.state, ui::tabs::storage::DISK_PLUG, "Activating the disk...");
                                 self.xen_client.send(XenCommand::VbdPlug { vbd_ref });
-                                self.storage_state.status_message = Some(("Activated virtual disk (VBD.plug)".into(), false));
                             }
                             ui::tabs::storage::StorageAction::UnplugVbd { vbd_ref } => {
-                                if let Some(vbd) = self.state.vbds.iter_mut().find(|v| v.opaque_ref == vbd_ref) {
-                                    vbd.currently_attached = false;
-                                }
-
-                                self.state.events.insert(0, SystemEvent {
-                                    timestamp: chrono_now_string(),
-                                    level: "INFO",
-                                    source: "VBD.unplug".into(),
-                                    description: format!("Unplugged/Deactivated virtual disk {}", vbd_ref),
-                                });
-
+                                self.storage_state.wait_outcome(&self.state, ui::tabs::storage::DISK_UNPLUG, "Deactivating the disk...");
                                 self.xen_client.send(XenCommand::VbdUnplug { vbd_ref });
-                                self.storage_state.status_message = Some(("Deactivated virtual disk (VBD.unplug)".into(), false));
                             }
-                            ui::tabs::storage::StorageAction::DetachVbd { vbd_ref, destroy_vdi, vdi_ref } => {
-                                self.state.vbds.retain(|v| v.opaque_ref != vbd_ref);
-                                if destroy_vdi {
-                                    self.state.vdis.retain(|v| v.opaque_ref != vdi_ref);
-                                    self.xen_client.send(XenCommand::VdiDestroy { vdi_ref });
-                                }
-
-                                self.state.events.insert(0, SystemEvent {
-                                    timestamp: chrono_now_string(),
-                                    level: "INFO",
-                                    source: "VBD.destroy".into(),
-                                    description: format!("Detached virtual disk {}", vbd_ref),
-                                });
-
+                            ui::tabs::storage::StorageAction::DetachVbd { vbd_ref } => {
+                                self.storage_state.wait_outcome(&self.state, ui::tabs::storage::DISK_DETACH, "Detaching the disk...");
                                 self.xen_client.send(XenCommand::VbdDestroy { vbd_ref });
-                                self.storage_state.status_message = Some(("Detached virtual disk from VM".into(), false));
                             }
                             ui::tabs::storage::StorageAction::InsertCdIso { vbd_ref, vdi_ref } => {
                                 if let Some(vbd) = self.state.vbds.iter_mut().find(|v| v.opaque_ref == vbd_ref) {
@@ -3482,18 +3462,8 @@ impl eframe::App for XcpCenterApp {
                                 self.storage_state.status_message = Some((format!("Resized virtual disk to {} GB", new_size_gb), false));
                             }
                             ui::tabs::storage::StorageAction::DestroyVdi { vdi_ref } => {
-                                self.state.vbds.retain(|v| v.vdi_ref != vdi_ref);
-                                self.state.vdis.retain(|v| v.opaque_ref != vdi_ref);
-
-                                self.state.events.insert(0, SystemEvent {
-                                    timestamp: chrono_now_string(),
-                                    level: "INFO",
-                                    source: "VDI.destroy".into(),
-                                    description: format!("Destroyed virtual disk {}", vdi_ref),
-                                });
-
+                                self.storage_state.wait_outcome(&self.state, ui::tabs::storage::DISK_DESTROY, "Deleting the disk...");
                                 self.xen_client.send(XenCommand::VdiDestroy { vdi_ref });
-                                self.storage_state.status_message = Some(("Destroyed virtual disk image (VDI.destroy)".into(), false));
                             }
                             ui::tabs::storage::StorageAction::None => {}
                         }
@@ -3521,8 +3491,7 @@ impl eframe::App for XcpCenterApp {
                             ui::tabs::networking::NetworkingAction::AddVif { vm_ref, network_ref, mac, mtu, vlan } => {
                                 // The interface appears from the pool records once XAPI has
                                 // created it; the outcome arrives as a VIF.create event.
-                                self.networking_state.status_message = Some(("Creating virtual interface...".into(), false));
-                                self.networking_state.pending_vif_base = Some(ui::tabs::networking::vif_event_count(&self.state));
+                                self.networking_state.wait_outcome(&self.state, ui::tabs::networking::VIF_CREATE, "Creating virtual interface...");
                                 self.xen_client.send(XenCommand::VifCreate { vm_ref, network_ref, mac, mtu, vlan });
                             }
                             ui::tabs::networking::NetworkingAction::EditVif { vif_ref, network_ref, mac, mtu, qos_rate, vlan } => {
@@ -3542,44 +3511,17 @@ impl eframe::App for XcpCenterApp {
                                 self.networking_state.status_message = Some((format!("Updated virtual interface {} properties", vif_ref), false));
                                 self.xen_client.send(XenCommand::VifUpdate { vif_ref, network_ref, mac, mtu, qos_rate, vlan });
                             }
+                            // The table changes when the pool says so, and the outcome is shown when it arrives
                             ui::tabs::networking::NetworkingAction::PlugVif { vif_ref } => {
-                                if let Some(vif) = self.state.vifs.iter_mut().find(|v| v.opaque_ref == vif_ref) {
-                                    vif.currently_attached = true;
-                                }
-                                self.state.events.insert(0, SystemEvent {
-                                    timestamp: chrono_now_string(),
-                                    level: "INFO",
-                                    source: "VIF.plug".into(),
-                                    description: format!("Connected / plugged virtual interface {}", vif_ref),
-                                });
-                                self.networking_state.status_message = Some((format!("Virtual interface {} plugged successfully", vif_ref), false));
+                                self.networking_state.wait_outcome(&self.state, ui::tabs::networking::VIF_PLUG, "Connecting the interface...");
                                 self.xen_client.send(XenCommand::VifPlug { vif_ref });
                             }
                             ui::tabs::networking::NetworkingAction::UnplugVif { vif_ref } => {
-                                if let Some(vif) = self.state.vifs.iter_mut().find(|v| v.opaque_ref == vif_ref) {
-                                    vif.currently_attached = false;
-                                }
-                                self.state.events.insert(0, SystemEvent {
-                                    timestamp: chrono_now_string(),
-                                    level: "INFO",
-                                    source: "VIF.unplug".into(),
-                                    description: format!("Disconnected / unplugged virtual interface {}", vif_ref),
-                                });
-                                self.networking_state.status_message = Some((format!("Virtual interface {} unplugged", vif_ref), false));
+                                self.networking_state.wait_outcome(&self.state, ui::tabs::networking::VIF_UNPLUG, "Disconnecting the interface...");
                                 self.xen_client.send(XenCommand::VifUnplug { vif_ref });
                             }
                             ui::tabs::networking::NetworkingAction::RemoveVif { vif_ref } => {
-                                self.state.vifs.retain(|v| v.opaque_ref != vif_ref);
-                                if self.networking_state.selected_vif_ref.as_deref() == Some(&vif_ref) {
-                                    self.networking_state.selected_vif_ref = None;
-                                }
-                                self.state.events.insert(0, SystemEvent {
-                                    timestamp: chrono_now_string(),
-                                    level: "INFO",
-                                    source: "VIF.destroy".into(),
-                                    description: format!("Removed virtual interface {}", vif_ref),
-                                });
-                                self.networking_state.status_message = Some((format!("Virtual interface {} removed", vif_ref), false));
+                                self.networking_state.wait_outcome(&self.state, ui::tabs::networking::VIF_REMOVE, "Removing the interface...");
                                 self.xen_client.send(XenCommand::VifDestroy { vif_ref });
                             }
                             ui::tabs::networking::NetworkingAction::ConfigurePifIp { pif_ref, mode, ip, netmask, gateway, dns } => {
@@ -4372,19 +4314,6 @@ impl eframe::App for XcpCenterApp {
                 DeleteTargetKind::ToTemplate => {
                     self.xen_client.send(XenCommand::VmToTemplate { vm_ref: target_ref.clone() });
                 }
-                DeleteTargetKind::Sr => {
-                    self.state.events.insert(0, SystemEvent {
-                        timestamp: chrono_now_string(),
-                        level: "INFO",
-                        source: "SR.forget".into(),
-                        description: format!("Detached Storage Repository '{}' (SR.async_forget)", target_name),
-                    });
-                    self.xen_client.send(XenCommand::SrForget { sr_ref: target_ref.clone() });
-                    self.state.srs.retain(|s| s.opaque_ref != target_ref);
-                    if matches!(&self.selected, SelectedItem::Sr(r) if r == &target_ref) {
-                        self.selected = SelectedItem::Pool(self.state.pool.opaque_ref.clone());
-                    }
-                }
                 DeleteTargetKind::None => {}
             }
         }
@@ -4543,7 +4472,7 @@ impl eframe::App for XcpCenterApp {
                     let mut again = false;
                     let mut act = ui::remote::RemoteAction::None;
                     ui.allocate_exact_size(screen.size(), egui::Sense::hover());
-                    ui::remote::disconnected(ui, screen, "VET-VMDC01", Some(&err), &mut again, &mut act);
+                    ui::remote::disconnected(ui, screen, "DEMO-DC01", Some(&err), &mut again, &mut act);
                 });
             }
         }
@@ -4644,14 +4573,8 @@ impl XcpCenterApp {
                 }
             }
             SelectedItem::Sr(s_ref) => {
-                if let Some(sr) = self.state.srs.iter().find(|s| &s.opaque_ref == s_ref) {
-                    self.confirm_delete_dialog = ConfirmDeleteDialog {
-                        is_open: true,
-                        kind: DeleteTargetKind::Sr,
-                        target_ref: s_ref.clone(),
-                        target_name: sr.name_label.clone(),
-                    };
-                }
+                let sr = s_ref.clone();
+                self.ask_remove_sr(sr, false);
             }
             _ => {}
         }

@@ -17,7 +17,7 @@ pub enum TreeAction {
     ConfirmRemovePool { opaque_ref: String, name: String },
     ConfirmRemoveHost { opaque_ref: String, name: String },
     ConfirmDeleteVm { opaque_ref: String, name: String },
-    ConfirmForgetSr { opaque_ref: String, name: String },
+    ConfirmForgetSr { opaque_ref: String },
     VmPower { vm_ref: String, op: &'static str },
     /// The same power action on every VM of the multi-selection (asks first)
     BulkPower { vm_refs: Vec<String>, op: &'static str },
@@ -420,6 +420,8 @@ fn render_pool(
     backups: Option<&crate::xo::XoState>,
 ) -> TreeAction {
     let mut action = TreeAction::None;
+    // Each level is well inside the one above (egui's default is 18)
+    ui.spacing_mut().indent = 24.0;
     {
         let searching = matches.is_some();
         let host_shown = |r: &str| matches.is_none_or(|m| m.hosts.contains(r));
@@ -552,10 +554,10 @@ fn render_pool(
                         node_state(ui, host_id, true, searching)
                             .show_header(ui, |ui| {
                                 let is_sel = matches!(selected, SelectedItem::Host(r) if r == &host.opaque_ref);
-                                let icon = if host.is_master { "🖥★" } else { "🖥" };
-                                let master_tag = if host.is_master { " (Master)" } else { "" };
+                                // A server icon and a blue name on a plate: not to be taken for a VM
+                                let master_tag = if host.is_master { "  ★ Master" } else { "" };
 
-                                let mut label_text = format!("{} {}{}", icon, host_name, master_tag);
+                                let mut label_text = format!("🗄 {}{}", host_name, master_tag);
                                 if let Some((hint, _, _)) = host_hint {
                                     label_text.push_str(&format!(" [{}]", hint));
                                 }
@@ -568,7 +570,7 @@ fn render_pool(
                                     } else if is_sel {
                                         crate::ui::theme::active_text(0, 102, 204)
                                     } else {
-                                        crate::ui::theme::rgb(30, 40, 50)
+                                        crate::ui::theme::rgb(0, 80, 165)
                                     });
 
                                 let btn = if is_sel {
@@ -579,7 +581,10 @@ fn render_pool(
                                 } else if let Some((_, fg, bg)) = host_hint {
                                     egui::Button::new(label).fill(bg).stroke(Stroke::new(1.5_f32, fg)).rounding(crate::ui::theme::radius(3.0))
                                 } else {
-                                    egui::Button::new(label).frame(false)
+                                    egui::Button::new(label)
+                                        .fill(crate::ui::theme::rgb(232, 235, 240))
+                                        .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(200, 206, 216)))
+                                        .rounding(crate::ui::theme::radius(3.0))
                                 };
 
                                 let (dot, status) = host_status(state, host);
@@ -803,7 +808,6 @@ fn render_pool(
                                         if ui.add_enabled(!state.is_proxmox(), egui::Button::new(RichText::new("❌ Forget / Detach Storage...").color(crate::ui::theme::rgb(200, 30, 30)))).on_disabled_hover_text(crate::ui::PVE_NA).clicked() {
                                             action = TreeAction::ConfirmForgetSr {
                                                 opaque_ref: s_ref.clone(),
-                                                name: s_name.clone(),
                                             };
                                             ui.close_menu();
                                         }
@@ -919,7 +923,8 @@ fn render_vm_row(
                                     let badge = state.vm_badge_status(vm);
 
                                     ui.horizontal(|ui| {
-                                        ui.add_space(4.0);
+                                        // as wide as the arrow of a host: the VMs sit under its name
+                                        ui.add_space(24.0);
 
                                         // 1. Crisp vector circle status badge ("bollino")
                                         let power = state.power_ops.get(&vm.opaque_ref);

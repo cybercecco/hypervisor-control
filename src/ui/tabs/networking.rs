@@ -2,7 +2,7 @@ use crate::ui::theme::Bold as _;
 use egui::{Color32, RichText, ScrollArea, Stroke, Ui};
 use crate::model::{ClusterState, SelectedItem, VifRecord, PifRecord};
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum NetworkingAction {
     None,
     AddVif {
@@ -108,9 +108,11 @@ pub struct NetworkingTabState {
     pub new_vlan_name: String,
     // Status message
     pub status_message: Option<(String, bool)>, // (message, is_error)
-    /// Set while an "add interface" runs: number of `VIF.create` events when
-    /// it was sent. A newer one carries the real outcome.
-    pub pending_vif_base: Option<usize>,
+    /// Set while a command on an interface runs: its event sources and how many of their
+    /// events there were when it was sent. A newer one carries the real outcome.
+    pub pending_vif: Option<(OutcomeSources, usize)>,
+    /// Interface to remove, waiting for a confirmation
+    pub confirm_remove_vif: Option<String>,
 }
 
 impl Default for NetworkingTabState {
@@ -153,17 +155,64 @@ impl Default for NetworkingTabState {
             new_vlan_tag: 100,
             new_vlan_name: "DMZ VLAN 100".into(),
             status_message: None,
-            pending_vif_base: None,
+            pending_vif: None,
+            confirm_remove_vif: None,
         }
     }
 }
 
-/// Event source of the "add interface" outcome.
-pub const VIF_EVENT: &str = "VIF.create";
+/// Event sources (their beginning) of the outcome of a command on an interface or a disk: XCP-ng, Proxmox.
+pub type OutcomeSources = [&'static str; 2];
+pub const VIF_CREATE: OutcomeSources = ["VIF.create", "New NIC for"];
+pub const VIF_PLUG: OutcomeSources = ["VIF.plug", "Connect NIC"];
+pub const VIF_UNPLUG: OutcomeSources = ["VIF.unplug", "Disconnect NIC"];
+pub const VIF_REMOVE: OutcomeSources = ["VIF.destroy", "Remove NIC"];
 
-/// How many `VIF.create` events the log holds.
-pub fn vif_event_count(state: &ClusterState) -> usize {
-    state.events.iter().filter(|e| e.source == VIF_EVENT).count()
+impl NetworkingTabState {
+    /// A command was sent: `doing` is shown until its outcome arrives.
+    pub fn wait_outcome(&mut self, state: &ClusterState, sources: OutcomeSources, doing: &str) {
+        self.pending_vif = Some((sources, event_count(state, sources)));
+        self.status_message = Some((doing.to_string(), false));
+    }
+}
+
+pub fn is_from(e: &crate::model::SystemEvent, sources: OutcomeSources) -> bool {
+    sources.iter().any(|s| e.source.starts_with(s))
+}
+
+/// How many events of these sources the log holds.
+pub fn event_count(state: &ClusterState, sources: OutcomeSources) -> usize {
+    state.events.iter().filter(|e| is_from(e, sources)).count()
+}
+
+/// Asks before an interface is removed.
+fn confirm_remove(ctx: &egui::Context, state: &ClusterState, tab_state: &mut NetworkingTabState, action: &mut NetworkingAction) {
+    let Some(vif) = tab_state.confirm_remove_vif.as_ref().and_then(|r| state.vifs.iter().find(|v| &v.opaque_ref == r)) else {
+        tab_state.confirm_remove_vif = None;
+        return;
+    };
+    let vm = state.vms.iter().find(|v| v.opaque_ref == vif.vm_ref).map(|v| v.name_label.as_str()).unwrap_or("the VM");
+    let net = state.networks.iter().find(|n| n.opaque_ref == vif.network_ref).map(|n| n.name_label.as_str()).unwrap_or("unknown network");
+    let mut close = false;
+    egui::Window::new("🗑 Remove Interface").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+        ui.set_max_width(440.0);
+        ui.label(RichText::new(format!("Remove interface {} of '{}'?", vif.device, vm)).bold());
+        ui.label(format!("{}  ·  {}", vif.mac, net));
+        if vif.currently_attached {
+            ui.label(RichText::new("It is connected: the VM loses this network at once.").color(crate::ui::theme::rgb(190, 40, 40)));
+        }
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            if ui.button(RichText::new("Remove").color(crate::ui::theme::rgb(180, 40, 40))).clicked() {
+                *action = NetworkingAction::RemoveVif { vif_ref: vif.opaque_ref.clone() };
+                close = true;
+            }
+            close |= ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape));
+        });
+    });
+    if close {
+        tab_state.confirm_remove_vif = None;
+    }
 }
 
 pub fn render_networking_tab(
@@ -174,15 +223,15 @@ pub fn render_networking_tab(
 ) -> NetworkingAction {
     let mut action = NetworkingAction::None;
 
-    if let Some(base) = tab_state.pending_vif_base {
-        let n = vif_event_count(state);
+    if let Some((sources, base)) = tab_state.pending_vif {
+        let n = event_count(state, sources);
         if n > base {
-            if let Some(ev) = state.events.iter().find(|e| e.source == VIF_EVENT) {
+            if let Some(ev) = state.events.iter().find(|e| is_from(e, sources)) {
                 tab_state.status_message = Some((ev.description.clone(), ev.level == "ERROR"));
             }
-            tab_state.pending_vif_base = None;
+            tab_state.pending_vif = None;
         } else if n < base {
-            tab_state.pending_vif_base = None;
+            tab_state.pending_vif = None;
         }
     }
 
@@ -237,6 +286,7 @@ pub fn render_networking_tab(
         }
     });
 
+    confirm_remove(ui.ctx(), state, tab_state, &mut action);
     action
 }
 
@@ -341,7 +391,7 @@ fn render_vm_networking(
             );
             if ui.add_enabled(can_remove, btn_remove).clicked() {
                 if let Some(v) = selected_vif {
-                    action = NetworkingAction::RemoveVif { vif_ref: v.opaque_ref.clone() };
+                    tab_state.confirm_remove_vif = Some(v.opaque_ref.clone());
                 }
             }
         });
@@ -623,7 +673,7 @@ fn render_vm_networking(
                             }
 
                             if ui.small_button("🗑").clicked() {
-                                action = NetworkingAction::RemoveVif { vif_ref: vif.opaque_ref.clone() };
+                                tab_state.confirm_remove_vif = Some(vif.opaque_ref.clone());
                             }
                         });
 
@@ -1421,5 +1471,55 @@ mod vlan_tests {
         assert_eq!(parse_vlan(""), Ok(0));
         assert_eq!(parse_vlan(" 20 "), Ok(20));
         assert!(parse_vlan("0").is_err() && parse_vlan("4095").is_err() && parse_vlan("x").is_err());
+    }
+}
+
+#[cfg(test)]
+mod remove_tests {
+    use super::*;
+
+    #[test]
+    fn removing_asks_first_and_shows_the_real_outcome() {
+        fn walk(s: &egui::Shape, out: &mut Vec<(String, egui::Pos2)>) {
+            match s {
+                egui::Shape::Text(t) => out.push((t.galley.text().to_string(), t.pos + t.galley.size() / 2.0)),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+                _ => {}
+            }
+        }
+        let mut state = ClusterState::mock_cluster();
+        let vif = state.vifs[0].clone();
+        let sel = SelectedItem::Vm(vif.vm_ref.clone());
+        let mut tab = NetworkingTabState::default();
+        let ctx = egui::Context::default();
+        let run = |state: &ClusterState, tab: &mut NetworkingTabState, events: Vec<egui::Event>| {
+            let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 800.0))), events, focused: true, ..Default::default() };
+            let mut action = NetworkingAction::None;
+            let out = ctx.run(raw, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| action = render_networking_tab(ui, state, &sel, tab));
+            });
+            let mut t = Vec::new();
+            out.shapes.iter().for_each(|c| walk(&c.shape, &mut t));
+            (t, action)
+        };
+        let click = |state: &ClusterState, tab: &mut NetworkingTabState, text: &str| {
+            run(state, tab, vec![]);
+            let t = run(state, tab, vec![]).0;
+            let pos = t.iter().find(|x| x.0 == text).unwrap_or_else(|| panic!("no {text}")).1;
+            let b = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            [egui::Event::PointerMoved(pos), b(true), b(false)].into_iter().map(|e| run(state, tab, vec![e]).1).find(|a| *a != NetworkingAction::None)
+        };
+        assert_eq!(click(&state, &mut tab, "🗑"), None, "the bin only asks");
+        assert_eq!(click(&state, &mut tab, "Cancel"), None);
+        assert!(tab.confirm_remove_vif.is_none());
+        click(&state, &mut tab, "🗑");
+        assert_eq!(click(&state, &mut tab, "Remove"), Some(NetworkingAction::RemoveVif { vif_ref: vif.opaque_ref.clone() }));
+
+        tab.wait_outcome(&state, VIF_REMOVE, "Removing the interface...");
+        run(&state, &mut tab, vec![]);
+        assert_eq!(tab.status_message, Some(("Removing the interface...".into(), false)));
+        state.push_event("now", "ERROR", "VIF.destroy", "Interface not removed: x".into());
+        run(&state, &mut tab, vec![]);
+        assert_eq!(tab.status_message, Some(("Interface not removed: x".into(), true)));
     }
 }

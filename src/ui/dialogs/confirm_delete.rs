@@ -8,7 +8,6 @@ pub enum DeleteTargetKind {
     Pool,
     Host,
     Vm,
-    Sr,
     /// Delete a custom template and its own disks
     Template,
     /// Turn a halted VM into a template
@@ -47,7 +46,6 @@ pub fn render_confirm_delete_dialog(
         DeleteTargetKind::Pool => "Confirm Remove Pool",
         DeleteTargetKind::Host => "Confirm Remove Server",
         DeleteTargetKind::Vm => "Confirm Delete Virtual Machine",
-        DeleteTargetKind::Sr => "Confirm Forget Storage Repository",
         DeleteTargetKind::Template => "Confirm Delete Template",
         DeleteTargetKind::ToTemplate => "Confirm Convert to Template",
         DeleteTargetKind::None => "Confirm Deletion",
@@ -82,11 +80,6 @@ pub fn render_confirm_delete_dialog(
                             ui.add_space(4.0);
                             ui.label(RichText::new("This executes DeleteVMCommand (token 0x06004696, VM.async_destroy), destroying the virtual machine and freeing storage.").size(12.0).color(crate::ui::theme::rgb(90, 100, 115)));
                         }
-                        DeleteTargetKind::Sr => {
-                            ui.label(RichText::new(format!("Are you sure you want to forget Storage Repository '{}'?", dialog.target_name)).bold().size(13.0));
-                            ui.add_space(4.0);
-                            ui.label(RichText::new("This executes SR.async_forget, detaching the storage repository from the pool.").size(12.0).color(crate::ui::theme::rgb(90, 100, 115)));
-                        }
                         DeleteTargetKind::Template => {
                             ui.label(RichText::new(format!("Delete template '{}'?", dialog.target_name)).bold().size(13.0));
                             ui.add_space(4.0);
@@ -117,7 +110,6 @@ pub fn render_confirm_delete_dialog(
                             DeleteTargetKind::Pool => "🗑 Remove Pool",
                             DeleteTargetKind::Host => "❌ Remove Server",
                             DeleteTargetKind::Vm => "🗑 Delete VM",
-                            DeleteTargetKind::Sr => "❌ Forget Storage",
                             DeleteTargetKind::Template => "🗑 Delete Template",
                             DeleteTargetKind::ToTemplate => "📋 Convert to Template",
                             DeleteTargetKind::None => "Confirm",

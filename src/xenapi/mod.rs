@@ -732,6 +732,14 @@ fn power_exec(url: &str, sess: &str, vm_ref: &str, action: &str, req_id: u64, ev
 /// Execute one pool operation (runs on the worker's ops thread).
 fn handle_op(cmd: XenCommand, sess: &String, url: &String, event_tx: &Sender<XenEvent>) {
     let mut req_counter: u64 = 1_000_000;
+    let device_task = match &cmd {
+        XenCommand::VbdPlug { .. } => "VBD.plug",
+        XenCommand::VbdUnplug { .. } => "VBD.unplug",
+        XenCommand::VbdDestroy { .. } => "VBD.destroy",
+        XenCommand::VifPlug { .. } => "VIF.plug",
+        XenCommand::VifUnplug { .. } => "VIF.unplug",
+        _ => "VIF.destroy",
+    };
     match cmd {
             XenCommand::RrdFetch { key, host_address, uuid, is_host, start, interval } => {
                 let u = rrd::build_url(&host_address, sess, start, interval, is_host, &uuid);
@@ -1221,40 +1229,24 @@ fn handle_op(cmd: XenCommand, sess: &String, url: &String, event_tx: &Sender<Xen
                 }
             }
             XenCommand::SrForget { sr_ref } => {
-                {
-                    req_counter += 1;
-                    match execute_call_smart(url, "SR.forget", vec![serde_json::Value::String(sess.clone()), serde_json::Value::String(sr_ref.clone())], req_counter) {
-                        Ok(_) => {
-                            let _ = event_tx.send(XenEvent::TaskCompleted {
-                                task_name: "SR.forget".into(),
-                                success: true,
-                                message: format!("Forgot Storage Repository {}", sr_ref),
-                            });
-                            fetch_and_dispatch_records(url, sess, &mut req_counter, event_tx);
-                        }
-                        Err(e) => {
-                            let _ = event_tx.send(XenEvent::Error(format!("SR.forget failed: {}", e)));
-                        }
-                    }
-                }
+                req_counter += 1;
+                let r = execute_call_smart(url, "SR.forget", vec![serde_json::Value::String(sess.clone()), serde_json::Value::String(sr_ref)], req_counter);
+                let _ = event_tx.send(XenEvent::TaskCompleted {
+                    task_name: "SR.forget".into(),
+                    success: r.is_ok(),
+                    message: r.map(|_| "Storage forgotten. Its data is not erased".to_string()).unwrap_or_else(|e| format!("Storage not forgotten: {}", e)),
+                });
+                fetch_and_dispatch_records(url, sess, &mut req_counter, event_tx);
             }
             XenCommand::SrDestroy { sr_ref } => {
-                {
-                    req_counter += 1;
-                    match execute_call_smart(url, "SR.destroy", vec![serde_json::Value::String(sess.clone()), serde_json::Value::String(sr_ref.clone())], req_counter) {
-                        Ok(_) => {
-                            let _ = event_tx.send(XenEvent::TaskCompleted {
-                                task_name: "SR.destroy".into(),
-                                success: true,
-                                message: format!("Destroyed Storage Repository {}", sr_ref),
-                            });
-                            fetch_and_dispatch_records(url, sess, &mut req_counter, event_tx);
-                        }
-                        Err(e) => {
-                            let _ = event_tx.send(XenEvent::Error(format!("SR.destroy failed: {}", e)));
-                        }
-                    }
-                }
+                req_counter += 1;
+                let r = execute_call_smart(url, "SR.destroy", vec![serde_json::Value::String(sess.clone()), serde_json::Value::String(sr_ref)], req_counter);
+                let _ = event_tx.send(XenEvent::TaskCompleted {
+                    task_name: "SR.destroy".into(),
+                    success: r.is_ok(),
+                    message: r.map(|_| "Storage destroyed".to_string()).unwrap_or_else(|e| format!("Storage not destroyed: {}", e)),
+                });
+                fetch_and_dispatch_records(url, sess, &mut req_counter, event_tx);
             }
             XenCommand::SrCreate { host_ref, name, description, sr_type, device_config, size_bytes } => {
                 {
@@ -1315,22 +1307,14 @@ fn handle_op(cmd: XenCommand, sess: &String, url: &String, event_tx: &Sender<Xen
                 }
             }
             XenCommand::VdiDestroy { vdi_ref } => {
-                {
-                    req_counter += 1;
-                    match execute_call_smart(url, "VDI.destroy", vec![serde_json::Value::String(sess.clone()), serde_json::Value::String(vdi_ref.clone())], req_counter) {
-                        Ok(_) => {
-                            let _ = event_tx.send(XenEvent::TaskCompleted {
-                                task_name: "VDI.destroy".into(),
-                                success: true,
-                                message: format!("Destroyed virtual disk {}", vdi_ref),
-                            });
-                            fetch_and_dispatch_records(url, sess, &mut req_counter, event_tx);
-                        }
-                        Err(e) => {
-                            let _ = event_tx.send(XenEvent::Error(format!("VDI.destroy failed: {}", e)));
-                        }
-                    }
-                }
+                req_counter += 1;
+                let r = execute_call_smart(url, "VDI.destroy", vec![serde_json::Value::String(sess.clone()), serde_json::Value::String(vdi_ref)], req_counter);
+                let _ = event_tx.send(XenEvent::TaskCompleted {
+                    task_name: "VDI.destroy".into(),
+                    success: r.is_ok(),
+                    message: r.map(|_| "Disk deleted".to_string()).unwrap_or_else(|e| format!("Disk not deleted: {}", e)),
+                });
+                fetch_and_dispatch_records(url, sess, &mut req_counter, event_tx);
             }
             XenCommand::VdiResize { vdi_ref, new_size_bytes } => {
                 {
@@ -1476,60 +1460,6 @@ fn handle_op(cmd: XenCommand, sess: &String, url: &String, event_tx: &Sender<Xen
                         }
                         Err(e) => {
                             let _ = event_tx.send(XenEvent::Error(format!("VBD.create failed: {}", e)));
-                        }
-                    }
-                }
-            }
-            XenCommand::VbdDestroy { vbd_ref } => {
-                {
-                    req_counter += 1;
-                    match execute_call_smart(url, "VBD.destroy", vec![serde_json::Value::String(sess.clone()), serde_json::Value::String(vbd_ref.clone())], req_counter) {
-                        Ok(_) => {
-                            let _ = event_tx.send(XenEvent::TaskCompleted {
-                                task_name: "VBD.destroy".into(),
-                                success: true,
-                                message: format!("Detached/Destroyed VBD {}", vbd_ref),
-                            });
-                            fetch_and_dispatch_records(url, sess, &mut req_counter, event_tx);
-                        }
-                        Err(e) => {
-                            let _ = event_tx.send(XenEvent::Error(format!("VBD.destroy failed: {}", e)));
-                        }
-                    }
-                }
-            }
-            XenCommand::VbdPlug { vbd_ref } => {
-                {
-                    req_counter += 1;
-                    match execute_call_smart(url, "VBD.plug", vec![serde_json::Value::String(sess.clone()), serde_json::Value::String(vbd_ref.clone())], req_counter) {
-                        Ok(_) => {
-                            let _ = event_tx.send(XenEvent::TaskCompleted {
-                                task_name: "VBD.plug".into(),
-                                success: true,
-                                message: format!("Activated/Plugged VBD {}", vbd_ref),
-                            });
-                            fetch_and_dispatch_records(url, sess, &mut req_counter, event_tx);
-                        }
-                        Err(e) => {
-                            let _ = event_tx.send(XenEvent::Error(format!("VBD.plug failed: {}", e)));
-                        }
-                    }
-                }
-            }
-            XenCommand::VbdUnplug { vbd_ref } => {
-                {
-                    req_counter += 1;
-                    match execute_call_smart(url, "VBD.unplug", vec![serde_json::Value::String(sess.clone()), serde_json::Value::String(vbd_ref.clone())], req_counter) {
-                        Ok(_) => {
-                            let _ = event_tx.send(XenEvent::TaskCompleted {
-                                task_name: "VBD.unplug".into(),
-                                success: true,
-                                message: format!("Deactivated/Unplugged VBD {}", vbd_ref),
-                            });
-                            fetch_and_dispatch_records(url, sess, &mut req_counter, event_tx);
-                        }
-                        Err(e) => {
-                            let _ = event_tx.send(XenEvent::Error(format!("VBD.unplug failed: {}", e)));
                         }
                     }
                 }
@@ -1892,59 +1822,27 @@ fn handle_op(cmd: XenCommand, sess: &String, url: &String, event_tx: &Sender<Xen
                 let _ = event_tx.send(XenEvent::TaskCompleted { task_name: task.into(), success: true, message });
                 fetch_and_dispatch_records(url, sess, &mut req_counter, event_tx);
             }
-            XenCommand::VifPlug { vif_ref } => {
-                {
+            XenCommand::VifPlug { vif_ref: device } | XenCommand::VifUnplug { vif_ref: device } | XenCommand::VifDestroy { vif_ref: device }
+            | XenCommand::VbdPlug { vbd_ref: device } | XenCommand::VbdUnplug { vbd_ref: device } | XenCommand::VbdDestroy { vbd_ref: device } => {
+                let task = device_task;
+                let mut exec = |method: &str| {
                     req_counter += 1;
-                    match execute_call_smart(url, "VIF.plug", vec![serde_json::Value::String(sess.clone()), serde_json::Value::String(vif_ref.clone())], req_counter) {
-                        Ok(_) => {
-                            let _ = event_tx.send(XenEvent::TaskCompleted {
-                                task_name: "VIF.plug".into(),
-                                success: true,
-                                message: format!("Connected interface {}", vif_ref),
-                            });
-                            fetch_and_dispatch_records(url, sess, &mut req_counter, event_tx);
-                        }
-                        Err(e) => {
-                            let _ = event_tx.send(XenEvent::Error(format!("VIF.plug failed: {}", e)));
-                        }
-                    }
-                }
-            }
-            XenCommand::VifUnplug { vif_ref } => {
-                {
-                    req_counter += 1;
-                    match execute_call_smart(url, "VIF.unplug", vec![serde_json::Value::String(sess.clone()), serde_json::Value::String(vif_ref.clone())], req_counter) {
-                        Ok(_) => {
-                            let _ = event_tx.send(XenEvent::TaskCompleted {
-                                task_name: "VIF.unplug".into(),
-                                success: true,
-                                message: format!("Disconnected interface {}", vif_ref),
-                            });
-                            fetch_and_dispatch_records(url, sess, &mut req_counter, event_tx);
-                        }
-                        Err(e) => {
-                            let _ = event_tx.send(XenEvent::Error(format!("VIF.unplug failed: {}", e)));
-                        }
-                    }
-                }
-            }
-            XenCommand::VifDestroy { vif_ref } => {
-                {
-                    req_counter += 1;
-                    match execute_call_smart(url, "VIF.destroy", vec![serde_json::Value::String(sess.clone()), serde_json::Value::String(vif_ref.clone())], req_counter) {
-                        Ok(_) => {
-                            let _ = event_tx.send(XenEvent::TaskCompleted {
-                                task_name: "VIF.destroy".into(),
-                                success: true,
-                                message: format!("Removed virtual interface {}", vif_ref),
-                            });
-                            fetch_and_dispatch_records(url, sess, &mut req_counter, event_tx);
-                        }
-                        Err(e) => {
-                            let _ = event_tx.send(XenEvent::Error(format!("VIF.destroy failed: {}", e)));
-                        }
-                    }
-                }
+                    execute_call_smart(url, method, vec![serde_json::Value::String(sess.clone()), serde_json::Value::String(device.clone())], req_counter)
+                };
+                let r = match task {
+                    "VIF.destroy" => remove_device("VIF", "Interface not removed", &mut exec).map(|_| "Interface removed"),
+                    "VIF.unplug" => exec(task).map(|_| "Interface disconnected").map_err(|e| format!("Interface not disconnected: {}", e)),
+                    "VIF.plug" => exec(task).map(|_| "Interface connected").map_err(|e| format!("Interface not connected: {}", e)),
+                    "VBD.destroy" => remove_device("VBD", "Disk not detached", &mut exec).map(|_| "Disk detached from the VM. It is still on its storage"),
+                    "VBD.unplug" => exec(task).map(|_| "Disk deactivated").map_err(|e| format!("Disk not deactivated: {}", e)),
+                    _ => exec(task).map(|_| "Disk activated").map_err(|e| format!("Disk not activated: {}", e)),
+                };
+                let _ = event_tx.send(XenEvent::TaskCompleted {
+                    task_name: task.into(),
+                    success: r.is_ok(),
+                    message: r.map(String::from).unwrap_or_else(|e| e),
+                });
+                fetch_and_dispatch_records(url, sess, &mut req_counter, event_tx);
             }
             XenCommand::VifUpdate { vif_ref, network_ref, mac: _, mtu: _, qos_rate, vlan: _ } => {
                 {
@@ -2228,6 +2126,21 @@ fn handle_op(cmd: XenCommand, sess: &String, url: &String, event_tx: &Sender<Xen
             }
         }
     }
+}
+
+/// Remove a virtual interface (`VIF`) or detach a disk (`VBD`) with `exec(method)`. XAPI
+/// refuses `destroy` while the device is connected, as it is in a running VM: it is
+/// disconnected first, and connected again if it cannot be removed.
+fn remove_device(class: &str, failed: &str, exec: &mut dyn FnMut(&str) -> Result<serde_json::Value, String>) -> Result<(), String> {
+    let method = |m: &str| format!("{}.{}", class, m);
+    let attached = exec(&method("get_currently_attached")).map_err(|e| format!("{}: {}", failed, e))?.as_bool().unwrap_or(false);
+    if attached {
+        exec(&method("unplug")).map_err(|e| format!("{}: the VM does not release it ({}). Shut down the VM and try again", failed, e))?;
+    }
+    exec(&method("destroy")).map(|_| ()).map_err(|e| {
+        let back = if attached && exec(&method("plug")).is_err() { ". It is now disconnected" } else { "" };
+        format!("{}: {}{}", failed, e, back)
+    })
 }
 
 /// Run one administration read and send its answer as `XapiData`.
@@ -3678,6 +3591,28 @@ pub(crate) fn execute_call(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_connected_device_is_unplugged_before_it_is_removed() {
+        // (connected, method that fails) -> calls, result
+        let run = |attached: bool, fails: &str| {
+            let mut calls = Vec::new();
+            let r = super::remove_device("VBD", "Disk not detached", &mut |m| {
+                calls.push(m.strip_prefix("VBD.").unwrap().to_string());
+                if m == fails { Err("REFUSED".into()) } else { Ok(serde_json::json!(attached)) }
+            });
+            (calls.join(" "), r)
+        };
+        assert_eq!(run(true, ""), ("get_currently_attached unplug destroy".into(), Ok(())));
+        assert_eq!(run(false, ""), ("get_currently_attached destroy".into(), Ok(())));
+        let (calls, r) = run(true, "VBD.unplug");
+        assert_eq!(calls, "get_currently_attached unplug", "never destroyed while connected");
+        assert!(r.unwrap_err().contains("REFUSED"));
+        // not removed after all: connected again
+        let (calls, r) = run(true, "VBD.destroy");
+        assert_eq!(calls, "get_currently_attached unplug destroy plug");
+        assert!(!r.unwrap_err().contains("disconnected"));
+    }
+
     #[test]
     fn built_in_template_disks_go_to_the_chosen_sr() {
         let xml = r#"<provision><disk device="0" size="10737418240" sr="" bootable="true" type="system"/><disk device="1" size="1" sr="old-uuid" bootable="false" type="system"/></provision>"#;

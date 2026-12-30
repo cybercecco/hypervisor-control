@@ -81,6 +81,7 @@ Drag a VM from the tree and drop it:
 - **Console tab:** opens the VNC console of the selected VM, container, or host control domain (dom0 / node shell).
 - **Paste in the console** (button or Ctrl+Shift+V): types the text of the clipboard key by key, so it works at the login too. Choose the keyboard layout set in the VM (US or Italian).
 - **Separate windows:** *Undock* opens a console or a Remote session in its own window, to keep several in view; SSH can also open in the system terminal.
+- **Remote tags:** the 🏷 button of the Remote tab lists the tags in use, to show only the connections that have those chosen; a click on a `#tag` in the tree does the same, and `#text` in the search looks only at the tags. Add or remove tags in the details, in *Edit* or with a right click.
 - **Guest agent:** the General tab shows whether the XCP-ng guest tools / QEMU guest agent are running; it compares them with the current version read from the official repositories and marks the VMs whose agent is missing or older. It installs or updates them with the login saved in Remote: over SSH on Linux, over WinRM on Windows (after a snapshot, without restarting the VM).
 - **Keyboard:** keys travel as physical keys, so non-US layouts work.
 - **Aspect ratio** stays correct when the window is resized.
@@ -288,6 +289,7 @@ Trascinare una VM dall'albero e rilasciarla:
 - **Tab Console:** apre la console VNC della VM, del container o della control domain dell'host (dom0 / shell del nodo).
 - **Incolla nella console** (pulsante o Ctrl+Shift+V): digita il testo degli appunti tasto per tasto, quindi funziona anche al login. Va scelto il layout di tastiera impostato nella VM (US o italiano).
 - **Finestre separate:** *Undock* apre una console o una sessione Remote in una finestra propria, per averne più di una in vista; SSH si apre anche nel terminale di sistema.
+- **Tag dei Remote:** il pulsante 🏷 della tab Remote elenca i tag in uso, per mostrare solo le connessioni che hanno quelli scelti; un clic su un `#tag` nell'albero fa lo stesso, e `#testo` nella ricerca guarda solo i tag. I tag si aggiungono o tolgono nei dettagli, in *Edit* o col tasto destro.
 - **Guest agent:** la tab General mostra se i guest tools XCP-ng / QEMU guest agent sono attivi; li confronta con la versione corrente letta dai repository ufficiali e segnala le VM con agent assente o precedente. Li installa o li aggiorna con il login salvato in Remote: via SSH su Linux, via WinRM su Windows (dopo uno snapshot, senza riavviare la VM).
 - **Tastiera:** i tasti viaggiano come tasti fisici, quindi le tastiere non americane funzionano.
 - **Proporzioni:** restano corrette quando si ridimensiona la finestra.
@@ -424,13 +426,13 @@ BSD-2-Clause — vedi [LICENSE](LICENSE). © 2026 inXpire S.r.l.
 
 ---
 
-### ⬇ Download — version 0.9.62
+### ⬇ Download — version 0.9.67
 
 | Platform / Piattaforma | Direct link / Link diretto |
 |---|---|
-| Debian / Ubuntu (amd64) | [inxpire-xcp-control_0.9.62_amd64.deb](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.62/inxpire-xcp-control_0.9.62_amd64.deb) |
-| macOS (Apple Silicon + Intel) | [inXpire-Hypervisor-Control-0.9.62.dmg](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.62/inXpire-Hypervisor-Control-0.9.62.dmg) |
-| Windows (x64) | [inxpire-xcp-control.exe](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.62/inxpire-xcp-control.exe) |
-| Checksums | [SHA256SUMS.txt](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.62/SHA256SUMS.txt) |
+| Debian / Ubuntu (amd64) | [inxpire-xcp-control_0.9.67_amd64.deb](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.67/inxpire-xcp-control_0.9.67_amd64.deb) |
+| macOS (Apple Silicon + Intel) | [inXpire-Hypervisor-Control-0.9.67.dmg](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.67/inXpire-Hypervisor-Control-0.9.67.dmg) |
+| Windows (x64) | [inxpire-xcp-control.exe](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.67/inxpire-xcp-control.exe) |
+| Checksums | [SHA256SUMS.txt](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.67/SHA256SUMS.txt) |
 
 All versions / Tutte le versioni: [Releases](https://github.com/cybercecco/hypervisor-control/releases)

@@ -1,5 +1,6 @@
 use crate::ui::theme::Bold as _;
 use egui::{Color32, RichText, ScrollArea, Stroke, Ui};
+use super::networking::{event_count, is_from, OutcomeSources};
 use crate::model::{ClusterState, PbdRecord, SelectedItem, SrRecord, VbdRecord, VdiRecord};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -68,11 +69,7 @@ pub enum StorageAction {
     },
     PlugVbd { vbd_ref: String },
     UnplugVbd { vbd_ref: String },
-    DetachVbd {
-        vbd_ref: String,
-        destroy_vdi: bool,
-        vdi_ref: String,
-    },
+    DetachVbd { vbd_ref: String },
     InsertCdIso {
         vbd_ref: String,
         vdi_ref: String,
@@ -167,9 +164,15 @@ pub struct StorageTabState {
     pub resize_vdi_size_gb: u32,
 
     pub status_message: Option<(String, bool)>,
-    /// Set while a "create and attach disk" runs: number of `VBD.create`
-    /// events when it was sent. A newer one carries the real outcome.
-    pub pending_disk_base: Option<usize>,
+    /// Set while a command on a disk runs: its event sources and how many of their
+    /// events there were when it was sent. A newer one carries the real outcome.
+    pub pending_disk: Option<(OutcomeSources, usize)>,
+    /// Disk to detach, waiting for a confirmation
+    pub confirm_detach_vbd: Option<String>,
+    /// Disk to delete for good, waiting for a confirmation
+    pub confirm_destroy_vdi: Option<String>,
+    /// Storage to remove, waiting for a confirmation, and whether to erase it (else only forget it)
+    pub confirm_remove_sr: Option<(String, bool)>,
 }
 
 impl Default for StorageTabState {
@@ -240,7 +243,10 @@ impl Default for StorageTabState {
             resize_vdi_size_gb: 60,
 
             status_message: None,
-            pending_disk_base: None,
+            pending_disk: None,
+            confirm_detach_vbd: None,
+            confirm_destroy_vdi: None,
+            confirm_remove_sr: None,
         }
     }
 }
@@ -263,12 +269,154 @@ pub fn default_disk_sr(state: &ClusterState) -> Option<String> {
         .map(|s| s.opaque_ref.clone())
 }
 
-/// Event source of the "create and attach disk" outcome.
-pub const DISK_EVENT: &str = "VBD.create";
+pub const DISK_CREATE: OutcomeSources = ["VBD.create", "VBD.create"];
+pub const DISK_PLUG: OutcomeSources = ["VBD.plug", "VBD.plug"];
+pub const DISK_UNPLUG: OutcomeSources = ["VBD.unplug", "VBD.unplug"];
+pub const DISK_DETACH: OutcomeSources = ["VBD.destroy", "Detach disk"];
+pub const SR_FORGET: OutcomeSources = ["SR.forget", "SR.forget"];
+pub const SR_DESTROY: OutcomeSources = ["SR.destroy", "SR.destroy"];
+pub const DISK_DESTROY: OutcomeSources = ["VDI.destroy", "VDI.destroy"];
 
-/// How many `VBD.create` events the log holds.
-pub fn disk_event_count(state: &ClusterState) -> usize {
-    state.events.iter().filter(|e| e.source == DISK_EVENT).count()
+impl StorageTabState {
+    /// A command was sent: `doing` is shown until its outcome arrives.
+    pub fn wait_outcome(&mut self, state: &ClusterState, sources: OutcomeSources, doing: &str) {
+        self.pending_disk = Some((sources, event_count(state, sources)));
+        self.status_message = Some((doing.to_string(), false));
+    }
+}
+
+/// Asks before a disk is detached.
+fn confirm_detach(ctx: &egui::Context, state: &ClusterState, tab_state: &mut StorageTabState, action: &mut StorageAction) {
+    let Some(vbd) = tab_state.confirm_detach_vbd.as_ref().and_then(|r| state.vbds.iter().find(|v| &v.opaque_ref == r)) else {
+        tab_state.confirm_detach_vbd = None;
+        return;
+    };
+    let vm = state.vms.iter().find(|v| v.opaque_ref == vbd.vm_ref).map(|v| v.name_label.as_str()).unwrap_or("the VM");
+    let vdi = state.vdis.iter().find(|v| v.opaque_ref == vbd.vdi_ref);
+    let sr = vdi.and_then(|v| state.srs.iter().find(|s| s.opaque_ref == v.sr_ref)).map(|s| s.name_label.as_str());
+    let cd = vbd.vbd_type == "CD";
+    let mut close = false;
+    egui::Window::new("🗑 Detach Disk").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+        ui.set_max_width(440.0);
+        let what = if cd { "CD drive" } else { "disk" };
+        ui.label(RichText::new(format!("Detach {} {} from '{}'?", what, vbd.userdevice, vm)).bold());
+        if let Some(v) = vdi {
+            ui.label(format!("{}  ·  {}", v.name_label, sr.unwrap_or("unknown storage")));
+        }
+        if !cd {
+            ui.label("The disk and its data stay on the storage.");
+            if vbd.currently_attached {
+                ui.label(RichText::new("It is in use: the VM loses this disk at once.").color(crate::ui::theme::rgb(190, 40, 40)));
+            }
+        }
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            if ui.button(RichText::new("Detach").color(crate::ui::theme::rgb(180, 40, 40))).clicked() {
+                *action = StorageAction::DetachVbd { vbd_ref: vbd.opaque_ref.clone() };
+                close = true;
+            }
+            close |= ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape));
+        });
+    });
+    if close {
+        tab_state.confirm_detach_vbd = None;
+    }
+}
+
+/// Asks before a storage is forgotten or erased, and names the VMs with disks on it.
+fn confirm_sr(ctx: &egui::Context, state: &ClusterState, tab_state: &mut StorageTabState, action: &mut StorageAction) {
+    let Some((sr, destroy)) = tab_state.confirm_remove_sr.as_ref().and_then(|(r, d)| state.srs.iter().find(|s| &s.opaque_ref == r).map(|s| (s, *d))) else {
+        tab_state.confirm_remove_sr = None;
+        return;
+    };
+    let act = || {
+        let sr_ref = sr.opaque_ref.clone();
+        if destroy { StorageAction::DestroySr { sr_ref } } else { StorageAction::ForgetSr { sr_ref } }
+    };
+    if state.is_proxmox() {
+        // not available there: only the usual notice
+        *action = act();
+        tab_state.confirm_remove_sr = None;
+        return;
+    }
+    let disks: std::collections::HashSet<&str> = state.vdis.iter().filter(|v| v.sr_ref == sr.opaque_ref).map(|v| v.opaque_ref.as_str()).collect();
+    let mut users: Vec<&str> = state.vbds.iter().filter(|b| disks.contains(b.vdi_ref.as_str()))
+        .filter_map(|b| state.vms.iter().find(|v| v.opaque_ref == b.vm_ref).map(|v| v.name_label.as_str()))
+        .collect();
+    users.sort_unstable();
+    users.dedup();
+    let more = users.len().saturating_sub(6);
+    users.truncate(6);
+    let hosts = state.pbds.iter().filter(|p| p.sr_ref == sr.opaque_ref && p.currently_attached).count();
+    let mut close = false;
+    egui::Window::new(if destroy { "🗑 Destroy SR" } else { "🚪 Forget SR" }).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+        ui.set_max_width(440.0);
+        let red = crate::ui::theme::rgb(190, 40, 40);
+        if destroy {
+            ui.label(RichText::new(format!("Destroy storage '{}' for good?", sr.name_label)).bold());
+            ui.label(RichText::new("All the data on it is lost. This cannot be undone.").color(red));
+        } else {
+            ui.label(RichText::new(format!("Forget storage '{}'?", sr.name_label)).bold());
+            ui.label("Its data is not erased, but the pool no longer sees it: its VMs do not start until it is attached again.");
+        }
+        ui.label(format!("{} disks on it", disks.len()));
+        if !users.is_empty() {
+            let rest = if more > 0 { format!(" and {} more", more) } else { String::new() };
+            ui.label(RichText::new(format!("Used by: {}{}", users.join(", "), rest)).bold().color(red));
+        }
+        if hosts > 0 {
+            ui.label(format!("Still connected to {} hosts: the pool refuses until you disconnect it from all of them.", hosts));
+        }
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            if ui.button(RichText::new(if destroy { "Destroy" } else { "Forget" }).color(crate::ui::theme::rgb(180, 40, 40))).clicked() {
+                *action = act();
+                close = true;
+            }
+            close |= ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape));
+        });
+    });
+    if close {
+        tab_state.confirm_remove_sr = None;
+    }
+}
+
+/// Asks before a disk is deleted for good. Also names the VMs that use it: XAPI deletes
+/// the disk of a VM that is shut down.
+fn confirm_destroy(ctx: &egui::Context, state: &ClusterState, tab_state: &mut StorageTabState, action: &mut StorageAction) {
+    let Some(vdi) = tab_state.confirm_destroy_vdi.as_ref().and_then(|r| state.vdis.iter().find(|v| &v.opaque_ref == r)) else {
+        tab_state.confirm_destroy_vdi = None;
+        return;
+    };
+    let sr = state.srs.iter().find(|s| s.opaque_ref == vdi.sr_ref).map(|s| s.name_label.as_str()).unwrap_or("unknown storage");
+    let mut users: Vec<&str> = state.vbds.iter().filter(|b| b.vdi_ref == vdi.opaque_ref)
+        .map(|b| state.vms.iter().find(|v| v.opaque_ref == b.vm_ref).map(|v| v.name_label.as_str()).unwrap_or("another VM or snapshot"))
+        .collect();
+    users.sort_unstable();
+    users.dedup();
+    let mut close = false;
+    egui::Window::new("🗑 Delete Disk").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+        ui.set_max_width(440.0);
+        let red = crate::ui::theme::rgb(190, 40, 40);
+        let name = if vdi.name_label.is_empty() { "(no name)" } else { &vdi.name_label };
+        ui.label(RichText::new(format!("Delete disk '{}' for good?", name)).bold());
+        ui.label(format!("{}  ·  {:.1} GB", sr, vdi.virtual_size_bytes as f64 / 1e9));
+        ui.label(RichText::new("All its data is lost. This cannot be undone.").color(red));
+        if !users.is_empty() {
+            ui.label(RichText::new(format!("It belongs to: {}", users.join(", "))).bold().color(red));
+        }
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            if ui.button(RichText::new("Delete").color(crate::ui::theme::rgb(180, 40, 40))).clicked() {
+                *action = StorageAction::DestroyVdi { vdi_ref: vdi.opaque_ref.clone() };
+                close = true;
+            }
+            close |= ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape));
+        });
+    });
+    if close {
+        tab_state.confirm_destroy_vdi = None;
+    }
 }
 
 pub fn render_storage_tab(
@@ -279,16 +427,16 @@ pub fn render_storage_tab(
 ) -> StorageAction {
     let mut action = StorageAction::None;
 
-    if let Some(base) = tab_state.pending_disk_base {
-        let n = disk_event_count(state);
+    if let Some((sources, base)) = tab_state.pending_disk {
+        let n = event_count(state, sources);
         if n > base {
-            if let Some(ev) = state.events.iter().find(|e| e.source == DISK_EVENT) {
+            if let Some(ev) = state.events.iter().find(|e| is_from(e, sources)) {
                 tab_state.status_message = Some((ev.description.clone(), ev.level == "ERROR"));
             }
-            tab_state.pending_disk_base = None;
+            tab_state.pending_disk = None;
         } else if n < base {
             // The event log was trimmed: stop waiting rather than guess.
-            tab_state.pending_disk_base = None;
+            tab_state.pending_disk = None;
         }
     }
 
@@ -376,6 +524,9 @@ pub fn render_storage_tab(
         }
     });
 
+    confirm_detach(ui.ctx(), state, tab_state, &mut action);
+    confirm_destroy(ui.ctx(), state, tab_state, &mut action);
+    confirm_sr(ui.ctx(), state, tab_state, &mut action);
     action
 }
 
@@ -515,11 +666,7 @@ fn render_vm_storage(
 
                 if ui.add_enabled(can_edit, btn_remove).clicked() {
                     if let Some(vbd) = selected_vbd {
-                        action = StorageAction::DetachVbd {
-                            vbd_ref: vbd.opaque_ref.clone(),
-                            destroy_vdi: false,
-                            vdi_ref: vbd.vdi_ref.clone(),
-                        };
+                        tab_state.confirm_detach_vbd = Some(vbd.opaque_ref.clone());
                     }
                 }
             });
@@ -940,11 +1087,7 @@ fn render_vm_storage(
                             }
 
                             if ui.small_button("🗑").clicked() {
-                                action = StorageAction::DetachVbd {
-                                    vbd_ref: vbd.opaque_ref.clone(),
-                                    destroy_vdi: false,
-                                    vdi_ref: vbd.vdi_ref.clone(),
-                                };
+                                tab_state.confirm_detach_vbd = Some(vbd.opaque_ref.clone());
                             }
                         });
 
@@ -1160,7 +1303,7 @@ fn render_host_or_pool_storage(
 
                 if ui.add_enabled(has_selected_sr, btn_forget).clicked() {
                     if let Some(sr) = selected_sr {
-                        action = StorageAction::ForgetSr { sr_ref: sr.opaque_ref.clone() };
+                        tab_state.confirm_remove_sr = Some((sr.opaque_ref.clone(), false));
                     }
                 }
 
@@ -1174,7 +1317,7 @@ fn render_host_or_pool_storage(
 
                 if ui.add_enabled(has_selected_sr, btn_destroy).clicked() {
                     if let Some(sr) = selected_sr {
-                        action = StorageAction::DestroySr { sr_ref: sr.opaque_ref.clone() };
+                        tab_state.confirm_remove_sr = Some((sr.opaque_ref.clone(), true));
                     }
                 }
             });
@@ -1589,11 +1732,11 @@ fn render_sr_direct_storage(
                 }
 
                 if ui.button(RichText::new("🚪 Forget SR").size(11.5).color(crate::ui::theme::rgb(140, 60, 0))).clicked() {
-                    action = StorageAction::ForgetSr { sr_ref: sr.opaque_ref.clone() };
+                    tab_state.confirm_remove_sr = Some((sr.opaque_ref.clone(), false));
                 }
 
                 if ui.button(RichText::new("🗑 Destroy SR").size(11.5).color(crate::ui::theme::rgb(180, 20, 20))).clicked() {
-                    action = StorageAction::DestroySr { sr_ref: sr.opaque_ref.clone() };
+                    tab_state.confirm_remove_sr = Some((sr.opaque_ref.clone(), true));
                 }
             });
         });
@@ -1869,7 +2012,12 @@ fn render_sr_vdis_panel(
                             }
 
                             if ui.small_button("🗑").clicked() {
-                                *action = StorageAction::DestroyVdi { vdi_ref: vdi.opaque_ref.clone() };
+                                if state.is_proxmox() {
+                                    // not available there: only the usual notice
+                                    *action = StorageAction::DestroyVdi { vdi_ref: vdi.opaque_ref.clone() };
+                                } else {
+                                    tab_state.confirm_destroy_vdi = Some(vdi.opaque_ref.clone());
+                                }
                             }
                         });
 
@@ -1905,6 +2053,81 @@ mod tests {
         }
         for t in ["iso", "udev", "ISO"] {
             assert!(!sr_holds_disks(&sr(t)), "{t}");
+        }
+    }
+
+    #[test]
+    fn detaching_asks_first_and_shows_the_real_outcome() {
+        fn walk(s: &egui::Shape, out: &mut Vec<(String, egui::Pos2)>) {
+            match s {
+                egui::Shape::Text(t) => out.push((t.galley.text().to_string(), t.pos + t.galley.size() / 2.0)),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+                _ => {}
+            }
+        }
+        let mut state = ClusterState::mock_cluster();
+        let vbd = state.vbds[0].clone();
+        let sel = std::cell::RefCell::new(SelectedItem::Vm(vbd.vm_ref.clone()));
+        let mut tab = StorageTabState::default();
+        let ctx = egui::Context::default();
+        let run = |state: &ClusterState, tab: &mut StorageTabState, events: Vec<egui::Event>| {
+            let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 800.0))), events, focused: true, ..Default::default() };
+            let mut action = StorageAction::None;
+            let out = ctx.run(raw, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| action = render_storage_tab(ui, state, &sel.borrow(), tab));
+            });
+            let mut t = Vec::new();
+            out.shapes.iter().for_each(|c| walk(&c.shape, &mut t));
+            (t, action)
+        };
+        let click = |state: &ClusterState, tab: &mut StorageTabState, text: &str| {
+            run(state, tab, vec![]);
+            let t = run(state, tab, vec![]).0;
+            let pos = t.iter().find(|x| x.0 == text).unwrap_or_else(|| panic!("no {text}")).1;
+            let b = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            [egui::Event::PointerMoved(pos), b(true), b(false)].into_iter().map(|e| run(state, tab, vec![e]).1).find(|a| *a != StorageAction::None)
+        };
+        assert_eq!(click(&state, &mut tab, "🗑"), None, "the bin only asks");
+        assert_eq!(click(&state, &mut tab, "Cancel"), None);
+        assert!(tab.confirm_detach_vbd.is_none());
+        click(&state, &mut tab, "🗑");
+        let asked = tab.confirm_detach_vbd.clone().unwrap();
+        assert_eq!(click(&state, &mut tab, "Detach"), Some(StorageAction::DetachVbd { vbd_ref: asked }));
+
+        // Deleting a disk from its storage asks too, and names the VM that uses it
+        let vdi = state.vdis.iter().find(|v| v.opaque_ref == vbd.vdi_ref).unwrap().clone();
+        let vm = state.vms.iter().find(|v| v.opaque_ref == vbd.vm_ref).unwrap().name_label.clone();
+        *sel.borrow_mut() = SelectedItem::Sr(vdi.sr_ref.clone());
+        assert_eq!(click(&state, &mut tab, "🗑"), None, "the bin only asks");
+        assert!(tab.confirm_destroy_vdi.is_some());
+        tab.confirm_destroy_vdi = Some(vdi.opaque_ref.clone());
+        run(&state, &mut tab, vec![]);
+        assert!(run(&state, &mut tab, vec![]).0.iter().any(|t| t.0 == format!("It belongs to: {vm}")));
+        assert_eq!(click(&state, &mut tab, "Cancel"), None);
+        assert!(tab.confirm_destroy_vdi.is_none());
+        tab.confirm_destroy_vdi = Some(vdi.opaque_ref.clone());
+        assert_eq!(click(&state, &mut tab, "Delete"), Some(StorageAction::DestroyVdi { vdi_ref: vdi.opaque_ref.clone() }));
+
+        // Forget and destroy a storage ask too
+        for (button, yes, destroy) in [("🚪 Forget SR", "Forget", false), ("🗑 Destroy SR", "Destroy", true)] {
+            assert_eq!(click(&state, &mut tab, button), None, "{button} only asks");
+            assert_eq!(tab.confirm_remove_sr, Some((vdi.sr_ref.clone(), destroy)));
+            assert_eq!(click(&state, &mut tab, "Cancel"), None);
+            assert!(tab.confirm_remove_sr.is_none());
+            click(&state, &mut tab, button);
+            let sr_ref = vdi.sr_ref.clone();
+            let want = if destroy { StorageAction::DestroySr { sr_ref } } else { StorageAction::ForgetSr { sr_ref } };
+            assert_eq!(click(&state, &mut tab, yes), Some(want));
+        }
+
+        // XCP-ng and Proxmox name the outcome differently
+        for source in ["VBD.destroy", "Detach disk"] {
+            tab.wait_outcome(&state, DISK_DETACH, "Detaching the disk...");
+            run(&state, &mut tab, vec![]);
+            assert_eq!(tab.status_message, Some(("Detaching the disk...".into(), false)));
+            state.push_event("now", "ERROR", source, "Disk not detached: x".into());
+            run(&state, &mut tab, vec![]);
+            assert_eq!(tab.status_message, Some(("Disk not detached: x".into(), true)));
         }
     }
 }

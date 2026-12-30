@@ -86,6 +86,7 @@ impl RemoteSession {
 pub struct Editor {
     pub conn: RemoteConnection,
     pub is_new: bool,
+    /// Tag being typed
     tags_text: String,
     port_text: String,
     show_secret: bool,
@@ -104,7 +105,7 @@ impl Editor {
 
     fn new(conn: RemoteConnection, is_new: bool) -> Self {
         Self {
-            tags_text: conn.tags.join(", "),
+            tags_text: String::new(),
             port_text: if conn.port == 0 { String::new() } else { conn.port.to_string() },
             conn,
             is_new,
@@ -123,6 +124,14 @@ pub struct RemoteState {
     system_ssh: Option<Box<RemoteConnection>>,
     pub selected: Option<String>,
     pub filter: String,
+    /// Only the connections with all these tags
+    pub tag_filter: Vec<String>,
+    /// Typed in the list of the tags, to find one
+    tag_query: String,
+    /// Tag being typed for the connection (its id) of the details or of the tree menu
+    tag_text: (String, String),
+    /// Tags changed from the tree
+    tag_save: Option<RemoteConnection>,
     /// Open sessions, in tab order
     pub sessions: Vec<RemoteSession>,
     /// Session shown (connection id); None = details of the selected connection
@@ -348,8 +357,156 @@ fn matches_ip(ips: &[String], q: &str) -> Option<String> {
     ips.iter().find(|ip| crate::ui::tree::ip_matches(&q, ip)).cloned()
 }
 
+/// Tags in use and how many connections have each, by name; "SQL" and "sql" are the same tag.
+fn all_tags(remotes: &[RemoteConnection]) -> Vec<(String, usize)> {
+    let mut m = std::collections::BTreeMap::<String, (String, usize)>::new();
+    for c in remotes {
+        let mut seen = std::collections::HashSet::new();
+        for t in c.tags.iter().filter(|t| seen.insert(t.to_lowercase())) {
+            m.entry(t.to_lowercase()).or_insert_with(|| (t.clone(), 0)).1 += 1;
+        }
+    }
+    m.into_values().collect()
+}
+
+fn has_tag(tags: &[String], tag: &str) -> bool {
+    tags.iter().any(|t| t.to_lowercase() == tag.to_lowercase())
+}
+
+/// Add the tags typed in `text` (comma separated, "#" allowed), spelled as those already in use.
+fn add_tags(tags: &mut Vec<String>, text: &str, all: &[(String, usize)]) -> bool {
+    let before = tags.len();
+    for t in text.split(',').map(|t| t.trim().trim_start_matches('#').trim()).filter(|t| !t.is_empty()) {
+        if !has_tag(tags, t) {
+            let known = all.iter().find(|(k, _)| k.to_lowercase() == t.to_lowercase()).map(|(k, _)| k.as_str());
+            tags.push(known.unwrap_or(t).to_string());
+        }
+    }
+    tags.len() != before
+}
+
+/// Add the tag, or remove it if there.
+fn toggle_tag(tags: &mut Vec<String>, tag: &str) {
+    if has_tag(tags, tag) {
+        tags.retain(|t| t.to_lowercase() != tag.to_lowercase());
+    } else {
+        tags.push(tag.to_string());
+    }
+}
+
+/// A tag with its "✖"; true when that is clicked.
+fn tag_chip(ui: &mut Ui, tag: &str, tip: &str) -> bool {
+    let text = format!(" 🏷 {} ", tag);
+    // the tag and its "✖" stay on the same line
+    let w = ui.fonts(|f| f.layout_no_wrap(text.clone(), egui::FontId::proportional(11.5), Color32::WHITE).size().x);
+    if ui.available_size_before_wrap().x < w + 36.0 {
+        ui.end_row();
+    }
+    ui.label(RichText::new(text).size(11.5).color(crate::ui::theme::rgb(0, 80, 160)).background_color(crate::ui::theme::rgb(225, 238, 252)));
+    let r = crate::ui::close_x(ui, true).on_hover_text(tip).clicked();
+    ui.add_space(4.0);
+    r
+}
+
+/// Field to type a new tag, with the known ones that match; true when `tags` changed.
+fn tag_field(ui: &mut Ui, tags: &mut Vec<String>, text: &mut String, all: &[(String, usize)]) -> bool {
+    let r = ui.add(egui::TextEdit::singleline(text).hint_text("add a tag").desired_width(110.0));
+    let enter = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+    let add = ui.add_enabled(!text.trim().is_empty(), egui::Button::new("➕").small()).on_hover_text("Add the tag (several: separate them with commas)").clicked();
+    let mut changed = false;
+    if enter || add {
+        changed = add_tags(tags, text, all);
+        text.clear();
+        r.request_focus(); // ready for another one
+    }
+    let q = text.trim().trim_start_matches('#').to_lowercase();
+    if !q.is_empty() {
+        for (t, _) in all.iter().filter(|(t, _)| t.to_lowercase().contains(&q) && !has_tag(tags, t)).take(5) {
+            if ui.small_button(format!("#{}", t)).on_hover_text("Tag already in use: click to add it").clicked() {
+                tags.push(t.clone());
+                text.clear();
+                changed = true;
+                break;
+            }
+        }
+    }
+    changed
+}
+
+/// The tags of a connection, to remove or add; true when they changed.
+fn tag_editor(ui: &mut Ui, tags: &mut Vec<String>, text: &mut String, all: &[(String, usize)]) -> bool {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        let mut remove = None;
+        for t in tags.iter() {
+            if tag_chip(ui, t, &format!("Remove tag '{}'", t)) {
+                remove = Some(t.clone());
+            }
+        }
+        if let Some(t) = &remove {
+            tags.retain(|x| x != t);
+        }
+        let added = tag_field(ui, tags, text, all);
+        let others: Vec<&String> = all.iter().map(|(t, _)| t).filter(|t| !has_tag(tags, t)).collect();
+        let mut picked = None;
+        if !others.is_empty() {
+            ui.menu_button("🏷", |ui| {
+                egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+                    for t in others {
+                        if ui.button(t).clicked() {
+                            picked = Some(t.clone());
+                            ui.close_menu();
+                        }
+                    }
+                });
+            })
+            .response
+            .on_hover_text("Choose among the tags already in use");
+        }
+        let chosen = picked.is_some();
+        tags.extend(picked);
+        remove.is_some() || added || chosen
+    })
+    .inner
+}
+
+/// List of the tags in use, to show only the connections that have those chosen.
+fn tag_filter_menu(ui: &mut Ui, all: &[(String, usize)], st: &mut RemoteState) {
+    ui.set_min_width(210.0);
+    if all.is_empty() {
+        ui.label("No tags yet: right click a connection to add one");
+        return;
+    }
+    ui.add(egui::TextEdit::singleline(&mut st.tag_query).hint_text("🔍 Search tags").desired_width(200.0));
+    let q = st.tag_query.trim().trim_start_matches('#').to_lowercase();
+    egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+        let mut none = true;
+        for (t, n) in all.iter().filter(|(t, _)| t.to_lowercase().contains(&q)) {
+            none = false;
+            let mut on = has_tag(&st.tag_filter, t);
+            if crate::ui::theme::checkbox(ui, &mut on, format!("{} ({})", t, n)).clicked() {
+                toggle_tag(&mut st.tag_filter, t);
+            }
+        }
+        if none {
+            ui.label(RichText::new("No tag matches").italics().color(crate::ui::theme::map(Color32::GRAY)));
+        }
+    });
+    if !st.tag_filter.is_empty() {
+        ui.separator();
+        if ui.button("Show all the connections").clicked() {
+            st.tag_filter.clear();
+            ui.close_menu();
+        }
+    }
+}
+
+/// `#text` searches only the tags.
 fn matches(c: &RemoteConnection, q: &str) -> bool {
     let q = q.to_lowercase();
+    if let Some(tag) = q.strip_prefix('#') {
+        return c.tags.iter().any(|t| t.to_lowercase().contains(tag.trim()));
+    }
     [&c.name, &c.host, &c.description, &c.customer, &c.folder, &c.username]
         .iter()
         .any(|s| s.to_lowercase().contains(&q))
@@ -668,6 +825,9 @@ pub(crate) fn relocate(remotes: &[RemoteConnection], folders: &[String], creds: 
 
 pub fn render_tree(ui: &mut Ui, remotes: &[RemoteConnection], folders: &[String], st: &mut RemoteState) -> RemoteAction {
     let mut action = RemoteAction::None;
+    let tags = all_tags(remotes);
+    // a tag no connection has any more would hide everything
+    st.tag_filter.retain(|f| tags.iter().any(|(t, _)| t.to_lowercase() == f.to_lowercase()));
     ui.horizontal(|ui| {
         // Buttons first, then the field takes what is left: a row wider than the
         // panel makes the resizable panel grow at every frame.
@@ -706,6 +866,8 @@ pub fn render_tree(ui: &mut Ui, remotes: &[RemoteConnection], folders: &[String]
         })
         .response
         .on_hover_text("Export / import");
+        let n = st.tag_filter.len();
+        ui.menu_button(if n == 0 { "🏷".to_string() } else { format!("🏷 {}", n) }, |ui| tag_filter_menu(ui, &tags, st)).response.on_hover_text("Search by tag");
         // the field, then the clear button (22 pt)
         let w = (ui.available_width() - 24.0 - ui.spacing().item_spacing.x).max(40.0);
         let r = ui.add_sized([w, 20.0], egui::TextEdit::singleline(&mut st.filter).hint_text("🔍 Search name, IP, host, customer, tag…").desired_width(w));
@@ -716,12 +878,22 @@ pub fn render_tree(ui: &mut Ui, remotes: &[RemoteConnection], folders: &[String]
             st.filter.clear();
         }
     });
+    if !st.tag_filter.is_empty() {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            for t in st.tag_filter.clone() {
+                if tag_chip(ui, &t, "Remove from the search") {
+                    toggle_tag(&mut st.tag_filter, &t);
+                }
+            }
+        });
+    }
     ui.add_space(4.0);
     ui.label(RichText::new(format!("{} connections · drag to move", remotes.len())).small().color(crate::ui::theme::map(Color32::GRAY)));
     ui.separator();
 
     let q = st.filter.trim().to_string();
-    let searching = !q.is_empty();
+    let searching = !q.is_empty() || !st.tag_filter.is_empty();
     let mut root = Node::default();
     if !searching {
         for f in folders {
@@ -737,7 +909,7 @@ pub fn render_tree(ui: &mut Ui, remotes: &[RemoteConnection], folders: &[String]
         ui.label(RichText::new("Looking up host names…").small().italics().color(crate::ui::theme::map(Color32::GRAY)));
     }
     let mut found = 0;
-    for c in remotes.iter().filter(|c| !searching || matches(c, &q) || (by_ip && st.resolved_match(c, &q).is_some())) {
+    for c in remotes.iter().filter(|c| st.tag_filter.iter().all(|t| has_tag(&c.tags, t))).filter(|c| q.is_empty() || matches(c, &q) || (by_ip && st.resolved_match(c, &q).is_some())) {
         found += 1;
         let mut n = &mut root;
         for part in c.path() {
@@ -746,7 +918,8 @@ pub fn render_tree(ui: &mut Ui, remotes: &[RemoteConnection], folders: &[String]
         n.items.push(c);
     }
     if searching && found == 0 && !remotes.is_empty() {
-        ui.label(RichText::new(format!("No connection matches \"{}\"", q)).italics().color(crate::ui::theme::map(Color32::GRAY)));
+        let what = if q.is_empty() { "No connection has all these tags".to_string() } else { format!("No connection matches \"{}\"{}", q, if st.tag_filter.is_empty() { "" } else { " with these tags" }) };
+        ui.label(RichText::new(what).italics().color(crate::ui::theme::map(Color32::GRAY)));
     }
     if remotes.is_empty() && folders.is_empty() {
         ui.add_space(20.0);
@@ -760,7 +933,7 @@ pub fn render_tree(ui: &mut Ui, remotes: &[RemoteConnection], folders: &[String]
     } else {
         let mut drop: Option<(DragItem, Vec<String>)> = None;
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            draw_node(ui, &root, &mut Vec::new(), st, searching, &mut drop);
+            draw_node(ui, &root, &mut Vec::new(), st, searching, &tags, &mut drop);
         });
         // While dragging: what is moving, next to the pointer
         if let Some(p) = egui::DragAndDrop::payload::<DragItem>(ui.ctx()) {
@@ -788,6 +961,9 @@ pub fn render_tree(ui: &mut Ui, remotes: &[RemoteConnection], folders: &[String]
     import_window(ui.ctx(), remotes, folders, st, &mut action);
     if let Some(c) = st.system_ssh.take() {
         action = RemoteAction::SystemSsh(c);
+    }
+    if let Some(c) = st.tag_save.take() {
+        action = RemoteAction::Save(c);
     }
     action
 }
@@ -1203,7 +1379,7 @@ fn move_item(remotes: &[RemoteConnection], folders: &[String], creds: &[RemoteCo
     }
 }
 
-fn draw_node(ui: &mut Ui, node: &Node, path: &mut Vec<String>, st: &mut RemoteState, searching: bool, drop: &mut Option<(DragItem, Vec<String>)>) {
+fn draw_node(ui: &mut Ui, node: &Node, path: &mut Vec<String>, st: &mut RemoteState, searching: bool, tags: &[(String, usize)], drop: &mut Option<(DragItem, Vec<String>)>) {
     for (name, child) in &node.children {
         path.push(name.clone());
         let id = egui::Id::new(("remote_folder", path.join("/")));
@@ -1216,7 +1392,7 @@ fn draw_node(ui: &mut Ui, node: &Node, path: &mut Vec<String>, st: &mut RemoteSt
         if searching {
             header = header.open(Some(true));
         }
-        let resp = header.show(ui, |ui| draw_node(ui, child, path, st, searching, drop));
+        let resp = header.show(ui, |ui| draw_node(ui, child, path, st, searching, tags, drop));
         let hr = resp.header_response;
         let here = path.clone();
 
@@ -1329,7 +1505,18 @@ fn draw_node(ui: &mut Ui, node: &Node, path: &mut Vec<String>, st: &mut RemoteSt
                 ui.label(RichText::new("🔗").small()).on_hover_text("Linked to a hypervisor VM: same Remote Desktop login as its console");
             }
             for t in c.tags.iter().take(3) {
-                ui.label(RichText::new(format!("#{}", t)).small().color(crate::ui::theme::rgb(120, 90, 160)));
+                let on = has_tag(&st.tag_filter, t);
+                let mut text = RichText::new(format!("#{}", t)).small().color(crate::ui::theme::rgb(120, 90, 160));
+                if on {
+                    text = text.strong().underline();
+                }
+                let l = ui.add(egui::Label::new(text).selectable(false).sense(egui::Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand);
+                if l.on_hover_text(if on { "Remove from the search" } else { "Show only the connections with this tag" }).clicked() {
+                    toggle_tag(&mut st.tag_filter, t);
+                }
+            }
+            if c.tags.len() > 3 {
+                ui.label(RichText::new(format!("+{}", c.tags.len() - 3)).small().color(crate::ui::theme::rgb(120, 90, 160))).on_hover_text(c.tags[3..].join(", "));
             }
             let r = r.on_hover_text(format!(
                 "{}:{} ({})\n{}{}",
@@ -1364,6 +1551,25 @@ fn draw_node(ui: &mut Ui, node: &Node, path: &mut Vec<String>, st: &mut RemoteSt
                     st.editor = Some(Editor::new((*c).clone(), false));
                     ui.close_menu();
                 }
+                ui.menu_button("🏷 Tags", |ui| {
+                    let mut own = c.tags.clone();
+                    if st.tag_text.0 != c.id {
+                        st.tag_text = (c.id.clone(), String::new());
+                    }
+                    let mut changed = ui.horizontal_wrapped(|ui| tag_field(ui, &mut own, &mut st.tag_text.1, tags)).inner;
+                    egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+                        for (t, _) in tags {
+                            let mut on = has_tag(&own, t);
+                            if crate::ui::theme::checkbox(ui, &mut on, t).clicked() {
+                                toggle_tag(&mut own, t);
+                                changed = true;
+                            }
+                        }
+                    });
+                    if changed {
+                        st.tag_save = Some(RemoteConnection { tags: own, ..(*c).clone() });
+                    }
+                });
                 if ui.button("📋 Duplicate...").clicked() {
                     let mut d = (*c).clone();
                     d.id = new_id();
@@ -1554,6 +1760,7 @@ fn details_view(ui: &mut Ui, remotes: &[RemoteConnection], st: &mut RemoteState,
         if let Some(f) = &from {
             row(ui, "Login:", &format!("🔑 inherited from folder {}", f));
         }
+        let saved = &c;
         let c = &eff;
         let auth = match (c.protocol, c.password.is_empty(), c.private_key.is_empty()) {
             (RemoteProtocol::Ssh, _, false) => "private key",
@@ -1565,9 +1772,16 @@ fn details_view(ui: &mut Ui, remotes: &[RemoteConnection], st: &mut RemoteState,
         if !c.folder.is_empty() {
             row(ui, "Folder:", &c.folder);
         }
-        if !c.tags.is_empty() {
-            row(ui, "Tags:", &c.tags.join(", "));
+        ui.label(RichText::new("Tags:").color(crate::ui::theme::map(Color32::GRAY)));
+        if st.tag_text.0 != c.id {
+            st.tag_text = (c.id.clone(), String::new());
         }
+        let mut tags = c.tags.clone();
+        if tag_editor(ui, &mut tags, &mut st.tag_text.1, &all_tags(remotes)) {
+            // the connection as it is saved: `c` here carries the login of its folder
+            *action = RemoteAction::Save(RemoteConnection { tags, ..saved.clone() });
+        }
+        ui.end_row();
         if !c.description.is_empty() {
             row(ui, "Description:", &c.description);
         }
@@ -2192,7 +2406,11 @@ pub fn editor_window(ctx: &egui::Context, remotes: &[RemoteConnection], folders:
                     ui.end_row();
                 }
                 ui.label("Tags:");
-                ui.add(egui::TextEdit::singleline(&mut ed.tags_text).hint_text("comma separated").desired_width(320.0));
+                // its own column: the row grows with the lines of tags
+                ui.vertical(|ui| {
+                    ui.set_width(320.0);
+                    tag_editor(ui, &mut c.tags, &mut ed.tags_text, &all_tags(remotes));
+                });
                 ui.end_row();
                 ui.label("Description:");
                 ui.add(egui::TextEdit::multiline(&mut c.description).desired_rows(2).desired_width(320.0));
@@ -2239,7 +2457,8 @@ pub fn editor_window(ctx: &egui::Context, remotes: &[RemoteConnection], folders:
             c.name = c.name.trim().to_string();
             c.customer = c.customer.trim().to_string();
             c.folder = c.folder.split('/').map(str::trim).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("/");
-            c.tags = ed.tags_text.split(',').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect();
+            // typed and not added yet
+            add_tags(&mut c.tags, &ed.tags_text, &all_tags(remotes));
             st.selected = Some(c.id.clone());
             st.connect_after = ed.connect.then(|| c.id.clone());
             *action = RemoteAction::Save(c);
@@ -2301,6 +2520,101 @@ mod tests {
         assert!(matches(&c, "ssh"));
         assert!(matches(&c, "10.0.0"));
         assert!(!matches(&c, "rdp"));
+        assert!(matches(&c, "#Sq"));
+        assert!(!matches(&c, "#acme"), "only the tags");
+    }
+
+    #[test]
+    fn tags_are_counted_and_added_once() {
+        let r = |tags: &[&str]| RemoteConnection { tags: tags.iter().map(|t| t.to_string()).collect(), ..Default::default() };
+        let all = all_tags(&[r(&["SQL", "prod"]), r(&["sql", "Sql"]), r(&[])]);
+        assert_eq!(all, [("prod".to_string(), 1), ("SQL".to_string(), 2)]);
+        let mut t = vec!["prod".to_string()];
+        assert!(add_tags(&mut t, " #sql, PROD ,new one,, new one", &all));
+        assert_eq!(t, ["prod", "SQL", "new one"]);
+        assert!(!add_tags(&mut t, "Sql, #", &all));
+        toggle_tag(&mut t, "sql");
+        assert_eq!(t, ["prod", "new one"]);
+    }
+
+    fn frame_texts(ctx: &egui::Context, events: Vec<egui::Event>, mut add: impl FnMut(&mut Ui)) -> Vec<(String, Pos2)> {
+        fn walk(s: &egui::Shape, out: &mut Vec<(String, Pos2)>) {
+            match s {
+                egui::Shape::Text(t) => out.push((t.galley.text().to_string(), t.pos + t.galley.size() / 2.0)),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+                _ => {}
+            }
+        }
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(700.0, 500.0))), events, focused: true, ..Default::default() };
+        let out = ctx.run(raw, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| add(ui));
+        });
+        let mut v = Vec::new();
+        out.shapes.iter().for_each(|c| walk(&c.shape, &mut v));
+        v
+    }
+
+    fn click(pos: Pos2) -> [egui::Event; 3] {
+        let b = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        [egui::Event::PointerMoved(pos), b(true), b(false)]
+    }
+
+    #[test]
+    fn a_click_on_a_tag_filters_the_tree() {
+        // unusable port: no reachability test leaves this PC
+        let r = |id: &str, tags: &[&str]| RemoteConnection { id: id.into(), name: id.into(), host: "127.0.0.1".into(), port: 9, customer: "ACME".into(), tags: tags.iter().map(|t| t.to_string()).collect(), ..Default::default() };
+        let remotes = [r("db01", &["sql", "prod"]), r("web01", &["prod"]), r("nas", &[])];
+        let ctx = egui::Context::default();
+        let mut st = RemoteState::default();
+        let run = |st: &mut RemoteState, ev| frame_texts(&ctx, ev, |ui| { render_tree(ui, &remotes, &[], st); });
+        run(&mut st, vec![]);
+        let t = run(&mut st, vec![]);
+        let find = |t: &[(String, Pos2)], s: &str| t.iter().find(|x| x.0 == s).map(|x| x.1);
+        assert!(find(&t, "nas").is_some());
+        for e in click(find(&t, "#sql").unwrap()) {
+            run(&mut st, vec![e]);
+        }
+        assert_eq!(st.tag_filter, ["sql"]);
+        run(&mut st, vec![]);
+        let t = run(&mut st, vec![]);
+        assert!(find(&t, "db01").is_some() && find(&t, "web01").is_none() && find(&t, "nas").is_none());
+        // the list of the tags, from its button
+        for e in click(find(&t, "🏷 1").unwrap()) {
+            run(&mut st, vec![e]);
+        }
+        run(&mut st, vec![]);
+        let t = run(&mut st, vec![]);
+        assert!(find(&t, "sql (1)").is_some());
+        for e in click(find(&t, "prod (2)").unwrap()) {
+            run(&mut st, vec![e]);
+        }
+        assert_eq!(st.tag_filter, ["sql", "prod"], "the list stays open for more");
+    }
+
+    #[test]
+    fn a_tag_added_in_the_details_does_not_copy_the_folder_login() {
+        let c = RemoteConnection { id: "a".into(), name: "db01".into(), host: "127.0.0.1".into(), port: 9, customer: "ACME".into(), ..Default::default() };
+        let cred = RemoteConnection { id: RemoteConnection::cred_id("ACME", c.protocol), folder: "ACME".into(), protocol: c.protocol, username: "admin".into(), password: "folder-pw".into(), ..Default::default() };
+        let mut st = RemoteState { selected: Some("a".into()), creds: vec![cred], tag_text: ("a".into(), "sql".into()), ..Default::default() };
+        let remotes = [c];
+        let ctx = egui::Context::default();
+        let run = |st: &mut RemoteState, ev| {
+            let mut action = RemoteAction::None;
+            let t = frame_texts(&ctx, ev, |ui| details_view(ui, &remotes, st, &mut action));
+            (t, action)
+        };
+        run(&mut st, vec![]);
+        let t = run(&mut st, vec![]).0;
+        let plus = t.iter().find(|x| x.0 == "➕").unwrap().1;
+        let mut saved = None;
+        for e in click(plus) {
+            if let RemoteAction::Save(c) = run(&mut st, vec![e]).1 {
+                saved = Some(c);
+            }
+        }
+        let c = saved.expect("saved");
+        assert_eq!(c.tags, ["sql"]);
+        assert!(c.username.is_empty() && c.password.is_empty());
     }
 
     #[test]
