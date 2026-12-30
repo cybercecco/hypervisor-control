@@ -4,6 +4,7 @@ use egui::{Color32, FontId, Key, Pos2, Rect, RichText, Stroke, Ui, Vec2};
 use crate::model::{ClusterState, SelectedItem, VmPowerState, VmRecord};
 use crate::config::RdpLogin;
 use crate::rdp::{RdpSession, RdpTarget, RDP_PORT};
+use crate::vnc::typing::{self, GuestLayout};
 use crate::vnc::{VncFramebuffer, VncSession, VncStatus};
 use std::sync::Mutex;
 use egui_winit::winit::keyboard::KeyCode;
@@ -43,6 +44,8 @@ pub enum ConsoleAction {
     /// Remember (encrypted) / forget the Remote Desktop login of a VM.
     SaveRdpLogin(RdpLogin),
     ForgetRdpLogin(String),
+    /// Keyboard layout of the guests, used to paste
+    SetGuestKeyboard(GuestLayout),
 }
 
 /// What the console screen shows: the VM's own console (VNC) or Remote Desktop.
@@ -257,6 +260,8 @@ pub struct VmConsoleSession {
     pub rdp_probe: Option<RdpProbe>,
     /// Address the current Remote Desktop session was opened to
     pub rdp_host: Option<String>,
+    /// The paste shortcut is still held down: its repeats do not paste again
+    paste_held: bool,
 }
 
 impl VmConsoleSession {
@@ -291,6 +296,7 @@ impl VmConsoleSession {
             fs_bar_until: 0.0,
             rdp_probe: None,
             rdp_host: None,
+            paste_held: false,
         }
     }
 
@@ -305,6 +311,32 @@ impl VmConsoleSession {
         } else if let Some(vnc) = &self.vnc_session {
             vnc.send_cad();
         }
+    }
+
+    /// Type the text of the clipboard on the VM console, which has no clipboard of its own.
+    fn paste(&mut self, layout: GuestLayout, windows: bool, now: f64) {
+        let Some(vnc) = self.vnc_session.clone().filter(|_| !self.rdp_mode) else { return };
+        if vnc.typing_left() > 0 || !matches!(&*vnc.status.lock().unwrap_or_else(|p| p.into_inner()), VncStatus::Connected { .. }) {
+            return;
+        }
+        let text = arboard::Clipboard::new().and_then(|mut c| c.get_text()).unwrap_or_default();
+        match typing::strokes(&text, layout, windows, vnc.supports_scancodes()) {
+            Ok(strokes) => {
+                // Ctrl and Shift of the shortcut would change what is typed
+                for xt in self.pressed_scancodes.drain() {
+                    vnc.send_scancode(false, xt);
+                }
+                self.notice = None;
+                vnc.type_text(strokes);
+            }
+            Err(e) => self.notice = Some((e, now)),
+        }
+        // ready for Enter
+        self.is_focused = true;
+    }
+
+    fn typing_left(&self) -> usize {
+        self.vnc_session.as_ref().filter(|_| !self.rdp_mode).map_or(0, |v| v.typing_left())
     }
 
     /// Move the console to a window of its own, or back to the Console tab.
@@ -333,6 +365,8 @@ pub struct ConsoleManager {
     pub rdp_logins: std::collections::HashMap<String, RdpLogin>,
     /// VMs with a Remote connection, and its protocol
     pub linked: std::collections::HashSet<(String, crate::config::RemoteProtocol)>,
+    /// Keyboard layout of the guests (from the config)
+    pub guest_layout: GuestLayout,
 }
 
 impl ConsoleManager {
@@ -450,6 +484,8 @@ fn render_console(
                 let saved_login = console_manager.rdp_logins.get(&state.vm_key(vm)).cloned();
                 let has_link = |p| console_manager.linked.contains(&(state.vm_key(vm), p));
                 let (ssh_linked, vnc_linked) = (has_link(crate::config::RemoteProtocol::Ssh), has_link(crate::config::RemoteProtocol::Vnc));
+                let layout = console_manager.guest_layout;
+                let windows_os = crate::ui::dialogs::guest_agent::is_windows(vm);
                 let session = console_manager.get_or_create(vm, host_name);
 
                 // Undocked: the tab only says where the console is
@@ -650,6 +686,48 @@ fn render_console(
                     {
                         session.trigger_cad(vm);
                         action = ConsoleAction::SendCad(vm.opaque_ref.clone());
+                    }
+
+                    // Paste: Remote Desktop has a clipboard of its own
+                    if !session.rdp_mode {
+                        let live = session.vnc_session.as_ref().filter(|v| matches!(&*v.status.lock().unwrap_or_else(|p| p.into_inner()), VncStatus::Connected { .. })).cloned();
+                        let left = session.typing_left();
+                        let text = if left > 0 { format!("Stop typing ({})", left) } else { "Paste (Ctrl+Shift+V)".to_string() };
+                        let btn_paste = egui::Button::new(RichText::new(text).size(12.0).color(crate::ui::theme::rgb(20, 30, 45)))
+                            .fill(crate::ui::theme::rgb(238, 241, 246))
+                            .stroke(Stroke::new(1.0_f32, crate::ui::theme::rgb(205, 212, 222)))
+                            .rounding(crate::ui::theme::radius(3.0));
+                        if ui.add_enabled(is_running && live.is_some(), btn_paste)
+                            .on_hover_text("Types the text of the clipboard in the VM, key by key: it works at the login too.\nCaps Lock must be off in the VM. The line end after the text is left out: press Enter yourself.")
+                            .clicked()
+                        {
+                            match &live {
+                                Some(v) if left > 0 => v.stop_typing(),
+                                _ => session.paste(layout, windows_os, now),
+                            }
+                        }
+                        // A text console takes characters: no layout to choose
+                        if !vm.is_container() && live.as_ref().is_none_or(|v| v.supports_scancodes()) {
+                            // a combo box does not wrap by itself
+                            if ui.available_size_before_wrap().x < 170.0 {
+                                ui.end_row();
+                            }
+                            egui::ComboBox::from_id_salt("console_guest_layout")
+                                .selected_text(RichText::new(format!("VM keyboard: {}", layout.label())).size(12.0))
+                                .width(140.0)
+                                .show_ui(ui, |ui| {
+                                    for l in GuestLayout::ALL {
+                                        if ui.selectable_label(l == layout, l.label()).clicked() {
+                                            action = ConsoleAction::SetGuestKeyboard(l);
+                                        }
+                                    }
+                                })
+                                .response
+                                .on_hover_text("Keyboard layout set inside the VM, used by Paste: with the wrong one the symbols come out different");
+                        }
+                        if left > 0 {
+                            ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+                        }
                     }
 
                     // Scale Checkbox
@@ -921,6 +999,9 @@ fn render_console(
                                                 session.set_rdp_mode(on);
                                             }
                                         }
+                                        if !session.rdp_mode && ui.button("Paste (Ctrl+Shift+V)").clicked() {
+                                            session.paste(layout, windows_os, now);
+                                        }
                                         if !vm.is_container() && ui.button(if session.rdp_mode { "Ctrl+Alt+End" } else { "Ctrl+Alt+Del" }).clicked() {
                                             session.trigger_cad(vm);
                                             if !session.rdp_mode {
@@ -1126,6 +1207,15 @@ fn render_console(
 
                         // Forward keyboard events to VNC when focused
                         let capture = session.is_focused && ui.input(|i| i.focused);
+                        let keys = if capture { frame_keys() } else { Vec::new() };
+                        // Ctrl+Shift+V pastes on the VM console; Ctrl+V stays a key of the guest
+                        if !capture || keys.contains(&(KeyCode::KeyV, false)) {
+                            session.paste_held = false;
+                        }
+                        let paste = !vnc.is_rdp() && !session.paste_held && keys.contains(&(KeyCode::KeyV, true)) && ui.input(|i| i.modifiers.ctrl && i.modifiers.shift && !i.modifiers.alt);
+                        session.paste_held |= paste;
+                        // Keys pressed while a text is typed would end up in the middle of it
+                        let typing = paste || session.typing_left() > 0;
                         if !capture {
                             // Never leave keys stuck down in the guest
                             for xt in session.pressed_scancodes.drain() {
@@ -1134,7 +1224,10 @@ fn render_console(
                         } else if vnc.supports_scancodes() {
                             // Physical scancodes: the guest OS applies its own layout,
                             // so Italian/German/... keyboards, AltGr and the ISO <> key work.
-                            for (code, down) in frame_keys() {
+                            for (code, down) in keys {
+                                if down && (typing || (session.paste_held && code == KeyCode::KeyV)) {
+                                    continue;
+                                }
                                 if fs_key && matches!(code, KeyCode::Enter | KeyCode::NumpadEnter) {
                                     continue; // Ctrl+Enter toggled fullscreen
                                 }
@@ -1147,7 +1240,7 @@ fn render_console(
                                     vnc.send_scancode(down, xt);
                                 }
                             }
-                        } else {
+                        } else if !typing && !session.paste_held {
                             // Fallback (server without QEMU extended keys): X11 keysyms
                             ui.input(|i| {
                                 for event in &i.events {
@@ -1169,6 +1262,10 @@ fn render_console(
                                     }
                                 }
                             });
+                        }
+
+                        if paste {
+                            session.paste(layout, windows_os, now);
                         }
 
                         // Paint live texture

@@ -944,6 +944,7 @@ impl XcpCenterApp {
         }
         self.console_manager.linked = self.app_config.remotes.iter().filter(|r| !r.vm_uuid.is_empty()).map(|r| (r.vm_uuid.clone(), r.protocol)).collect();
         self.console_manager.rdp_logins = m;
+        self.console_manager.guest_layout = vnc::typing::GuestLayout::from_config(&self.app_config.guest_keyboard);
     }
 
     /// Act on what the Remote tab asked for: save / delete connections, trust a host.
@@ -1200,6 +1201,13 @@ impl XcpCenterApp {
                 self.refresh_rdp_logins();
                 if let Err(e) = self.app_config.save() {
                     self.state.push_event(&chrono_now_string(), "ERROR", "RDP", format!("Cannot update the configuration: {}", e));
+                }
+            }
+            ui::tabs::console::ConsoleAction::SetGuestKeyboard(l) => {
+                self.console_manager.guest_layout = l;
+                self.app_config.guest_keyboard = l.code().into();
+                if let Err(e) = self.app_config.save() {
+                    self.state.push_event(&chrono_now_string(), "ERROR", "Console", format!("Cannot update the configuration: {}", e));
                 }
             }
             ui::tabs::console::ConsoleAction::None => {}

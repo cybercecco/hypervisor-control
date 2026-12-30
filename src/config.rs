@@ -86,6 +86,9 @@ pub struct AppConfig {
     /// Translucent panels over the globe, on unless turned off (this PC only)
     #[serde(default = "default_true")]
     pub glass: bool,
+    /// Keyboard layout of the guests, to paste on the console; empty = from the language (this PC only)
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub guest_keyboard: String,
     /// Task lists: leave out the running tasks still at 0% (this PC only)
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hide_idle_tasks: bool,
@@ -374,6 +377,7 @@ impl Default for AppConfig {
             dark_theme: false,
             palette: String::new(),
             hide_idle_tasks: false,
+            guest_keyboard: String::new(),
             glass: true,
             mcp: McpConfig::default(),
         }
@@ -1000,6 +1004,7 @@ mod tests {
             dark_theme: false,
             palette: String::new(),
             hide_idle_tasks: false,
+            guest_keyboard: String::new(),
             glass: false,
             mcp: McpConfig::default(),
         };

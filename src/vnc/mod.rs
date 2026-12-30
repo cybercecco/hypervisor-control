@@ -1,5 +1,7 @@
+pub mod typing;
+
 use std::io::{Read, Write};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -105,6 +107,9 @@ pub enum VncCommand {
     /// Physical key as an XT scancode (QEMU Extended Key Event), layout independent
     ScanKey { down: bool, xt: u32 },
     Pointer { button_mask: u8, x: u16, y: u16 },
+    /// Text to type, one character at a time
+    Type(Vec<typing::Strokes>),
+    StopTyping,
     SendCad,
     Disconnect,
 }
@@ -143,6 +148,8 @@ pub struct VncSession {
     running: Arc<AtomicBool>,
     /// Server confirmed the QEMU Extended Key Event pseudo-encoding (-258)
     ext_keys: Arc<AtomicBool>,
+    /// Characters still to type
+    typing: Arc<AtomicUsize>,
 }
 
 impl VncSession {
@@ -168,6 +175,8 @@ impl VncSession {
         let running = Arc::new(AtomicBool::new(true));
         let ext_keys = Arc::new(AtomicBool::new(false));
         let thread_ext_keys = Arc::clone(&ext_keys);
+        let typing = Arc::new(AtomicUsize::new(0));
+        let thread_typing = Arc::clone(&typing);
         let cut_text = Arc::new(Mutex::new(None));
         let thread_cut_text = Arc::clone(&cut_text);
 
@@ -184,6 +193,7 @@ impl VncSession {
                 thread_running,
                 thread_ext_keys,
                 thread_cut_text,
+                thread_typing,
             );
         });
 
@@ -195,6 +205,7 @@ impl VncSession {
             running,
             ext_keys,
             cut_text,
+            typing,
         }
     }
 
@@ -209,6 +220,21 @@ impl VncSession {
 
     pub fn send_key(&self, down: bool, keysym: u32) {
         let _ = self.tx.send(VncCommand::Key { down, keysym });
+    }
+
+    /// Type a text, after the one being typed if any.
+    pub fn type_text(&self, text: Vec<typing::Strokes>) {
+        self.typing.fetch_add(text.len(), Ordering::Relaxed);
+        let _ = self.tx.send(VncCommand::Type(text));
+    }
+
+    /// Characters still to type.
+    pub fn typing_left(&self) -> usize {
+        self.typing.load(Ordering::Relaxed)
+    }
+
+    pub fn stop_typing(&self) {
+        let _ = self.tx.send(VncCommand::StopTyping);
     }
 
     pub fn send_cut_text(&self, text: &str) {
@@ -379,6 +405,7 @@ fn run_vnc_client(
     running: Arc<AtomicBool>,
     ext_keys: Arc<AtomicBool>,
     cut_text: Arc<Mutex<Option<String>>>,
+    typing_left: Arc<AtomicUsize>,
 ) {
     let (connect_res, password) = match target {
         VncTarget::Xapi { host, port, console_location, session_id } => (connect_xapi(host, port, console_location, session_id), None),
@@ -527,6 +554,9 @@ fn run_vnc_client(
     // full update request every few seconds, which also finds a dead socket.
     let mut last_rx = std::time::Instant::now();
     let mut last_refresh = std::time::Instant::now();
+    // Text being typed. Slowly: the virtual keyboard holds 16 codes, those in excess are lost.
+    let mut to_type: std::collections::VecDeque<typing::Strokes> = Default::default();
+    let mut last_typed = std::time::Instant::now();
 
     'session: while running.load(Ordering::Relaxed) {
         // 1. Process outgoing GUI commands
@@ -555,6 +585,11 @@ fn run_vnc_client(
                 VncCommand::CutText(t) => {
                     stream.write_all(&cut_text_msg(&t)).ok();
                     stream.flush().ok();
+                }
+                VncCommand::Type(t) => to_type.extend(t),
+                VncCommand::StopTyping => {
+                    typing_left.fetch_sub(to_type.len(), Ordering::Relaxed);
+                    to_type.clear();
                 }
                 VncCommand::Pointer { button_mask, x, y } => {
                     let ptr_msg: [u8; 6] = [
@@ -604,6 +639,24 @@ fn run_vnc_client(
                     running.store(false, Ordering::Relaxed);
                     break;
                 }
+            }
+        }
+
+        if last_typed.elapsed() >= Duration::from_millis(40) {
+            if let Some(ch) = to_type.pop_front() {
+                for s in ch {
+                    match s {
+                        typing::Stroke::Scan(down, xt) => stream.write_all(&qemu_ext_key_msg(down, 0, xt)).ok(),
+                        typing::Stroke::Sym(down, k) => {
+                            let mut m = vec![4, down as u8, 0, 0];
+                            m.extend(k.to_be_bytes());
+                            stream.write_all(&m).ok()
+                        }
+                    };
+                }
+                stream.flush().ok();
+                last_typed = std::time::Instant::now();
+                typing_left.fetch_sub(1, Ordering::Relaxed);
             }
         }
 
