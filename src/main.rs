@@ -183,6 +183,9 @@ fn main() {
         if let Some(p) = std::env::var("IHC_TRANSPARENCY").ok().and_then(|p| p.parse().ok()) {
             app.app_config.glass_transparency = p;
         }
+        if let Some(p) = std::env::var("IHC_TEXT_SIZE").ok().and_then(|p| p.parse().ok()) {
+            app.app_config.text_size = p;
+        }
     }
     // Debug screenshot runs: any tab of the demo pool (IHC_TAB_DEMO=vm|host|pool|sr)
     #[cfg(debug_assertions)]
@@ -1649,6 +1652,26 @@ impl XcpCenterApp {
                 }
             });
         });
+        ui.horizontal(|ui| {
+            let size = self.app_config.text_size;
+            let mut new = size;
+            ui.label("Text size:").on_hover_text("Text and interface grow together. Also Ctrl + and Ctrl -, outside the consoles");
+            if ui.add_enabled(size > *ui::theme::TEXT_SIZES.start(), egui::Button::new("A-")).on_hover_text("Smaller").clicked() {
+                new = ui::theme::next_text_size(size, false);
+            }
+            ui.label(format!("{}%", size));
+            if ui.add_enabled(size < *ui::theme::TEXT_SIZES.end(), egui::Button::new("A+")).on_hover_text("Larger").clicked() {
+                new = ui::theme::next_text_size(size, true);
+            }
+            if size != 100 && ui.button("Reset").on_hover_text("Back to 100%").clicked() {
+                new = 100;
+            }
+            if new != size {
+                self.app_config.text_size = new;
+                ui.ctx().set_zoom_factor(new as f32 / 100.0);
+                self.save_theme();
+            }
+        });
         ui.separator();
         ui.horizontal_top(|ui| {
             for (title, dark) in [("Light", false), ("Dark", true)] {
@@ -1674,6 +1697,10 @@ impl eframe::App for XcpCenterApp {
         if self.frame_count == 1 {
             ui::theme::apply(ctx, self.theme_choice());
             ui::crisp::install(ctx);
+        }
+        if let Some(size) = ui::theme::sync_text_size(ctx, self.app_config.text_size, self.frame_count == 1) {
+            self.app_config.text_size = size;
+            self.save_theme();
         }
         self.mcp_poll(ctx);
         rdp::poll_clipboard();

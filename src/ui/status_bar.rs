@@ -170,6 +170,10 @@ pub fn render_status_bar(ui: &mut Ui, state: &ClusterState, others: &[&ClusterSt
         }
         egui::popup_above_or_below_widget(ui, task_list_id(), &resp, egui::AboveOrBelow::Above, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| task_list(ui, &pools, hide_idle));
 
+        // not over the tasks, with a large text or a narrow window
+        if ui.available_width() < 270.0 {
+            return;
+        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.label(RichText::new(format!("{} v{}", crate::branding::PRODUCT_NAME, crate::branding::VERSION)).size(11.5).color(crate::ui::theme::rgb(100, 110, 125)));
             if let Some(tex) = crate::branding::mark_texture(ui.ctx()) {

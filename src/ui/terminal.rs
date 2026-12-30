@@ -298,6 +298,10 @@ pub fn draw_ssh(ui: &mut Ui, rect: Rect, resp: &egui::Response, s: &mut RemoteSe
     // Keyboard
     let mut out: Vec<u8> = Vec::new();
     let focused = s.focused && ui.input(|i| i.focused);
+    if focused {
+        // Ctrl + - 0 are for the remote machine
+        ui.ctx().options_mut(|o| o.zoom_with_keyboard = false);
+    }
     let (app_cursor, paste_brackets) = ssh.parser.lock().map(|p| (p.screen().application_cursor(), p.screen().bracketed_paste())).unwrap_or((false, false));
     if focused {
         ui.input(|i| {

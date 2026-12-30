@@ -150,6 +150,7 @@ Drag a VM from the tree and drop it:
 
 - **Theme menu** (top right, or *View > Theme*): seven colour palettes and the previous look (*Legacy*), each light or dark.
 - **Glass:** translucent panels over the inXpire globe, on by default; turn it off in the same menu. The percentage next to it sets how much the globe shows through the panels (0% = opaque, 60% = usual value). Not available in Legacy.
+- **Text size:** *A-* and *A+* in the same menu, from 80% to 200%: text and interface grow together, and the resolution of the remote sessions does not change. Also with Ctrl + and Ctrl -, outside the consoles.
 - The choice is kept on this PC only: it is not part of the shared configuration.
 
 ### Guidelines for safe use
@@ -358,6 +359,7 @@ Trascinare una VM dall'albero e rilasciarla:
 
 - **Menu Theme** (in alto a destra, o *View > Theme*): sette palette di colori e l'aspetto precedente (*Legacy*), ognuno chiaro o scuro.
 - **Glass:** pannelli traslucidi sul globo inXpire, attivo per default; si spegne nello stesso menu. La percentuale accanto regola quanto il globo traspare dai pannelli (0% = opachi, 60% = valore normale). Non disponibile in Legacy.
+- **Dimensione dei caratteri:** *A-* e *A+* nello stesso menu, dall'80% al 200%: testo e interfaccia crescono insieme, e la risoluzione delle sessioni remote non cambia. Anche con Ctrl + e Ctrl -, fuori dalle console.
 - La scelta vale solo per questo PC: non fa parte della configurazione condivisa.
 
 ### Linee guida per un uso sicuro
@@ -426,13 +428,13 @@ BSD-2-Clause — vedi [LICENSE](LICENSE). © 2026 inXpire S.r.l.
 
 ---
 
-### ⬇ Download — version 0.9.71
+### ⬇ Download — version 0.9.72
 
 | Platform / Piattaforma | Direct link / Link diretto |
 |---|---|
-| Debian / Ubuntu (amd64) | [inxpire-xcp-control_0.9.71_amd64.deb](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.71/inxpire-xcp-control_0.9.71_amd64.deb) |
-| macOS (Apple Silicon + Intel) | [inXpire-Hypervisor-Control-0.9.71.dmg](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.71/inXpire-Hypervisor-Control-0.9.71.dmg) |
-| Windows (x64) | [inxpire-xcp-control.exe](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.71/inxpire-xcp-control.exe) |
-| Checksums | [SHA256SUMS.txt](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.71/SHA256SUMS.txt) |
+| Debian / Ubuntu (amd64) | [inxpire-xcp-control_0.9.72_amd64.deb](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.72/inxpire-xcp-control_0.9.72_amd64.deb) |
+| macOS (Apple Silicon + Intel) | [inXpire-Hypervisor-Control-0.9.72.dmg](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.72/inXpire-Hypervisor-Control-0.9.72.dmg) |
+| Windows (x64) | [inxpire-xcp-control.exe](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.72/inxpire-xcp-control.exe) |
+| Checksums | [SHA256SUMS.txt](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.72/SHA256SUMS.txt) |
 
 All versions / Tutte le versioni: [Releases](https://github.com/cybercecco/hypervisor-control/releases)

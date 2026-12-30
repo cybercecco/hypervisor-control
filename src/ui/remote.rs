@@ -2051,7 +2051,7 @@ fn session_body(ui: &mut Ui, st: &mut RemoteState, id: &str, conn: Option<&Remot
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(avail.x.max(200.0), avail.y.max(150.0)), egui::Sense::click_and_drag());
     let s = &mut st.sessions[idx];
     if let SessionKind::Opening(c) = &s.kind {
-        s.kind = start(c, crate::rdp::rdp_size(rect.width(), rect.height()));
+        s.kind = start(c, con::rdp_area(ui.ctx(), rect));
     }
     if resp.clicked() || resp.drag_started() {
         s.focused = true;
@@ -2137,11 +2137,11 @@ fn draw_screen(ui: &mut Ui, rect: Rect, resp: &egui::Response, s: &mut RemoteSes
     match live.status() {
         VncStatus::Connected { width: fb_w, height: fb_h, .. } => {
             painter.rect_filled(rect, 0.0, Color32::BLACK);
-            let image_rect = con::fit_rect(rect, fb_w, fb_h, true);
+            let image_rect = con::fit_rect(rect, fb_w, fb_h, true, 1.0);
 
             // RDP follows the size of the area
             if let Live::Rdp(r) = &live {
-                let want = crate::rdp::rdp_size(rect.width(), rect.height());
+                let want = con::rdp_area(ui.ctx(), rect);
                 if (fb_w, fb_h) != (want.0 as u32, want.1 as u32) {
                     match s.rdp_pending {
                         Some((w, since)) if w == want => {
@@ -2200,6 +2200,10 @@ fn draw_screen(ui: &mut Ui, rect: Rect, resp: &egui::Response, s: &mut RemoteSes
             }
 
             let capture = s.focused && ui.input(|i| i.focused);
+            if capture {
+                // Ctrl + - 0 are for the remote machine
+                ui.ctx().options_mut(|o| o.zoom_with_keyboard = false);
+            }
             if let Live::Vnc(v) = &live {
                 vnc_clipboard(ui.ctx(), v, capture, &mut s.had_keys);
             }

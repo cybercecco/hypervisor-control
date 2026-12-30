@@ -1024,7 +1024,7 @@ fn render_console(
                     let remembered = saved_login.is_some();
                     match (session.rdp_login.clone().or_else(|| saved_login.clone()), rdp_target.clone()) {
                         (Some(login), Some(host)) => {
-                            let (w, h) = crate::rdp::rdp_size(screen_rect.width(), screen_rect.height());
+                            let (w, h) = rdp_area(ui.ctx(), screen_rect);
                             session.rdp_host = Some(host.clone());
                             let target = RdpTarget {
                                 host,
@@ -1120,7 +1120,7 @@ fn render_console(
                     let st = vnc.status();
                     if let VncStatus::Connected { width: fb_w, height: fb_h, .. } = st {
                         // Keep the guest's aspect ratio (letterbox) so text and images are not distorted.
-                        let image_rect = fit_rect(screen_rect, fb_w, fb_h, session.scale);
+                        let image_rect = fit_rect(screen_rect, fb_w, fb_h, session.scale, ui.ctx().zoom_factor());
                         painter.rect_filled(screen_rect, 4.0, Color32::BLACK);
                         has_live_vnc = true;
 
@@ -1128,7 +1128,7 @@ fn render_console(
                         let mut update_texture = false;
                         // Remote Desktop follows the size of the screen area (window, fullscreen)
                         if let Live::Rdp(r) = &vnc {
-                            let want = crate::rdp::rdp_size(screen_rect.width(), screen_rect.height());
+                            let want = rdp_area(ui.ctx(), screen_rect);
                             if (fb_w, fb_h) != (want.0 as u32, want.1 as u32) {
                                 match session.rdp_pending {
                                     Some((w, since)) if w == want => {
@@ -1207,6 +1207,10 @@ fn render_console(
 
                         // Forward keyboard events to VNC when focused
                         let capture = session.is_focused && ui.input(|i| i.focused);
+                        if capture {
+                            // Ctrl + - 0 are for the guest
+                            ui.ctx().options_mut(|o| o.zoom_with_keyboard = false);
+                        }
                         let keys = if capture { frame_keys() } else { Vec::new() };
                         // Ctrl+Shift+V pastes on the VM console; Ctrl+V stays a key of the guest
                         if !capture || keys.contains(&(KeyCode::KeyV, false)) {
@@ -1541,17 +1545,24 @@ pub(crate) fn map_egui_key_to_x11(key: Key) -> u32 {
 
 /// Area where a `w`x`h` guest screen is drawn inside `outer`, keeping its aspect
 /// ratio. `scale`: fit the available space; otherwise native size (shrunk only if
-/// it does not fit). Centered, with black bars on the free sides.
-pub(crate) fn fit_rect(outer: Rect, w: u32, h: u32, scale: bool) -> Rect {
+/// it does not fit), whatever the text size (`zoom`). Centered, with black bars on
+/// the free sides.
+pub(crate) fn fit_rect(outer: Rect, w: u32, h: u32, scale: bool, zoom: f32) -> Rect {
     if w == 0 || h == 0 || outer.width() <= 0.0 || outer.height() <= 0.0 {
         return outer;
     }
     let (w, h) = (w as f32, h as f32);
     let mut k = (outer.width() / w).min(outer.height() / h);
     if !scale {
-        k = k.min(1.0);
+        k = k.min(1.0 / zoom);
     }
     Rect::from_center_size(outer.center(), Vec2::new(w * k, h * k))
+}
+
+/// Size of the Remote Desktop shown in `rect`: a larger text does not take away resolution.
+pub(crate) fn rdp_area(ctx: &egui::Context, rect: Rect) -> (u16, u16) {
+    let zoom = ctx.zoom_factor();
+    crate::rdp::rdp_size(rect.width() * zoom, rect.height() * zoom)
 }
 
 /// Synthetic VM record for a host's control domain, so the VM console code can show it.
@@ -1612,13 +1623,16 @@ mod tests {
     #[test]
     fn fit_rect_keeps_aspect_ratio() {
         let outer = Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1600.0, 600.0));
-        let r = fit_rect(outer, 1024, 768, true);
+        let r = fit_rect(outer, 1024, 768, true, 1.0);
         assert!((r.width() / r.height() - 1024.0 / 768.0).abs() < 1e-3);
         assert_eq!(r.height(), 600.0);
         assert_eq!(r.center(), outer.center());
         // Native size when it fits and scaling is off
-        let r = fit_rect(outer, 640, 384, false);
+        let r = fit_rect(outer, 640, 384, false, 1.0);
         assert_eq!((r.width(), r.height()), (640.0, 384.0));
+        // a larger text does not enlarge it
+        let r = fit_rect(outer, 640, 384, false, 2.0);
+        assert_eq!((r.width(), r.height()), (320.0, 192.0));
     }
 
     use super::*;

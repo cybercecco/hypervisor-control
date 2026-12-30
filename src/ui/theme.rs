@@ -41,6 +41,28 @@ pub struct Choice {
     pub transparency: u8,
 }
 
+/// Sizes of the text, in percent: everything else grows and shrinks with it.
+pub const TEXT_SIZES: std::ops::RangeInclusive<u8> = 80..=200;
+
+/// Next text size, by tens, up or down.
+pub fn next_text_size(now: u8, up: bool) -> u8 {
+    let next = if up { (now / 10 + 1) * 10 } else { (now.div_ceil(10) - 1) * 10 };
+    next.clamp(*TEXT_SIZES.start(), *TEXT_SIZES.end())
+}
+
+/// Keep the interface at the text size chosen, which Ctrl + and Ctrl - change too.
+/// Returns the new size when they did.
+pub fn sync_text_size(ctx: &egui::Context, size: u8, first: bool) -> Option<u8> {
+    let now = (ctx.zoom_factor() * 100.0).round();
+    let new = if first { size } else { now.clamp(0.0, 255.0) as u8 }.clamp(*TEXT_SIZES.start(), *TEXT_SIZES.end());
+    if now != new as f32 {
+        ctx.set_zoom_factor(new as f32 / 100.0);
+    }
+    // the consoles that take the keyboard turn it off
+    ctx.options_mut(|o| o.zoom_with_keyboard = true);
+    (new != size).then_some(new)
+}
+
 /// Transparency of Glass in the style guide.
 pub const TRANSPARENCY: u8 = 60;
 /// Values of the transparency, 0 to 100
@@ -1031,6 +1053,38 @@ mod tests {
         apply_transparency(&ctx, 25);
         assert_eq!(current(), c);
         assert_eq!(ctx.style().visuals.widgets.noninteractive.bg_fill, Tokens::of(c).card);
+    }
+
+    #[test]
+    fn text_size() {
+        assert_eq!([80, 100, 125, 195, 200].map(|s| next_text_size(s, true)), [90, 110, 130, 200, 200]);
+        assert_eq!([80, 100, 125, 200].map(|s| next_text_size(s, false)), [80, 90, 120, 190]);
+        let ctx = egui::Context::default();
+        // the size asked for in a pass is that of the next one
+        let pass = |size, first| {
+            let mut new = None;
+            let _ = ctx.run(Default::default(), |ctx| new = sync_text_size(ctx, size, first));
+            let _ = ctx.run(Default::default(), |_| {});
+            (new, ctx.zoom_factor())
+        };
+        assert_eq!(pass(130, true), (None, 1.3));
+        assert_eq!(pass(130, false), (None, 1.3));
+        let press = |modifiers| {
+            let key = egui::Event::Key { key: egui::Key::Plus, physical_key: None, pressed: true, repeat: false, modifiers };
+            let _ = ctx.run(egui::RawInput { events: vec![key], modifiers, ..Default::default() }, |_| {});
+            let _ = ctx.run(Default::default(), |_| {});
+        };
+        press(egui::Modifiers::COMMAND);
+        assert_eq!(pass(130, false), (Some(140), 1.4));
+        // not while a console has the keyboard
+        ctx.options_mut(|o| o.zoom_with_keyboard = false);
+        press(egui::Modifiers::COMMAND);
+        assert_eq!(pass(140, false), (None, 1.4));
+        // too small, by keyboard or in the configuration
+        ctx.set_zoom_factor(0.3);
+        let _ = ctx.run(Default::default(), |_| {});
+        assert_eq!(pass(140, false), (Some(80), 0.8));
+        assert_eq!(pass(0, true), (Some(80), 0.8));
     }
 
     #[test]
