@@ -180,6 +180,9 @@ fn main() {
         if let Ok(g) = std::env::var("IHC_GLASS") {
             app.app_config.glass = g == "1";
         }
+        if let Some(p) = std::env::var("IHC_TRANSPARENCY").ok().and_then(|p| p.parse().ok()) {
+            app.app_config.glass_transparency = p;
+        }
     }
     // Debug screenshot runs: any tab of the demo pool (IHC_TAB_DEMO=vm|host|pool|sr)
     #[cfg(debug_assertions)]
@@ -279,6 +282,10 @@ fn main() {
                 if std::env::var("IHC_REMOTE_EDIT").is_ok() {
                     app.remote.editor = Some(ui::remote::Editor::for_vm(app.app_config.remotes[1].clone(), false));
                 }
+            }
+            if std::env::var("IHC_DELFOLDER_DEMO").is_ok() {
+                app.add_server_dialog.is_open = false;
+                app.remote.delete_folder = Some(vec!["ACME".into()]);
             }
             if std::env::var("IHC_DETACH_DEMO").is_ok() {
                 app.remote.detach("demo");
@@ -1032,6 +1039,14 @@ impl XcpCenterApp {
                 }
             }
             A::Reorganize { remotes, folders, creds, what } => {
+                // Connections deleted with their folder: close their sessions
+                let gone: Vec<String> = self.app_config.remotes.iter().filter(|o| !remotes.iter().any(|r| r.id == o.id)).map(|o| o.id.clone()).collect();
+                for id in &gone {
+                    self.remote.close(id);
+                }
+                if self.remote.selected.as_ref().is_some_and(|s| gone.contains(s)) {
+                    self.remote.selected = None;
+                }
                 self.app_config.remotes = remotes;
                 self.app_config.remote_folders = folders;
                 self.app_config.remote_creds = creds;
@@ -1579,7 +1594,7 @@ impl XcpCenterApp {
     }
 
     fn theme_choice(&self) -> ui::theme::Choice {
-        ui::theme::Choice::new(&self.app_config.palette, self.app_config.dark_theme, self.app_config.glass)
+        ui::theme::Choice { transparency: self.app_config.glass_transparency.min(100), ..ui::theme::Choice::new(&self.app_config.palette, self.app_config.dark_theme, self.app_config.glass) }
     }
 
     /// Switch to a theme and remember it. Legacy has no Glass, but keeps the choice for the others.
@@ -1590,6 +1605,10 @@ impl XcpCenterApp {
             self.app_config.glass = c.glass;
         }
         ui::theme::apply(ctx, self.theme_choice());
+        self.save_theme();
+    }
+
+    fn save_theme(&mut self) {
         if let Err(e) = self.app_config.save() {
             self.state.push_event(&chrono_now_string(), "ERROR", "config", format!("Theme not saved: {}", e));
         }
@@ -1598,10 +1617,27 @@ impl XcpCenterApp {
     fn theme_menu(&mut self, ui: &mut egui::Ui) {
         let now = self.theme_choice();
         let mut glass = self.app_config.glass;
-        ui.add_enabled_ui(!ui::theme::is_legacy(), |ui| {
-            if ui::theme::checkbox(ui, &mut glass, "Glass").on_hover_text("Translucent panels over the inXpire globe").on_disabled_hover_text("Not in the Legacy theme").clicked() {
-                self.set_theme(ui.ctx(), ui::theme::Choice { glass, ..now });
-            }
+        ui.horizontal(|ui| {
+            ui.add_enabled_ui(!ui::theme::is_legacy(), |ui| {
+                if ui::theme::checkbox(ui, &mut glass, "Glass").on_hover_text("Translucent panels over the inXpire globe").on_disabled_hover_text("Not in the Legacy theme").clicked() {
+                    self.set_theme(ui.ctx(), ui::theme::Choice { glass, ..now });
+                }
+            });
+            ui.add_enabled_ui(ui::theme::is_glass(), |ui| {
+                ui.add_space(8.0);
+                ui.label("Transparency:");
+                let r = ui
+                    .add(egui::DragValue::new(&mut self.app_config.glass_transparency).range(0..=100).speed(0.5).suffix("%"))
+                    .on_hover_text(format!("How much the globe shows through the panels: drag, or click and type. Usual value: {}%", ui::theme::TRANSPARENCY))
+                    .on_disabled_hover_text("Only with Glass");
+                if r.changed() {
+                    ui::theme::apply_transparency(ui.ctx(), self.app_config.glass_transparency);
+                }
+                // while the mouse drags it only shows the result
+                if r.drag_stopped() || (r.changed() && !r.dragged()) {
+                    self.save_theme();
+                }
+            });
         });
         ui.separator();
         ui.horizontal_top(|ui| {
@@ -1611,7 +1647,7 @@ impl XcpCenterApp {
                     ui.label(RichText::new(title).bold());
                     for (palette, (_, name)) in ui::theme::PALETTES.iter().enumerate() {
                         if ui.radio(now.palette == palette && now.dark == dark, *name).clicked() {
-                            self.set_theme(ui.ctx(), ui::theme::Choice { palette, dark, glass: self.app_config.glass });
+                            self.set_theme(ui.ctx(), ui::theme::Choice { palette, dark, glass: self.app_config.glass, ..now });
                         }
                     }
                 });
@@ -4460,6 +4496,12 @@ impl eframe::App for XcpCenterApp {
                         }
                     });
                 });
+        }
+
+        // Debug screenshot runs: the theme menu
+        #[cfg(debug_assertions)]
+        if self.screenshot_path.is_some() && std::env::var("IHC_THEME_MENU_DEMO").is_ok() {
+            egui::Window::new("Theme").anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| self.theme_menu(ui));
         }
 
         // Debug screenshot runs: preview of the remote "Not connected" page

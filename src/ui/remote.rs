@@ -771,6 +771,33 @@ fn split_folder(f: &str) -> Vec<String> {
     f.split('/').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect()
 }
 
+/// How many folders there are under `path`.
+fn subfolders(remotes: &[RemoteConnection], folders: &[String], path: &[String]) -> usize {
+    let mut all: HashSet<Vec<String>> = HashSet::new();
+    for p in remotes.iter().map(|c| c.path()).chain(folders.iter().map(|f| split_folder(f))).filter(|p| p.starts_with(path)) {
+        all.extend((path.len() + 1..=p.len()).map(|n| p[..n].to_vec()));
+    }
+    all.len()
+}
+
+/// Delete the folder `path` with its connections, sub-folders and logins. The folder
+/// that held it stays, also when nothing is left in it.
+fn without_folder(remotes: &[RemoteConnection], folders: &[String], creds: &[RemoteConnection], path: &[String]) -> RemoteAction {
+    let rs: Vec<RemoteConnection> = remotes.iter().filter(|c| !c.path().starts_with(path)).cloned().collect();
+    let mut fs: Vec<String> = folders.iter().filter(|f| !split_folder(f).starts_with(path)).cloned().collect();
+    let parent = path[..path.len().saturating_sub(1)].join("/");
+    if path.len() > 1 && path[0] != NO_CUSTOMER && !fs.contains(&parent) {
+        fs.push(parent);
+    }
+    let n = remotes.len() - rs.len();
+    RemoteAction::Reorganize {
+        remotes: rs,
+        folders: fs,
+        creds: creds.iter().filter(|c| !split_folder(&c.folder).starts_with(path)).cloned().collect(),
+        what: if n == 0 { format!("Folder '{}' deleted", path.join(" / ")) } else { format!("Folder '{}' deleted with its {} connections", path.join(" / "), n) },
+    }
+}
+
 /// Put a connection in the folder `path` (customer first).
 fn place(c: &mut RemoteConnection, path: &[String]) {
     c.customer = match path.first() {
@@ -1416,7 +1443,6 @@ fn draw_node(ui: &mut Ui, node: &Node, path: &mut Vec<String>, st: &mut RemoteSt
         if let Some(p) = row.dnd_release_payload::<DragItem>() {
             *drop = Some(((*p).clone(), here.clone()));
         }
-        let total = child.count();
         row.context_menu(|ui| {
             if ui.button("➕ New connection here...").clicked() {
                 let mut c = RemoteConnection { id: new_id(), ..Default::default() };
@@ -1464,8 +1490,7 @@ fn draw_node(ui: &mut Ui, node: &Node, path: &mut Vec<String>, st: &mut RemoteSt
                     ui.close_menu();
                 }
             }
-            let del = ui.add_enabled(total == 0, egui::Button::new("🗑 Delete folder")).on_disabled_hover_text("Only an empty folder can be deleted: move its connections first");
-            if del.clicked() {
+            if ui.button("🗑 Delete folder...").clicked() {
                 st.delete_folder = Some(here.clone());
                 ui.close_menu();
             }
@@ -1592,18 +1617,42 @@ fn draw_node(ui: &mut Ui, node: &Node, path: &mut Vec<String>, st: &mut RemoteSt
 fn folder_window(ctx: &egui::Context, remotes: &[RemoteConnection], folders: &[String], st: &mut RemoteState, action: &mut RemoteAction) {
     if let Some(path) = st.delete_folder.clone() {
         let mut done = false;
+        // Everything in it, also what the search or the tags hide in the tree
+        let inside: Vec<&RemoteConnection> = remotes.iter().filter(|c| c.path().starts_with(&path)).collect();
+        let sub = subfolders(remotes, folders, &path);
+        let open = st.sessions.iter().filter(|s| inside.iter().any(|c| c.id == s.conn_id)).count();
+        let logins = st.creds.iter().any(|c| split_folder(&c.folder).starts_with(&path));
         egui::Window::new("🗑 Delete folder").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
-            ui.label(format!("Delete the empty folder '{}'?", path.join(" / ")));
+            ui.set_max_width(440.0);
+            let red = crate::ui::theme::rgb(190, 40, 40);
+            let name = path.join(" / ");
+            if inside.is_empty() {
+                ui.label(format!("Delete the empty folder '{}'?", name));
+            } else {
+                ui.label(RichText::new(format!("Delete the folder '{}' and all it holds?", name)).bold());
+                ui.label(RichText::new(format!("⚠ {} connections and {} sub-folders are deleted. This cannot be undone.", inside.len(), sub)).bold().color(red));
+                const SHOWN: usize = 8;
+                for c in inside.iter().take(SHOWN) {
+                    ui.label(format!("•  {}  ({})", c.title(), c.protocol.label()));
+                }
+                if inside.len() > SHOWN {
+                    ui.label(format!("... and {} more", inside.len() - SHOWN));
+                }
+                if open > 0 {
+                    ui.label(RichText::new(format!("{} open sessions are closed.", open)).color(red));
+                }
+            }
+            if !inside.is_empty() || logins {
+                ui.label(RichText::new("The saved credentials are deleted too, also from the shared configuration.").small().color(crate::ui::theme::map(Color32::GRAY)));
+            }
+            ui.add_space(6.0);
             ui.horizontal(|ui| {
-                if ui.button(RichText::new("Delete").color(crate::ui::theme::rgb(200, 40, 40))).clicked() {
-                    let fs: Vec<String> = folders.iter().filter(|f| !split_folder(f).starts_with(&path)).cloned().collect();
-                    let cs: Vec<RemoteConnection> = st.creds.iter().filter(|c| !split_folder(&c.folder).starts_with(&path)).cloned().collect();
-                    *action = RemoteAction::Reorganize { remotes: remotes.to_vec(), folders: fs, creds: cs, what: format!("Folder '{}' deleted", path.join(" / ")) };
+                let text = if inside.is_empty() { "Delete".to_string() } else { format!("Delete {} connections", inside.len()) };
+                if ui.button(RichText::new(text).color(crate::ui::theme::rgb(200, 40, 40))).clicked() {
+                    *action = without_folder(remotes, folders, &st.creds, &path);
                     done = true;
                 }
-                if ui.button("Cancel").clicked() {
-                    done = true;
-                }
+                done |= ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape));
             });
         });
         if done {
@@ -2589,6 +2638,36 @@ mod tests {
             run(&mut st, vec![e]);
         }
         assert_eq!(st.tag_filter, ["sql", "prod"], "the list stays open for more");
+    }
+
+    #[test]
+    fn a_full_folder_is_deleted_after_a_warning() {
+        let conn = |id: &str, customer: &str, folder: &str| RemoteConnection { id: id.into(), name: id.into(), host: "h".into(), customer: customer.into(), folder: folder.into(), ..Default::default() };
+        let remotes = [conn("a", "ACME", "Site"), conn("b", "ACME", "Site/Servers"), conn("c", "ACME", "Site2"), conn("d", "Beta", "Site"), conn("e", "", "")];
+        let folders = ["ACME/Site/Empty".to_string(), "Beta/Lab".to_string()];
+        let cred = |f: &str| RemoteConnection { id: f.into(), folder: f.into(), ..Default::default() };
+        let site = vec!["ACME".to_string(), "Site".to_string()];
+        assert_eq!(subfolders(&remotes, &folders, &site), 2);
+        let mut st = RemoteState { delete_folder: Some(site), creds: vec![cred("ACME"), cred("ACME/Site")], ..Default::default() };
+        let ctx = egui::Context::default();
+        let run = |st: &mut RemoteState, ev| {
+            let mut action = RemoteAction::None;
+            let t = frame_texts(&ctx, ev, |ui| folder_window(ui.ctx(), &remotes, &folders, st, &mut action));
+            (t, action)
+        };
+        run(&mut st, vec![]);
+        let t = run(&mut st, vec![]).0;
+        assert!(t.iter().any(|x| x.0.contains("2 connections and 2 sub-folders are deleted")), "{t:?}");
+        let del = t.iter().find(|x| x.0 == "Delete 2 connections").unwrap().1;
+        let done = click(del).into_iter().map(|e| run(&mut st, vec![e]).1).find(|a| !matches!(a, RemoteAction::None));
+        let Some(RemoteAction::Reorganize { remotes: r, folders: f, creds, .. }) = done else { panic!("not deleted") };
+        assert_eq!(r.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["c", "d", "e"], "a folder with a similar name is not touched");
+        assert_eq!(f, ["Beta/Lab", "ACME"]);
+        assert_eq!(creds.iter().map(|c| c.folder.as_str()).collect::<Vec<_>>(), ["ACME"]);
+        assert!(st.delete_folder.is_none());
+        // the connections without a customer, as a whole
+        let RemoteAction::Reorganize { remotes: r, folders: f, .. } = without_folder(&remotes, &folders, &[], &[NO_CUSTOMER.to_string()]) else { panic!() };
+        assert_eq!((r.len(), f.len()), (4, 2));
     }
 
     #[test]

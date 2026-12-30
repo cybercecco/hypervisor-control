@@ -86,6 +86,9 @@ pub struct AppConfig {
     /// Translucent panels over the globe, on unless turned off (this PC only)
     #[serde(default = "default_true")]
     pub glass: bool,
+    /// How much of the globe shows through the panels of Glass, 0 to 100 (this PC only)
+    #[serde(default = "default_transparency")]
+    pub glass_transparency: u8,
     /// Keyboard layout of the guests, to paste on the console; empty = from the language (this PC only)
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub guest_keyboard: String,
@@ -331,6 +334,10 @@ pub struct SyncConfig {
     pub cloud_account: String,
 }
 
+fn default_transparency() -> u8 {
+    crate::ui::theme::TRANSPARENCY
+}
+
 fn default_true() -> bool {
     true
 }
@@ -379,6 +386,7 @@ impl Default for AppConfig {
             hide_idle_tasks: false,
             guest_keyboard: String::new(),
             glass: true,
+            glass_transparency: default_transparency(),
             mcp: McpConfig::default(),
         }
     }
@@ -897,7 +905,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("inxpire_remote_test_{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         *TEST_CONFIG_FILE.lock().unwrap() = Some(dir.join("connections.json"));
-        let mut cfg = AppConfig { hide_idle_tasks: true, palette: "teal".into(), glass: false, dark_theme: true, ..Default::default() };
+        let mut cfg = AppConfig { hide_idle_tasks: true, palette: "teal".into(), glass: false, glass_transparency: 35, dark_theme: true, ..Default::default() };
         cfg.remotes.push(RemoteConnection {
             id: "r1".into(),
             host: "srv01".into(),
@@ -913,7 +921,7 @@ mod tests {
         assert!(!on_disk.contains("Pw-remote") && !on_disk.contains("KEYDATA"));
         let back = AppConfig::load();
         assert!(back.hide_idle_tasks);
-        assert_eq!((back.palette.as_str(), back.glass, back.dark_theme), ("teal", false, true));
+        assert_eq!((back.palette.as_str(), back.glass, back.glass_transparency, back.dark_theme), ("teal", false, 35, true));
         assert_eq!(back.remotes[0].password, "Pw-remote");
         assert_eq!(back.remotes[0].path(), vec!["ACME", "Site A", "DB"]);
         assert_eq!(back.remotes[0].port(), 22);
@@ -974,7 +982,8 @@ mod tests {
     fn glass_is_on_until_turned_off() {
         assert!(AppConfig::default().glass);
         let old = r#"{"servers":[],"active_server_id":null,"auto_connect_on_startup":true}"#;
-        assert!(serde_json::from_str::<AppConfig>(old).unwrap().glass, "configuration of an older version");
+        let old = serde_json::from_str::<AppConfig>(old).unwrap();
+        assert!(old.glass && old.glass_transparency == crate::ui::theme::TRANSPARENCY, "configuration of an older version");
     }
 
     #[test]
@@ -1006,6 +1015,7 @@ mod tests {
             hide_idle_tasks: false,
             guest_keyboard: String::new(),
             glass: false,
+            glass_transparency: default_transparency(),
             mcp: McpConfig::default(),
         };
 

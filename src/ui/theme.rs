@@ -37,13 +37,20 @@ pub struct Choice {
     pub palette: usize,
     pub dark: bool,
     pub glass: bool,
+    /// How much of the backdrop shows through the panels, 0 to 100 (Glass)
+    pub transparency: u8,
 }
+
+/// Transparency of Glass in the style guide.
+pub const TRANSPARENCY: u8 = 60;
+/// Values of the transparency, 0 to 100
+const STEPS: usize = 101;
 
 impl Choice {
     /// Unknown palette names (configuration of a newer version) give the first one.
     pub fn new(palette: &str, dark: bool, glass: bool) -> Self {
         let palette = PALETTES.iter().position(|(k, _)| *k == palette).unwrap_or(0);
-        Self { palette, dark, glass: glass && palette != LEGACY_AT }
+        Self { palette, dark, glass: glass && palette != LEGACY_AT, transparency: TRANSPARENCY }
     }
 
     pub fn title(&self) -> String {
@@ -51,7 +58,24 @@ impl Choice {
     }
 
     fn index(self) -> usize {
-        self.palette * 4 + self.dark as usize * 2 + self.glass as usize
+        // the transparency makes no difference without Glass
+        let transparency = if self.glass { self.transparency.min(100) } else { TRANSPARENCY };
+        (self.palette * 4 + self.dark as usize * 2 + self.glass as usize) * STEPS + transparency as usize
+    }
+
+    fn from_index(i: usize) -> Self {
+        let base = i / STEPS;
+        Self { palette: base / 4, dark: base & 2 != 0, glass: base & 1 != 0, transparency: (i % STEPS) as u8 }
+    }
+
+    /// Opacity of a panel that has `usual` with the usual transparency: none at 100, full at 0.
+    fn opacity(self, usual: f32) -> f32 {
+        let (o, mid) = (1.0 - self.transparency.min(100) as f32 / 100.0, 1.0 - TRANSPARENCY as f32 / 100.0);
+        match self.transparency {
+            TRANSPARENCY => usual,
+            t if t > TRANSPARENCY => usual * o / mid,
+            _ => usual + (1.0 - usual) * (o - mid) / (1.0 - mid),
+        }
     }
 }
 
@@ -88,6 +112,8 @@ pub struct Tokens {
     pub on_info_bg: Color32,
     pub neutral_bg: Color32,
     pub on_neutral_bg: Color32,
+    /// Page behind the cards
+    pub page: Color32,
     /// Windows, menus, tooltips: always opaque
     pub solid: Color32,
     /// Selected rows whose text keeps the normal colours
@@ -177,6 +203,7 @@ impl Tokens {
             on_info_bg: r[27],
             neutral_bg: r[28],
             on_neutral_bg: r[29],
+            page: r[5],
             solid: r[6],
             selected_row: r[3],
             backdrop: [r[5]; 3],
@@ -192,10 +219,10 @@ impl Tokens {
                 active_bg: brand,
                 on_active: ink,
                 bg: ink,
-                elevated: alpha(ink, 0.46),
-                surface: alpha(ink, 0.36),
+                elevated: alpha(ink, c.opacity(0.46)),
+                surface: alpha(ink, c.opacity(0.36)),
                 hover: alpha(white, 0.18),
-                card: alpha(ink, if c.dark { 0.34 } else { 0.40 }),
+                card: alpha(ink, c.opacity(if c.dark { 0.34 } else { 0.40 })),
                 border: alpha(white, 0.20),
                 border_strong: alpha(white, 0.42),
                 track: alpha(white, 0.20),
@@ -216,6 +243,7 @@ impl Tokens {
                 on_info_bg: hex(0xC6E7FF),
                 neutral_bg: mix(ink, white, 0.78),
                 on_neutral_bg: white,
+                page: alpha(ink, c.opacity(0.0)),
                 solid: ink,
                 selected_row: alpha(brand, 0.14),
                 backdrop: shares.map(|s| mix(hue, night, s)),
@@ -227,25 +255,29 @@ impl Tokens {
 
 /// Index of the theme in use. Unit tests that do not choose one get Legacy light.
 #[cfg(not(test))]
-static CURRENT: AtomicUsize = AtomicUsize::new(LEGACY_AT * 4);
+static CURRENT: AtomicUsize = AtomicUsize::new(LEGACY_AT * 4 * STEPS + TRANSPARENCY as usize);
 // every test has a thread, and a theme, of its own
 #[cfg(test)]
-thread_local!(static CURRENT: AtomicUsize = const { AtomicUsize::new(LEGACY_AT * 4) });
+thread_local!(static CURRENT: AtomicUsize = const { AtomicUsize::new(LEGACY_AT * 4 * STEPS + TRANSPARENCY as usize) });
 
 thread_local! {
     static KEEP: Cell<u32> = const { Cell::new(0) };
 }
 
-fn at() -> usize {
+fn index() -> usize {
     #[cfg(test)]
     return CURRENT.with(|c| c.load(Ordering::Relaxed));
     #[cfg(not(test))]
     CURRENT.load(Ordering::Relaxed)
 }
 
+/// The theme in use, without its transparency.
+fn at() -> usize {
+    index() / STEPS
+}
+
 pub fn current() -> Choice {
-    let i = at();
-    Choice { palette: i / 4, dark: i & 2 != 0, glass: i & 1 != 0 }
+    Choice::from_index(index())
 }
 
 pub fn is_legacy() -> bool {
@@ -263,9 +295,10 @@ pub fn is_dark() -> bool {
 
 /// Colours of the current theme.
 pub fn tokens() -> &'static Tokens {
-    static ALL: OnceLock<Vec<Tokens>> = OnceLock::new();
-    let all = ALL.get_or_init(|| (0..PALETTES.len() * 4).map(|i| Tokens::of(Choice { palette: i / 4, dark: i & 2 != 0, glass: i & 1 != 0 })).collect());
-    &all[at()]
+    // each one computed when it is first used
+    static ALL: [OnceLock<Tokens>; PALETTES.len() * 4 * STEPS] = [const { OnceLock::new() }; PALETTES.len() * 4 * STEPS];
+    let i = index();
+    ALL[i].get_or_init(|| Tokens::of(Choice::from_index(i)))
 }
 
 fn set_current(index: usize) {
@@ -279,6 +312,16 @@ fn set_current(index: usize) {
 pub fn apply(ctx: &egui::Context, c: Choice) {
     set_current(c.index());
     ctx.set_fonts(fonts(is_legacy()));
+    apply_colours(ctx);
+}
+
+/// Change only the transparency of Glass: quick enough to follow the mouse.
+pub fn apply_transparency(ctx: &egui::Context, percent: u8) {
+    set_current(Choice { transparency: percent, ..current() }.index());
+    apply_colours(ctx);
+}
+
+fn apply_colours(ctx: &egui::Context) {
     let (visuals, legacy) = (visuals(), is_legacy());
     // both styles: egui picks one by itself following the theme of the system
     ctx.all_styles_mut(|s| {
@@ -403,7 +446,7 @@ pub fn bar(r: u8, g: u8, b: u8) -> Color32 {
 
 /// Page behind the cards: the backdrop shows through with Glass.
 pub fn page() -> Color32 {
-    if is_glass() { Color32::TRANSPARENT } else { page_solid() }
+    if is_glass() { tokens().page } else { page_solid() }
 }
 
 /// Page of a window of its own, which has no backdrop.
@@ -852,7 +895,7 @@ mod tests {
     }
 
     fn all() -> impl Iterator<Item = Choice> {
-        (0..LEGACY_AT * 4).map(|i| Choice { palette: i / 4, dark: i & 2 != 0, glass: i & 1 != 0 })
+        (0..LEGACY_AT * 4).map(|i| Choice::from_index(i * STEPS + TRANSPARENCY as usize))
     }
 
     /// `top` painted over the opaque `under`.
@@ -957,10 +1000,37 @@ mod tests {
 
     #[test]
     fn choice_from_the_configuration() {
-        assert_eq!(Choice::new("", false, true), Choice { palette: 0, dark: false, glass: true });
+        assert_eq!(Choice::new("", false, true), Choice { palette: 0, dark: false, glass: true, transparency: TRANSPARENCY });
         assert_eq!(Choice::new("not-yet-known", true, false).palette, 0);
         let legacy = Choice::new(LEGACY, true, true);
         assert_eq!((legacy.title().as_str(), legacy.glass), ("Legacy dark", false));
+    }
+
+    #[test]
+    fn glass_transparency() {
+        for dark in [false, true] {
+            let t = |transparency| Tokens::of(Choice { transparency, ..Choice::new("inxpire", dark, true) });
+            let fills = |t: Tokens| [t.elevated, t.surface, t.card, t.page].map(|c| c.a());
+            let ink = t(0).solid;
+            assert_eq!(t(TRANSPARENCY).elevated, alpha(ink, 0.46), "the usual look is the one of the style guide");
+            assert_eq!(t(TRANSPARENCY).page, Color32::TRANSPARENT);
+            assert_eq!(fills(t(0)), [255; 4]);
+            assert_eq!(fills(t(100)), [0; 4]);
+            for p in 1..=100 {
+                let (more, less) = (fills(t(p - 1)), fills(t(p)));
+                assert!(more.iter().zip(less).all(|(a, b)| *a >= b), "{p}%");
+                assert_eq!(t(p).solid.a(), 255, "windows are opaque");
+            }
+        }
+        // survives in the theme in use; without Glass it makes no difference
+        let c = Choice { transparency: 25, ..Choice::new("teal", true, true) };
+        assert_eq!(Choice::from_index(c.index()), c);
+        assert_eq!(Choice { glass: false, ..c }.index(), Choice::new("teal", true, false).index());
+        let ctx = egui::Context::default();
+        apply(&ctx, Choice::new("teal", true, true));
+        apply_transparency(&ctx, 25);
+        assert_eq!(current(), c);
+        assert_eq!(ctx.style().visuals.widgets.noninteractive.bg_fill, Tokens::of(c).card);
     }
 
     #[test]

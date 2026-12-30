@@ -2469,7 +2469,7 @@ dependencies = [
 
 [[package]]
 name = "inxpire_xcp_control"
-version = "0.9.67"
+version = "0.9.69"
 dependencies = [
  "aes-gcm 0.10.3",
  "arboard",
