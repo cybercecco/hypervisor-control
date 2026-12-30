@@ -126,6 +126,8 @@ pub struct RemoteState {
     pub filter: String,
     /// Only the connections with all these tags
     pub tag_filter: Vec<String>,
+    /// The tree shows only the connections whose port answers
+    pub only_reachable: bool,
     /// Typed in the list of the tags, to find one
     tag_query: String,
     /// Tag being typed for the connection (its id) of the details or of the tree menu
@@ -170,13 +172,17 @@ struct Reach {
     /// host:port checked (a new check when it changes)
     target: String,
     at: std::time::Instant,
-    /// None while the check runs
+    /// Last answer; None until the first one
     up: Option<bool>,
+    /// A check runs now
+    checking: bool,
 }
 
 /// Seconds before a machine is checked again (up / down)
 const REACH_UP_SECS: u64 = 60;
 const REACH_DOWN_SECS: u64 = 20;
+/// Reachability checks running together
+const REACH_THREADS: usize = 64;
 
 /// "Export" window: a folder (or all) to an .ihcremote file.
 pub struct ExportDialog {
@@ -530,28 +536,31 @@ impl RemoteState {
     /// Lightest possible reachability check: one TCP connection to the
     /// protocol port (3 s), in the background, repeated at most every
     /// minute. Some(true) = answers, Some(false) = not reachable, None = not
-    /// known yet.
+    /// known yet. While a check is repeated the last answer stays.
     fn reachable(&self, ctx: &egui::Context, c: &RemoteConnection) -> Option<bool> {
         let target = format!("{}:{}", c.host.trim(), c.port());
         let Ok(mut map) = self.reach.lock() else { return None };
         if let Some(r) = map.get(&c.id).filter(|r| r.target == target) {
             let max_age = if r.up == Some(true) { REACH_UP_SECS } else { REACH_DOWN_SECS };
-            if r.up.is_none() || r.at.elapsed().as_secs() < max_age {
+            if r.checking || r.at.elapsed().as_secs() < max_age {
                 return r.up;
             }
         }
         let last = map.get(&c.id).filter(|r| r.target == target).and_then(|r| r.up);
         let host = c.host.trim().to_string();
         if !crate::net::is_safe_host(&host) {
-            map.insert(c.id.clone(), Reach { target, at: std::time::Instant::now(), up: Some(false) });
+            map.insert(c.id.clone(), Reach { target, at: std::time::Instant::now(), up: Some(false), checking: false });
             return Some(false);
         }
-        map.insert(c.id.clone(), Reach { target: target.clone(), at: std::time::Instant::now(), up: None });
+        if map.values().filter(|r| r.checking).count() >= REACH_THREADS {
+            return last; // its turn comes when one of the others ends
+        }
+        map.insert(c.id.clone(), Reach { target: target.clone(), at: std::time::Instant::now(), up: last, checking: true });
         let (reach, id, port, ctx) = (self.reach.clone(), c.id.clone(), c.port(), ctx.clone());
         std::thread::spawn(move || {
             let ok = crate::net::tcp_connect(&host, port, std::time::Duration::from_secs(3)).is_ok();
             if let Ok(mut m) = reach.lock() {
-                m.insert(id, Reach { target, at: std::time::Instant::now(), up: Some(ok) });
+                m.insert(id, Reach { target, at: std::time::Instant::now(), up: Some(ok), checking: false });
             }
             ctx.request_repaint();
         });
@@ -852,6 +861,7 @@ pub(crate) fn relocate(remotes: &[RemoteConnection], folders: &[String], creds: 
 
 pub fn render_tree(ui: &mut Ui, remotes: &[RemoteConnection], folders: &[String], st: &mut RemoteState) -> RemoteAction {
     let mut action = RemoteAction::None;
+    let mut count_at = None;
     let tags = all_tags(remotes);
     // a tag no connection has any more would hide everything
     st.tag_filter.retain(|f| tags.iter().any(|(t, _)| t.to_lowercase() == f.to_lowercase()));
@@ -916,13 +926,17 @@ pub fn render_tree(ui: &mut Ui, remotes: &[RemoteConnection], folders: &[String]
         });
     }
     ui.add_space(4.0);
-    ui.label(RichText::new(format!("{} connections · drag to move", remotes.len())).small().color(crate::ui::theme::map(Color32::GRAY)));
+    ui.horizontal(|ui| {
+        crate::ui::theme::checkbox(ui, &mut st.only_reachable, RichText::new("Reachable only").small())
+            .on_hover_text("Show only the machines whose port answers now. Checked again every minute");
+        count_at = Some(ui.label(" ").rect.left_center());
+    });
     ui.separator();
 
     let q = st.filter.trim().to_string();
     let searching = !q.is_empty() || !st.tag_filter.is_empty();
     let mut root = Node::default();
-    if !searching {
+    if !searching && !st.only_reachable {
         for f in folders {
             let mut n = &mut root;
             for part in split_folder(f) {
@@ -935,8 +949,19 @@ pub fn render_tree(ui: &mut Ui, remotes: &[RemoteConnection], folders: &[String]
     if by_ip && st.resolve_names(ui.ctx(), remotes) {
         ui.label(RichText::new("Looking up host names…").small().italics().color(crate::ui::theme::map(Color32::GRAY)));
     }
-    let mut found = 0;
+    let (mut found, mut asked, mut unknown) = (0, 0, 0);
     for c in remotes.iter().filter(|c| st.tag_filter.iter().all(|t| has_tag(&c.tags, t))).filter(|c| q.is_empty() || matches(c, &q) || (by_ip && st.resolved_match(c, &q).is_some())) {
+        if st.only_reachable {
+            asked += 1;
+            match st.reachable(ui.ctx(), c) {
+                Some(true) => {}
+                Some(false) => continue,
+                None => {
+                    unknown += 1;
+                    continue;
+                }
+            }
+        }
         found += 1;
         let mut n = &mut root;
         for part in c.path() {
@@ -944,8 +969,24 @@ pub fn render_tree(ui: &mut Ui, remotes: &[RemoteConnection], folders: &[String]
         }
         n.items.push(c);
     }
-    if searching && found == 0 && !remotes.is_empty() {
-        let what = if q.is_empty() { "No connection has all these tags".to_string() } else { format!("No connection matches \"{}\"{}", q, if st.tag_filter.is_empty() { "" } else { " with these tags" }) };
+    let count = if !st.only_reachable {
+        format!("{} connections · drag to move", remotes.len())
+    } else if unknown > 0 {
+        format!("{} of {} · checking {}…", found, asked, unknown)
+    } else {
+        format!("{} of {} answer", found, asked)
+    };
+    if let Some(at) = count_at {
+        ui.painter().text(at, egui::Align2::LEFT_CENTER, count, egui::TextStyle::Small.resolve(ui.style()), crate::ui::theme::map(Color32::GRAY));
+    }
+    if st.only_reachable {
+        // the checks go on also when nothing else redraws the window
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs(10));
+    }
+    if (searching || st.only_reachable) && found == 0 && !remotes.is_empty() {
+        let what = if asked > 0 {
+            if unknown > 0 { "Checking which machines answer…".to_string() } else { "None of these machines answers now".to_string() }
+        } else if q.is_empty() { "No connection has all these tags".to_string() } else { format!("No connection matches \"{}\"{}", q, if st.tag_filter.is_empty() { "" } else { " with these tags" }) };
         ui.label(RichText::new(what).italics().color(crate::ui::theme::map(Color32::GRAY)));
     }
     if remotes.is_empty() && folders.is_empty() {
@@ -2638,6 +2679,41 @@ mod tests {
             run(&mut st, vec![e]);
         }
         assert_eq!(st.tag_filter, ["sql", "prod"], "the list stays open for more");
+    }
+
+    #[test]
+    fn only_the_machines_that_answer() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let up = listener.local_addr().unwrap().port();
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let conn = |name: &str, port: u16| RemoteConnection { id: name.into(), name: name.into(), host: "127.0.0.1".into(), port, customer: "ACME".into(), ..Default::default() };
+        let remotes = [conn("alive", up), conn("dead", closed)];
+        let folders = ["ACME/Empty".to_string()];
+        let ctx = egui::Context::default();
+        let texts = |st: &mut RemoteState, ev| -> Vec<(String, Pos2)> { frame_texts(&ctx, ev, |ui| { render_tree(ui, &remotes, &folders, st); }) };
+        let has = |t: &[(String, Pos2)], s: &str| t.iter().any(|x| x.0 == s);
+        let mut st = RemoteState::default();
+        texts(&mut st, vec![]);
+        let t = texts(&mut st, vec![]);
+        assert!(has(&t, "alive") && has(&t, "dead"));
+        let at = t.iter().find(|x| x.0 == "Reachable only").unwrap().1;
+        for e in click(at) {
+            texts(&mut st, vec![e]);
+        }
+        assert!(st.only_reachable);
+        let start = std::time::Instant::now();
+        let mut t = texts(&mut st, vec![]);
+        while !has(&t, "1 of 2 answer") {
+            assert!(start.elapsed().as_secs() < 10, "{t:?}");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            t = texts(&mut st, vec![]);
+        }
+        assert!(has(&t, "alive") && !has(&t, "dead") && !t.iter().any(|x| x.0.contains("Empty")), "{t:?}");
+        // checked again: it does not disappear meanwhile
+        for r in st.reach.lock().unwrap().values_mut() {
+            r.checking = true;
+        }
+        assert!(has(&texts(&mut st, vec![]), "alive"));
     }
 
     #[test]

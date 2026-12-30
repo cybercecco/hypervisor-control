@@ -283,6 +283,16 @@ fn main() {
                     app.remote.editor = Some(ui::remote::Editor::for_vm(app.app_config.remotes[1].clone(), false));
                 }
             }
+            if std::env::var("IHC_REACH_DEMO").is_ok() {
+                // two of the three answer
+                if let Ok(l) = std::net::TcpListener::bind("127.0.0.1:0") {
+                    let port = l.local_addr().map(|a| a.port()).unwrap_or(9);
+                    app.app_config.remotes[1..].iter_mut().for_each(|r| r.port = port);
+                    std::mem::forget(l);
+                }
+                app.add_server_dialog.is_open = false;
+                app.remote.only_reachable = true;
+            }
             if std::env::var("IHC_DELFOLDER_DEMO").is_ok() {
                 app.add_server_dialog.is_open = false;
                 app.remote.delete_folder = Some(vec!["ACME".into()]);
