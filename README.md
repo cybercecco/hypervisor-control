@@ -426,13 +426,13 @@ BSD-2-Clause — vedi [LICENSE](LICENSE). © 2026 inXpire S.r.l.
 
 ---
 
-### ⬇ Download — version 0.9.70
+### ⬇ Download — version 0.9.71
 
 | Platform / Piattaforma | Direct link / Link diretto |
 |---|---|
-| Debian / Ubuntu (amd64) | [inxpire-xcp-control_0.9.70_amd64.deb](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.70/inxpire-xcp-control_0.9.70_amd64.deb) |
-| macOS (Apple Silicon + Intel) | [inXpire-Hypervisor-Control-0.9.70.dmg](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.70/inXpire-Hypervisor-Control-0.9.70.dmg) |
-| Windows (x64) | [inxpire-xcp-control.exe](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.70/inxpire-xcp-control.exe) |
-| Checksums | [SHA256SUMS.txt](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.70/SHA256SUMS.txt) |
+| Debian / Ubuntu (amd64) | [inxpire-xcp-control_0.9.71_amd64.deb](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.71/inxpire-xcp-control_0.9.71_amd64.deb) |
+| macOS (Apple Silicon + Intel) | [inXpire-Hypervisor-Control-0.9.71.dmg](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.71/inXpire-Hypervisor-Control-0.9.71.dmg) |
+| Windows (x64) | [inxpire-xcp-control.exe](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.71/inxpire-xcp-control.exe) |
+| Checksums | [SHA256SUMS.txt](https://github.com/cybercecco/hypervisor-control/releases/download/v0.9.71/SHA256SUMS.txt) |
 
 All versions / Tutte le versioni: [Releases](https://github.com/cybercecco/hypervisor-control/releases)

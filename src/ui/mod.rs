@@ -1,3 +1,4 @@
+pub mod crisp;
 pub mod toolbar;
 pub mod tree;
 pub mod status_bar;

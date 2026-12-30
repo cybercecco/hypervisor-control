@@ -1673,6 +1673,7 @@ impl eframe::App for XcpCenterApp {
 
         if self.frame_count == 1 {
             ui::theme::apply(ctx, self.theme_choice());
+            ui::crisp::install(ctx);
         }
         self.mcp_poll(ctx);
         rdp::poll_clipboard();
